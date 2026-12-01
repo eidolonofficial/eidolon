@@ -3,7 +3,7 @@
 The conductor (the main session; terms are in references/glossary.md) reads this file when the person wants something to run on its own:
 `/eidolon loop`, `/eidolon goal`, `/eidolon routine`, or plain words such as "keep
 doing this" or "check it every morning". The principles behind loops are in
-references/engineering-principles.md section 2. The design rules, the brain-dump
+references/engineering-principles.md, section "2. Loops". The design rules, the brain-dump
 invitation, the extraction schema and the reflect-back format are in
 references/interview.md and are not repeated here.
 
@@ -87,7 +87,7 @@ stop_with:    {goal: "/goal clear", loop: "Esc or CronDelete", routine: "/schedu
 
 Rule: show the emitted text and the stop instruction, then wait for a yes before creating anything. Source: CLAUDE.md consent rules. Carrier: conductor.
 Rule: write the record file before the run starts, so the stop instruction exists on disk. Source: CE (notes outside the context window). Carrier: `.claude/autopilot/<slug>.md`.
-Rule: read the created goal, task or routine back (`/goal` status, task list, `/schedule` list) and show it. Source: conductor-standard section 6. Carrier: conductor.
+Rule: read the created goal, task or routine back (`/goal` status, task list, `/schedule` list) and show it. Source: references/conductor-standard.md, section "6. Done is the outcome". Carrier: conductor.
 
 ## Effective-prompt rules
 

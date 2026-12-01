@@ -41,12 +41,14 @@ if (existsSync(settings)) {
   catch { fail("settings.json is not valid JSON"); }
 }
 
-// 3. no em or en dash in the skill, reference, and hook docs (U+2014, U+2013)
+// 3. no em or en dash (U+2014, U+2013) in the root documents, every reference (subfolders included),
+//    the hook docs, the agent files and the workflow scripts
 const DASH = /[\u2014\u2013]/;
-const targets = [join(dir, "SKILL.md")];
-for (const sub of ["references", "hooks"]) {
+const targets = [];
+if (existsSync(dir)) for (const f of readdirSync(dir)) if (f.endsWith(".md")) targets.push(join(dir, f));
+for (const [sub, ext, deep] of [["references", ".md", true], ["hooks", ".md", false], ["agents", ".md", false], ["workflows", ".js", false]]) {
   const d = join(dir, sub);
-  if (existsSync(d)) for (const f of readdirSync(d)) if (f.endsWith(".md")) targets.push(join(d, f));
+  if (existsSync(d)) for (const f of readdirSync(d, { recursive: deep }).map(String)) if (f.endsWith(ext)) targets.push(join(d, f));
 }
 
 // optional: a named profile under profiles/ can list extra files to dash-check.
@@ -82,6 +84,18 @@ if (profile) {
 if (existsSync(join(dir, "hooks", "README.md")) && existsSync(join(dir, "hooks", "suite-evaluators.mjs"))) {
   try { execFileSync("node", [join(dirname(fileURLToPath(import.meta.url)), "hooks-readme-check.mjs"), dir], { stdio: "pipe" }); pass("hooks/README.md matches the code"); }
   catch (e) { fail("hooks/README.md drifts from the code: " + String(e.stderr || e.message).trim()); }
+}
+
+// 5. the agent roster: agents/ is exactly what the emitter makes from the personas, and every agent file is well-formed
+const scripts = dirname(fileURLToPath(import.meta.url));
+if (existsSync(join(dir, "agents")) && existsSync(join(scripts, "emit-agents.mjs"))) {
+  try { execFileSync("node", [join(scripts, "emit-agents.mjs"), "--check", dir], { stdio: "pipe" }); pass("agents/ matches the personas it is generated from"); }
+  catch (e) { fail("agents/ drifts from the personas: " + String(e.stderr || e.stdout || e.message).trim()); }
+  const agents = readdirSync(join(dir, "agents")).filter((f) => f.endsWith(".md")).map((f) => join(dir, "agents", f));
+  if (agents.length) {
+    try { execFileSync("node", [join(scripts, "persona-lint.mjs"), "--agent", ...agents], { stdio: "pipe" }); pass("every agent file is well-formed (" + agents.length + ")"); }
+    catch (e) { fail("an agent file is malformed: " + String(e.stderr || e.stdout || e.message).trim()); }
+  }
 }
 
 for (const t of targets) {

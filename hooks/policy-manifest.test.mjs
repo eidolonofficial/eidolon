@@ -62,3 +62,25 @@ test('P2 a manifest whose wiring is gone keeps the plain block: the recovery com
     assert.ok(!r.stderr.includes('--guards') && !r.stderr.includes('--unwire'), `${what}: ${r.stderr}`);
   }
 });
+
+test('P3 denyBefore must be a list of deny rules of the same entry; anything else makes the manifest invalid', async () => {
+  const {manifestAt} = await import('./policy-manifest.mjs');
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'eidolon-deny-before-')));
+  try {
+    const handler = stable({event: 'PreToolUse', matcher: 'Bash', handler: {type: 'command', command: 'node', args: ['guard.mjs']}});
+    const write = denyBefore => {
+      mkdirSync(join(root, '.eidolon'), {recursive: true});
+      writeFileSync(join(root, '.eidolon', 'policy-manifest.json'), JSON.stringify({version: 1, owner: 'Eidolon', workType: 'standard',
+        configurations: [{path: '.claude/settings.json', handlers: [handler], deny: ['Bash(git push --force *)', 'Edit(**/x)'], ...(denyBefore === undefined ? {} : {denyBefore})}],
+        protectedPaths: ['.claude/skills/eidolon']}));
+    };
+    for (const ok of [undefined, [], ['Bash(git push --force *)']]) {
+      write(ok);
+      assert.doesNotThrow(() => manifestAt(root), 'denyBefore ' + JSON.stringify(ok));
+    }
+    for (const bad of ['Bash(git push --force *)', [7], ['Bash(rm -rf *)'], {}, null]) {
+      write(bad);
+      assert.throws(() => manifestAt(root), /Invalid managed configuration/, 'denyBefore ' + JSON.stringify(bad));
+    }
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});

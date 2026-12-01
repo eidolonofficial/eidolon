@@ -2,14 +2,15 @@
 
 The procedure Claude follows to give a project the safety rules its person asks for, in setup
 (references/setup-workflow.md, Stage 6) or at any later request. Eidolon ships no rule by default.
-Every mechanism here is a lexical check on one tool call: defense in depth, never a sandbox.
+Every mechanism here is a lexical check on one tool call, on its command text or on the text of a file write: defense in depth, never a sandbox.
 
 ```yaml
 # why: three mechanisms cover what a beginner asks for; each rule goes on the lightest one that can express it
 order:           ask, choose, write, fire, report
 permission_rule: an entry in .claude/settings.json; the host checks it; shared through the repository
 hookify_rule:    a file .claude/hookify.NAME.local.md read by the hookify plugin; local to one machine
-native_guard:    a copy of hooks/starter-guard.mjs at .claude/hooks/NAME.mjs, wired in .claude/settings.json; shared
+native_guard:    a copy of hooks/starter-guard.mjs at .claude/hooks/NAME.mjs, wired in .claude/settings.json; shared; it reads command
+                 text and, for a rule marked on: 'content', the text of a file write
 guard_pack:      the six example hooks in hooks/ with permission deny rules and a policy manifest; opt-in, see the last section
 skill_root:      the folder this skill was loaded from; the hooks/ and scripts/ paths below resolve from it
 host_facts:      the permission and hook behavior below was read in the Claude Code documentation for 2.1.333 on 2026-12-01;
@@ -27,7 +28,8 @@ candidates:  a git repository                              -> never force-push
              any repository                                -> ask before a folder tree is deleted
              commit checks (a pre-commit hook, a linter)   -> never skip them, and tell Claude why
              secret files (.env, keys)                     -> keep Claude's file tools out of them
-             source code, and hookify works on the machine -> warn when debug output is written into a file
+             source code                                   -> warn when debug output is written into a file (a hookify
+                                                              file rule where hookify works, else a native guard content rule)
 starter_set: the first three that apply
 question:    one AskUserQuestion. The numbered candidates, each with what it would write, go in the question text;
              the chips are [Starter set (Recommended)] [All of them] [None]; "other" takes numbers or a rule in the
@@ -44,13 +46,11 @@ in_setup:    the same list rides in the Stage 2 plan with the starter set marked
 ```yaml
 # why: the lightest mechanism that can express a rule has the fewest ways to fail
 permission_rule: "never run" or "ask before running" a command shape that a few fixed patterns cover, or "keep out of" a path
-native_guard:    Claude must read the reason for a block; or the rule needs an ask or a block on a shape fixed patterns
-                 cannot cover (a flag anywhere in the command, many spellings); or it is a command rule on a machine
-                 where hookify does not work
+native_guard:    Claude must read the reason for a block or a warn (a hookify warn reaches only the person); or the rule
+                 needs an ask or a block on a shape fixed patterns cannot cover (a flag anywhere in the command, many
+                 spellings); or it is a command rule or a file-content rule on a machine where hookify does not work
 hookify_rule:    hookify works on this machine ("The hookify path"), the rule is a pattern on a command or on file
                  content, a message to the person is enough, and the rule need not reach teammates
-no_mechanism:    a file-content rule on a machine where hookify does not work. The starter guard reads command text
-                 only. Say so and do not offer the rule
 ```
 
 ## A permission rule
@@ -163,14 +163,16 @@ events:      the plugin registers PreToolUse, PostToolUse, Stop and UserPromptSu
 # why: the starter guard is the one mechanism that tells Claude why a call was stopped, and it needs only Node
 copy:    hooks/starter-guard.mjs from the skill root to .claude/hooks/NAME.mjs in the project, byte for byte;
          one copy holds every native rule of the project
-edit:    the RULES array, nothing else. A rule has a name, a pattern (a RegExp on the command text, no g flag),
-         an action and a message. The first rule that matches answers, so list the blocks first.
-         Delete the example rules the person did not choose
+edit:    the RULES array, nothing else. A rule has a name, a pattern (a RegExp on the command text, or on file
+         content with on: 'content'; no g flag), an action and a message. The first rule that matches answers, so
+         list the blocks first. Delete the example rules the person did not choose
 actions: block: the call does not run, and Claude reads the reason (stderr, exit code 2)
          ask:   the person confirms the call
-         warn:  the call runs, and a note is shown to the person
-reads:   the command text of Bash and PowerShell calls, a quoted string or a commit message included; every other call passes
-wire:    one PreToolUse entry in .claude/settings.json, shown as a diff before the write
+         warn:  the call runs, and the note reaches the person (systemMessage) and Claude (additionalContext)
+reads:   the command text of Bash and PowerShell calls, a quoted string or a commit message included, and, for a rule
+         marked on: 'content', the content of a Write call and the new_string of an Edit call; every other call passes
+wire:    one PreToolUse entry in .claude/settings.json, shown as a diff before the write; its matcher is "Bash|PowerShell",
+         and "Bash|PowerShell|Write|Edit" once a rule reads file content, or that rule never sees a write
 live:    the host reloads hooks when the settings file changes; restart the session if the rule does not act
 missing: a wired entry whose file is gone or crashes does not stop the call; the host shows a hook error
 ```
@@ -182,7 +184,16 @@ A rule that stops a commit with its checks skipped and tells Claude why:
     message: 'Commit checks are there to be run. Fix what fails, or ask the person. Do not skip them.'},
 ```
 
-The settings entry that wires the copy:
+A rule that reads file content: it warns the person and Claude when a write adds a debugger statement.
+It is tested on the content of a Write call and on the new_string of an Edit call, never on a command:
+
+```js
+  {name: 'warn-debugger', on: 'content', pattern: /\bdebugger\b/, action: 'warn',
+    message: 'This write adds a debugger statement. Take it out before the commit.'},
+```
+
+The settings entry that wires the copy. With a content rule in the copy, the matcher becomes
+"Bash|PowerShell|Write|Edit":
 
 ```json
 {
@@ -222,18 +233,26 @@ echo '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | node .c
 node -e "JSON.parse(require('fs').readFileSync('.claude/settings.json','utf8'));console.log('settings parse')"
 ```
 
+For a content rule, fire a Write that must match and an Edit that must not:
+
+```bash
+echo '{"tool_name":"Write","tool_input":{"file_path":"src/a.js","content":"debugger;"}}' | node .claude/hooks/NAME.mjs; echo "exit $?"
+echo '{"tool_name":"Edit","tool_input":{"file_path":"src/a.js","old_string":"x","new_string":"const a = 1;"}}' | node .claude/hooks/NAME.mjs; echo "exit $?"
+```
+
 In PowerShell:
 
 ```powershell
 '{"tool_name":"Bash","tool_input":{"command":"git commit --no-verify -m x"}}' | node .claude/hooks/NAME.mjs; "exit $LASTEXITCODE"
 '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' | node .claude/hooks/NAME.mjs; "exit $LASTEXITCODE"
+'{"tool_name":"Write","tool_input":{"file_path":"src/a.js","content":"debugger;"}}' | node .claude/hooks/NAME.mjs; "exit $LASTEXITCODE"
 ```
 
 ```yaml
 # why: the three actions answer in three different ways; read the one the rule was written for
 block:    the reason on stderr ("no-skipped-checks: Commit checks ...") and exit code 2
 ask:      JSON on stdout with "permissionDecision":"ask" and the reason; exit code 0
-warn:     JSON on stdout with "systemMessage"; exit code 0
+warn:     JSON on stdout with "systemMessage" for the person and "additionalContext" under hookSpecificOutput for Claude; exit code 0
 no_match: nothing printed; exit code 0
 ```
 

@@ -7,9 +7,9 @@ of problem; the gate is the project's own check commands. Other terms are in ref
 
 ```
   work item
-    ->  SPECIFY     recon and the interview                               ->  the spec
+    ->  SPECIFY     recon, the interview, the tier                        ->  the spec
         [stop: spec approval, at standard and high_risk]
-    ->  PLAN        tier, work items, agent count                         ->  the wave plan
+    ->  PLAN        inventory, work items, agent count                    ->  the wave plan
         [stop: plan approval, at high_risk]
     ->  BUILD       chains in parallel, steps in order, a test first      \
     ->  GATE        the project's own check commands                       |  the executor,
@@ -46,7 +46,8 @@ spec:      docs/spec/<date>-<slug>.md, filled from references/templates/spec.md
 wave_plan: .claude/waves/<date>-<slug>.md, filled from references/templates/wave-plan.md
 findings:  .claude/waves/<date>-<slug>-findings.md, the disposition table
 packet:    .claude/waves/<date>-<slug>-packet/, assembled by scripts/verify-packet.mjs; the verifier
-           reads only this folder, and its verdict is saved there as verdict.md
+           reads only this folder and writes no file: it returns the verdict, and the controller
+           saves it there as verdict.md
 record:    docs/decisions/<date>-<slug>.md, written at CLOSE: what was built, the table with the
            person's answers, the verdict, the rollback point
 skill_root: the folder this skill was loaded from; references/, scripts/, workflows/, agents/ and
@@ -117,8 +118,11 @@ one_tree: the script has no worktree option: every agent it starts works in the 
           its brief says how the work comes back, because a worktree copy starts from the default
           branch (references/current-platform-contract.md, section "Subagents at run time")
 no_pause: a run cannot stop for a person; a consent moment that falls inside it is asked before it starts
-returns:  { build, finalGate, reviews, mustFixCount, fixRounds, unresolved, status }, where status is
-          GREEN or RED-SURFACE-TO-CONTROLLER; a lens that returned no report is missing from reviews
+returns:  { build, finalGate, reviews, mustFixCount, fixRounds, unresolved, errors, status }, where status is
+          GREEN or RED-SURFACE-TO-CONTROLLER; a lens that returned no report is missing from reviews, and
+          errors names an agent that threw
+after:    the script stops after the fix loop; the controller dispatches SYNTHESIZE (the architect) and
+          VERIFY (the verifier) itself
 ```
 
 - Treat the return as a claim: read the tree and the diff against the plan's write roots, and run the gate yourself, before trusting GREEN.
@@ -136,14 +140,15 @@ buildChains:   one chain for each group of work items that share a write root or
                in dependency order; every other item is a chain of its own
 step:
   key:         the item's id in the wave plan
-  prompt:      references/templates/brief.md filled from the plan: the goal, the files in scope (the
-               write root), the exclusions, the plan file and the section this item implements, and a
+  prompt:      references/templates/brief.md filled from the plan item: its goal, the files in scope (the
+               write root), its exclusions with the plan's exclusions line and the write roots of the
+               other items, its budget (or the plan's default), the plan file and the item's id, and a
                line that starts "Done-check:"; it stands alone, with every path and command written out
-  returns:     the script's build report carries the brief's returns: files_changed, tests_written,
-               red_then_green, gate_tail, and deviations (what was not done, and the central claim)
+  returns:     the script's build report has exactly the brief's returns, and all seven are required:
+               summary, files_changed, tests_written, red_then_green, evidence, not_done, central_claim
   agentType:   the roster agent's name when agent files are installed: NAME for a copy in the project's
                .claude/agents/, eidolon:NAME when Eidolon runs as a plugin; with neither, leave it out
-               and put the persona text (the body of agents/NAME.md under the skill root) at the top
+               and put the persona text (persona_text below) at the top
                of the prompt
   model, effort: the plan item's values; they come from the persona's agent file, and the plan may
                lower them, never raise them (references/conductor-standard.md, section "4. Model tiers")
@@ -154,31 +159,47 @@ lens:
                references/review-swarms.md or references/security-swarm.md and from the spec's risk
                answer; with no agent type, the persona text comes first
   agentType, model, effort: as for a step
-gatePrompt:    the verifier persona text; the project's gate commands in order, copied from the project
-               CLAUDE.md (where it names none, the items' done-checks); "run each, change nothing, fix
-               nothing"; and the report to return: { pass, summary, failing, output_tail }
-reviewContext: the read-only reviewer preamble every lens shares: change nothing; the spec path; how to
-               see the diff (the command, with the pre-run commit hash); the evidence a finding needs
-               (file and line, command and output); that must-fix means the change may not close with
-               it open; and that verdict carries pass or fail, the coverage score and what was not run
-fixFence:      the builder fence, reused for fixers: the builder's persona text (fullstack-engineer when
-               the plan seats more than one builder), the plan's write roots, the exclusions, and the
+gatePrompt:    the project's gate commands in order, copied from the project CLAUDE.md (where it names
+               none, the items' done-checks); "run each, change nothing, fix nothing"; and the report to
+               return: { pass, summary, failing, output_tail }
+reviewContext: the read-only reviewer preamble every lens shares, which the fix checker also runs
+               under: change nothing; the spec path; how to see the diff (the command, with the pre-run
+               commit hash); the evidence a finding needs (file and line, command and output); that
+               must-fix means the change may not close with it open; and that verdict carries pass or
+               fail, the coverage score and what was not run
+fixFence:      the builder fence, reused for fixers: the plan's write roots, the exclusions, and the
                standing limits: no commit, no dispatch, and what the person said the work must never do
-checker:       the script gives its fix checker no seat of its own; it runs under reviewContext, so
-               VERIFY rechecks what it passed
+seats:         optional { gate?, fixer?, checker? }, each { agentType?, model?, effort?, persona? }; the
+               script starts these agents itself, so seats is how they get a persona, a model and an
+               effort. It applies to every gate run (the first and one after each fix), to the fixer and
+               to the fix checker. A seat's persona is text the script puts in front of that seat's
+               prompt and no other
+seats_installed: with agent files installed, seat the gate and the checker as verifier and the fixer as
+               the plan's builder persona (fullstack-engineer when the plan seats more than one
+               builder), by agentType; gatePrompt, reviewContext and fixFence then carry no persona text
+seats_absent:  with no agent files, give each seat its persona text in seats.NAME.persona: the
+               verifier's for the gate and the checker, the builder's for the fixer. Keep reviewContext
+               free of any persona, because the script puts it in front of every lens
+persona_text:  the body of agents/NAME.md under the skill root; where the worker can read that folder,
+               a line in its place does the same job and keeps the prompt short: "Persona: NAME. First
+               read <skill root>/agents/NAME.md and work as it says; ignore its frontmatter."
 done_checks:   gatePrompt, reviewContext and fixFence each end with a line that starts "Done-check:",
                as every brief does
 maxFixRounds:  leave it out; the default is two and the script allows no more
-count:         steps + 1 gate + lenses, and at most 3 more per fix round (a fixer, the gate, a checker)
+count:         at standard and high_risk, steps + 1 gate + lenses + 1 architect (SYNTHESIZE) + 1 verifier
+               (VERIFY), and at most 3 more per fix round (a fixer, the gate, a checker); a fire drill or
+               a research leg adds a term of its own (references/templates/wave-plan.md)
 ```
 
 ```yaml
 # why: one small standard-tier plan turned into args; agent files are copied into the project, so seats are agent types
 plan:   .claude/waves/2026-12-01-rate-limit.md   # spec docs/spec/2026-12-01-rate-limit.md; pre-run commit a1b2c3d; CLAUDE.md gate: npm test, npm run lint
+exclusions: config/    # the plan's exclusions line; every brief repeats it
+budget:     40 turns   # the plan's default, for an item with no budget of its own
 items:
-  - {id: limiter,  write_root: src/limit/, depends_on: none,    persona: backend-data-engineer, model: sonnet, effort: high,   done_check: "npm test -- limit exits 0"}
-  - {id: wire-api, write_root: src/api/,   depends_on: limiter, persona: backend-data-engineer, model: sonnet, effort: medium, done_check: "npm test -- api exits 0"}
-  - {id: banner,   write_root: src/ui/,    depends_on: none,    persona: frontend-engineer,     model: sonnet, effort: medium, done_check: "npm test -- banner exits 0"}
+  - {id: limiter,  goal: "a client over the limit gets a 429 with a Retry-After header", write_root: src/limit/, exclusions: "the auth middleware", depends_on: none, persona: backend-data-engineer, model: sonnet, effort: high, done_check: "npm test -- limit exits 0"}
+  - {id: wire-api, goal: "every public route passes through the limiter", write_root: src/api/, exclusions: "the response bodies of the routes", depends_on: limiter, persona: backend-data-engineer, model: sonnet, effort: medium, done_check: "npm test -- api exits 0"}
+  - {id: banner,   goal: "a limited user sees a plain message and the wait time", write_root: src/ui/, exclusions: "the global stylesheet", depends_on: none, persona: frontend-engineer, model: sonnet, effort: medium, budget: 30 turns, done_check: "npm test -- banner exits 0"}
 args:
   buildChains:
     - - key: limiter
@@ -189,23 +210,31 @@ args:
           Persona: backend-data-engineer
           Goal: a client over the limit gets a 429 with a Retry-After header.
           Plan: .claude/waves/2026-12-01-rate-limit.md, item "limiter".
-          Scope: src/limit/ and its tests. Do not touch: src/api/, src/ui/, config/.
+          Scope: src/limit/ and its tests.
+          Do not touch: the auth middleware, config/, src/api/, src/ui/.
           Write the test first and show it fail before the change.
           Budget: 40 turns.
-          Return: files_changed, tests_written, red_then_green, gate_tail, and in deviations what
-          you did not do and your central claim with its falsifier and evidence.
+          Return: summary (result first, under about 2,000 tokens unless the Budget line says otherwise);
+            files_changed (the paths you wrote or removed); tests_written; red_then_green (true when each
+            new test failed before the change and passed after it); evidence (the done-check command and
+            the tail of its output, or the state you observed); not_done (what you did not do and why);
+            central_claim (the one claim your report rests on, with its cause, its falsifier and its evidence).
           Done-check: npm test -- limit exits 0
       - {key: wire-api, agentType: backend-data-engineer, model: sonnet, effort: medium, prompt: "<the brief for wire-api>"}
-    - - {key: banner, agentType: frontend-engineer, model: sonnet, effort: medium, prompt: "<the brief for banner>"}
-  gatePrompt: "<verifier persona text> Run in order: npm test; npm run lint. Change nothing and fix nothing. Report { pass, summary, failing, output_tail }.\nDone-check: both commands ran and the tail of their output is in the report."
+    - - {key: banner, agentType: frontend-engineer, model: sonnet, effort: medium, prompt: "<the brief for banner, with Budget: 30 turns>"}
+  gatePrompt: "Run in order: npm test; npm run lint. Change nothing and fix nothing. Report { pass, summary, failing, output_tail }.\nDone-check: both commands ran and the tail of their output is in the report."
   reviewContext: "Read-only review; change nothing. Spec: docs/spec/2026-12-01-rate-limit.md. Diff: git diff a1b2c3d. Every finding needs file and line and the output that shows it. must-fix means the change may not close with it open. Put pass or fail, your coverage score and what you did not run in verdict.\nDone-check: a verdict and every finding with its evidence are returned."
   lenses:
     - {key: security,     agentType: security-red,           model: opus,   effort: high, focus: "<the attack checks for the limiter and the api route>"}
     - {key: defense,      agentType: security-blue,          model: opus,   effort: high, focus: "<the defender rubric for the same surface>"}
     - {key: trust-safety, agentType: trust-safety-architect, model: opus,   effort: high, focus: "<privacy and accessibility checks for the banner and the logs>"}
-    - {key: code-review,  agentType: qa-test-lead,           model: sonnet, effort: high, focus: "<whether the suite guards the new behavior>"}
-  fixFence: "<fullstack-engineer persona text> Write only under src/limit/, src/api/, src/ui/ and their tests. Do not commit. Do not dispatch. Never touch config/.\nDone-check: npm test and npm run lint exit 0."
-count:  3 steps + 1 gate + 4 lenses = 8 agent runs, and at most 2 x 3 = 6 more in the fix loop
+    - {key: code-review,  agentType: qa-test-lead,           model: opus,   effort: high, focus: "<whether the suite guards the new behavior>"}
+  fixFence: "Write only under src/limit/, src/api/, src/ui/ and their tests. Do not commit. Do not dispatch. Never touch config/.\nDone-check: npm test and npm run lint exit 0."
+  seats:
+    gate:    {agentType: verifier,           model: opus,   effort: high}
+    fixer:   {agentType: fullstack-engineer, model: sonnet, effort: high}
+    checker: {agentType: verifier,           model: opus,   effort: high}
+count:  3 steps + 1 gate + 4 lenses + 1 architect + 1 verifier = 10 agent runs, and at most 2 x 3 = 6 more in the fix loop; the executor starts the first 8, and the controller starts the architect and the verifier
 ```
 
 ## Where each rule lives
@@ -254,8 +283,9 @@ history:      under the skill root, docs/spec/2026-06-08-eidolon-swarm-retrofit-
 6. SYNTHESIZE (standard, high_risk): dispatch the architect to build the disposition table
    (references/architect-synthesis.md), and fix its fix-now rows while a fix round remains.
 7. VERIFY (standard, high_risk): assemble the packet (references/cross-session.md, section "The verify
-   packet"), dispatch a fresh verifier that is given only the packet, and save its verdict beside
-   it. A red verdict spends a fix round; a third red re-plans.
+   packet"), dispatch a fresh verifier that is given only the packet, and save the verdict it
+   returns beside the packet as verdict.md; the verifier writes no file. A red verdict spends a fix
+   round; a third red re-plans.
 8. Final review (standard, high_risk): show the result, the table, the verdict and the evidence
    together, and ask the rows that need a human call in one round.
 9. SHIP, when the change deploys: run the ship swarm (references/review-swarms.md, section "Ship and

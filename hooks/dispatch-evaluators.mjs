@@ -23,7 +23,10 @@ export function appendLog(root, entry) {
 }
 export function readLog(root) {
   try {
-    return readFileSync(logPath(root), 'utf8').split('\n').flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } });
+    // Only plain objects count as rows: a line that is null, a number, a string or an array would make a reader throw.
+    return readFileSync(logPath(root), 'utf8').split('\n').flatMap(line => {
+      try { const row = JSON.parse(line); return row && typeof row === 'object' && !Array.isArray(row) ? [row] : []; } catch { return []; }
+    });
   } catch { return []; }
 }
 

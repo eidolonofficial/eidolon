@@ -26,6 +26,8 @@ export function manifestAt(root) {
   const seen=new Set();
   for(const entry of value.configurations){
     if(!entry||entry.path!=='.claude/settings.json'||seen.has(entry.path)||!Array.isArray(entry.handlers)||!entry.handlers.length||entry.handlers.length>128||!Array.isArray(entry.deny)||entry.deny.some(x=>typeof x!=='string'))throw Error('Invalid managed configuration');
+    // denyBefore (optional, written by scripts/install.mjs --guards): the floor rules the person had before the pack was wired, which --unwire leaves. Each one is a deny rule of this entry.
+    if(entry.denyBefore!==undefined&&(!Array.isArray(entry.denyBefore)||entry.denyBefore.some(x=>typeof x!=='string'||!entry.deny.includes(x))))throw Error('Invalid managed configuration');
     seen.add(entry.path);
     for(const key of entry.handlers){
       if(typeof key!=='string'||key.length>32768)throw Error('Invalid handler key');

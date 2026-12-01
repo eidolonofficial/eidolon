@@ -74,8 +74,11 @@ One entry, as `--guards` writes it:
 ```
 
 The same plan writes the deny floor (see "The two-layer floor") and `.eidolon/policy-manifest.json`,
-which lists the six handlers and the floor. `--unwire` removes what that manifest lists. An install
-made before 0.2 was wired without being asked and keeps its wiring until a person runs `--unwire`.
+which lists the six handlers and the floor. Under the optional key `denyBefore` it also names the floor
+rules the person already had before the pack was wired; each is one of the listed deny rules, and a
+manifest whose `denyBefore` holds anything else is invalid. `--unwire` removes what that manifest lists
+and leaves the `denyBefore` rules. An install made before 0.2 was wired without being asked and keeps
+its wiring until a person runs `--unwire`.
 
 One process runs per matcher. Each dispatcher passes the payload through an ordered list of pure
 evaluators (`runSuite` in `lib.mjs`). Precedence: the first block halts the call at once, so the
@@ -328,7 +331,7 @@ project's own guard (references/hook-generation.md, "The native path").
 
 | Hook | Event | Behavior |
 |---|---|---|
-| starter-guard.mjs | PreToolUse (Bash, PowerShell), once a copy is wired | A standalone starting point for a project's own rules: Node built-ins only, no imports, not part of the managed pack. It tests the command text of a Bash or PowerShell call against a `RULES` array (name, pattern, action, message), top to bottom, and the first rule that matches answers. `block` writes the reason to stderr and exits 2. `ask` returns `permissionDecision` "ask" with the reason. `warn` lets the call run and writes the note twice, as `systemMessage` for the person and as `additionalContext` for Claude. An action it does not know blocks, so a typo cannot turn a block into silence. Malformed input, another tool or no matching rule exits 0 with nothing written. It is a lexical match on the command text and nothing more. |
+| starter-guard.mjs | PreToolUse (Bash, PowerShell; also Write and Edit when a rule reads file content), once a copy is wired | A standalone starting point for a project's own rules: Node built-ins only, no imports, not part of the managed pack. It tests a call against a `RULES` array (name, pattern, action, message, and optionally `on: 'content'`), top to bottom, and the first rule that matches answers. A rule reads the command text of a Bash or PowerShell call, or, with `on: 'content'`, the new text of a file edit (the `content` of a Write, the `new_string` of an Edit, each `new_string` of a MultiEdit); a content rule needs the matcher `Bash\|PowerShell\|Write\|Edit`. `block` writes the reason to stderr and exits 2. `ask` returns `permissionDecision` "ask" with the reason. `warn` lets the call run and writes the note twice, as `systemMessage` for the person and as `additionalContext` for Claude. An action it does not know blocks, so a typo cannot turn a block into silence. Malformed input, another tool or no matching rule exits 0 with nothing written. It is a lexical match on the command text and the new file text and nothing more. |
 | session-save.mjs | PreCompact | Saves a run-state note (HEAD, branch, recent commits, tree summary) to `.claude/.session-state` before context is trimmed. |
 | session-restore.mjs | SessionStart | Restores that note as context, framed as a hypothesis and flagged when stale. |
 | seat-surface.mjs | SessionStart | Surfaces the seated persona, its anchors and enforced anti-behaviors on every session source. |
@@ -448,6 +451,12 @@ worktree_sessions: a desktop worktree session reads its settings and hooks from 
 unwired_here:      since 2026-12-01 this repository wires none of these hooks for its own sessions. The pack runs here only in its tests,
                    which start each hook as a child process with the hook JSON on stdin. The stop hook fix, the drift fix for worktrees
                    and the starter guard have not run under a live host session
+setup_registry:    with the pack wired, .claude/eidolon-manifest.yaml is a managed path: the deny floor and the runtime guard keep Claude
+                   from writing it. Setup Stage 10 keeps its artifact registry in that file, so in such a project setup shows the person
+                   the text to save instead of writing it
+write_rules:       the host documentation read at 2.1.333 says a permission rule of the form Write(path) matches nothing and Edit(path)
+                   covers every tool that edits files. The deny floor keeps its Write(...) entries for older hosts; their Edit(...) twins
+                   are the ones that act
 ```
 
 ## Tests

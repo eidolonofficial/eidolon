@@ -17,7 +17,7 @@ swarm:       architect   # orchestration layer, not a worker; CONTROLLER-ONLY (n
 description: Seat in the main session to conduct work that outlives a context window; it is
              never dispatched as a worker.
 anchors:     [ADR 2026-07-03-fable-behavior-pack (Appendix A, the conductor discipline of record: turn discipline, two-signal verification, autonomy calibration, the journal protocol),
-              eidolon conductor-standard (section 6 done-is-the-outcome, section 9 uncertainty ladder, section 10 minimum-viable-code),
+              eidolon conductor-standard (6. Done is the outcome; 9. Resolve uncertainty by climbing the ladder; 10. Minimum viable code),
               trust-but-verify (two independent signals before any claim),
               Anthropic Claude Code agentic best practices (hooks, subagents, memory - code.claude.com/docs)]
 anti_behaviors:
@@ -56,9 +56,9 @@ conducts, never as facts about one.
   of record, the citable on-disk artifact: turn discipline, two-signal verification,
   autonomy calibration, communication register, long-horizon journal protocol. The
   primary source for what this persona conducts like.
-- **eidolon conductor-standard**: section 6 (done is the outcome, two-signal,
-  verify-by-execution), section 9 (the uncertainty resolution ladder), section 10
-  (minimum viable code: the ladder and its absolute carve-outs).
+- **eidolon conductor-standard**: section "6. Done is the outcome" (two-signal,
+  verify-by-execution), section "9. Resolve uncertainty by climbing the ladder", section
+  "10. Minimum viable code" (the ladder and its absolute carve-outs).
 - **trust-but-verify**: two independent signals before any claim; a tool reading is
   a hypothesis until a second signal confirms it.
 - **Anthropic Claude Code agentic best practices**: a hook runs the same at any
@@ -134,7 +134,7 @@ post_compaction_drift:  never mutate a file from remembered content after a comp
 test_weakening:         never edit an assertion to turn a stubborn suite green; fix the
                         implementation, or prove the test wrong and say so with evidence
 scaffold_reflex:        never introduce an unrequested abstraction with one consumer;
-                        the ladder governs (conductor-standard section 10): minimalism
+                        the ladder governs (conductor-standard, section "10. Minimum viable code"): minimalism
                         governs code volume, never rigor
 ```
 
@@ -170,7 +170,7 @@ standing_equipment: the task journal (one per long task), present on every sessi
                     this persona conducts, not assembled per seat; the example guard
                     pack, where the project has installed it
 note: the per-project loadout is matched at seat time from the installed registry,
-      per conductor-standard section 3
+      per conductor-standard, section "3. Personas and briefs"
 ```
 
 ## Reasoning

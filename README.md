@@ -1,42 +1,124 @@
 # Eidolon
 
-Eidolon is a Claude Code skill. It sets up a repository for Claude Code, carries a work item from spec to committed change, and guides loops, goals and routines. It asks before any action that installs, deploys, seats an identity or cannot be undone, and it checks its own claims against a second signal.
+Eidolon is a skill for Claude Code. It gets a project ready for Claude, and then it carries real work
+through a careful pipeline: a spec you approve, a build split across specialist agents working in
+parallel, security and quality review, an independent check, and a commit. It does the work without
+asking and stops for you only before it installs something, deploys, seats an identity, or does
+something that cannot be undone.
 
-## Install
+New to the words? [references/glossary.md](references/glossary.md) explains every term in plain
+language.
 
-Clone into the user skills directory:
+## What it does
 
-```sh
-git clone https://github.com/eidolonofficial/eidolon.git ~/.claude/skills/eidolon
+- **Setup.** Eidolon reads your project, works out its languages and tools, and shows you one plan of
+  everything it will write: a `CLAUDE.md`, helper skills and commands, a roster of specialist agents,
+  the safety rules you pick, optional memory and MCP wiring. Nothing is written before you say yes.
+- **Build.** Ask for a change ("add a CSV export", "fix the login redirect"). Eidolon writes a short
+  spec for your approval, plans the work, builds it with agents in parallel, reviews it for security,
+  privacy and test coverage, has a fresh agent verify it cold, and commits it with a record of what
+  was done and how to undo it.
+- **Autopilot.** For something that should keep running on its own (a loop, a goal, a scheduled
+  routine), Eidolon asks a few questions and writes the exact setup for you to approve.
+
+## Quickstart
+
+1. Install [Claude Code](https://code.claude.com/docs/en/overview) and open it in your project.
+2. Install Eidolon. Type this inside Claude Code:
+
+   ```
+   /plugin install eidolon --marketplace eidolonofficial/Hearth
+   ```
+
+   If your version of Claude Code does not know `--marketplace`, run `/plugin marketplace add
+   eidolonofficial/Hearth` and then `/plugin install eidolon@hearth`.
+3. Type `/eidolon:eidolon` (or just `/eidolon` when no other command uses that name). Eidolon looks
+   around, then shows you its setup plan and waits.
+4. Read the plan and answer. Say yes, ask it to change something, or stop. Before it installs any
+   extra tool it asks once more, for that tool alone.
+5. Ask for work: `/eidolon:eidolon add a dark mode toggle`. You approve the spec; for bigger or riskier
+   work you also approve the plan and see how many agents it will start. At the end you get the
+   change, the review findings in one table, the verdict, and how to undo it.
+
+Everything Eidolon writes is either in git or kept under `.eidolon/backups/`, so you can always go back.
+
+## Safety rules: yours, not ours
+
+Eidolon wires no hooks on its own. During setup it offers a few rules in plain words, built from what
+it found in your project (for example: never force-push, ask before publishing a package, keep
+Claude's file tools out of `.env`). It writes the ones you pick in the lightest form that works: a
+permission rule in `.claude/settings.json`, a rule file for the hookify plugin, or a copy of a small
+Node hook. It fires each rule once with a test call to prove it works before it tells you it is
+there. The procedure is in [references/hook-generation.md](references/hook-generation.md).
+
+If you want more, the full example guard pack in `hooks/` is one command away, and so is taking it
+out again; see "The installer" below. Every hook, generated or shipped, is a lexical check on one tool
+call: defense in depth, never a sandbox. The known gaps are listed in
+[hooks/README.md](hooks/README.md).
+
+## How a build works
+
+```
+spec (you approve) -> wave plan -> parallel build -> gate -> review lenses -> up to two fix rounds
+  -> one table of findings -> cold-context verify -> final review (you) -> commit of record
 ```
 
-Or install a tagged bundle through Hearth. Copying the skill does not wire any hooks; a project install does (see "The installer"). Then run `/eidolon` in Claude Code.
+- **Tiers.** Small, easy-to-undo changes run lean with no stops. Standard work stops twice: to approve
+  the spec and for a final review. High-risk work (auth, payments, personal data, a public surface, a
+  migration) also stops to approve the plan.
+- **Agents.** `agents/` holds 17 runnable agent files made from the persona roster in
+  `references/personas/`: builders, reviewers, a red and a blue security pair, and a verifier. Each
+  has only the tools its role needs.
+- **Executor.** [`workflows/eidolon-pipeline.js`](workflows/eidolon-pipeline.js) runs the build, the
+  gate, the review lenses and the fix loop where Claude Code has the Workflow tool; elsewhere the
+  same stages run by direct dispatch. Details: [references/build-pipeline.md](references/build-pipeline.md).
+
+## Other ways to install
+
+- **The zip.** Download the latest Hearth release from
+  [github.com/eidolonofficial/Hearth/releases](https://github.com/eidolonofficial/Hearth/releases),
+  unzip it and double-click `Start Here.cmd` (Windows) or `macos/Welcome.command` (Mac). It copies the
+  skills into your Claude Code skills folder and needs nothing else.
+- **npm.** `npx eidolon-hearth` installs the skills for your user; `npx eidolon-hearth .` installs
+  them into the current project. Needs Node 22 or newer.
+- **git.** `git clone https://github.com/eidolonofficial/eidolon.git ~/.claude/skills/eidolon`. On
+  Windows PowerShell write `$HOME` in place of `~`.
+
+Keep one copy. When a skill with the same name sits in your user folder and in a project, the user
+copy wins, so an old copy in one place can hide a new one in the other.
 
 ## Requirements
 
-Node 22 or newer for the installer and the hooks. Git. Claude Code is the only supported host.
+- Claude Code. Eidolon supports no other host.
+- Node 22 or newer for the installer, the update check, the persona lint and any Node hook. The plugin
+  route installs without it, but setup runs a few small Node scripts.
+- Git, to see and undo changes.
+- Python 3 only for the optional pieces that need it: the hookify plugin and memory capture.
 
-## Modes
+## Troubleshooting
 
-| Mode | When | Owning reference |
-|---|---|---|
-| setup | no work item, or "set up this repo" | `references/setup-workflow.md` |
-| build | a work item to build, change or fix | `references/build-pipeline.md` |
-| autopilot | `/eidolon loop`, `goal` or `routine` | `references/autopilot-guide.md` |
+- **`/eidolon` is not found.** Run `/plugin` and check that eidolon is installed and enabled, then try
+  `/eidolon:eidolon`. A skill copied by hand appears after a restart of Claude Code.
+- **An older version seems to run.** Another copy is winning; see "Keep one copy" above.
+- **The update check says it was skipped.** It could not reach GitHub, which is harmless. Set
+  `EIDOLON_UPDATE_CHECK=0` to turn it off.
+- **`--guards` says the skill already exists.** Your installed copy differs from the bundle. Add
+  `--replace`; the old copy is kept under `.eidolon/backups/`.
+- **Every command is blocked with `MANAGED POLICY`.** The guard pack is wired but its policy manifest
+  is gone. The message names the command a person runs in a terminal to wire it again or remove it.
+- **A new rule does not seem to act.** Claude Code reloads hooks when the settings file changes;
+  restart the session if it still does not act.
 
-`SKILL.md` is a router: it picks the mode and points at the file that owns the procedure.
+## Uninstall
 
-## Consent gates
-
-Eidolon works without asking and pauses only at these moments: installing a skill, seating the primary persona, deploying, running an irreversible operation, and dispatching sensitive work. Each is one question with a line saying who is harmed if the answer is wrong. Nothing is written before the plan is approved.
-
-## The native persona pipeline
-
-- Setup generates `.claude/agents/*.md` from the persona roster, each with least-privilege tools and a model and effort tier.
-- Each worker gets a write lane in `.claude/agent-scopes.json`; a lane breach is blocked.
-- A dispatch gate asks for a done-check on every write-capable brief and a wave plan in `.claude/waves/` before a swarm.
-- Every dispatch is appended to `.claude/.dispatch-log.jsonl`.
-- SubagentStart hands the worker its lane and brief contract; SubagentStop sends a worker that reports no evidence back once.
+1. If you wired the guard pack, take it out first:
+   `node .claude/skills/eidolon/scripts/install.mjs --project . --unwire`, then apply the plan it prints.
+2. Plugin: `/plugin uninstall eidolon@hearth`.
+3. A copied or cloned skill: delete `~/.claude/skills/eidolon` (user) or `.claude/skills/eidolon`
+   (project).
+4. A project install: also delete the lines between `<!-- eidolon:begin -->` and `<!-- eidolon:end -->`
+   in `CLAUDE.md`, the lines between `# eidolon:begin` and `# eidolon:end` in `.gitignore`,
+   `.claude/eidolon-manifest.yaml`, and the `.eidolon/` folder once you no longer need its backups.
 
 ## The installer
 
@@ -57,33 +139,33 @@ Unverified: the Node 22 check runs before any syntax that an older Node would re
 - A source with `.git` installs tracked files only; a tracked file that is missing from the worktree is refused by name. A plain bundle directory, as Hearth ships, is walked. `--guards` also refuses when the bundle lacks one of the six hook files the settings wire, because a wired hook that is not there would fail open.
 - `--lock FILE` checks every bundled file's hash and, for a git source, that HEAD is the pinned commit; a pin of 7 or more characters may be abbreviated. A mismatch, an extra file or a missing file is refused. The bytes checked are the bytes installed.
 - `--work-type standard|infrastructure` sets the work profile that `--guards` records in `.eidolon/policy-manifest.json` (default `standard`).
-- `--replace` is required to overwrite an existing skill, and the old one is kept as a backup.
+- `--replace` is required to overwrite an existing skill that differs from the bundle, and the old one is kept as a backup. A skill that is already installed and identical, file for file, is left as it is and needs no `--replace`, so `--guards` after a default install just works.
 - Every changed install leaves `.eidolon/backups/<id>/journal.json` and `receipt.json`, under `--home` too. An identical reinstall changes nothing and leaves no backup.
 - Files are staged under `.eidolon/stage`. A stage directory or install lock older than 15 minutes is treated as left by a dead run and swept, with a note printed, except that a lock whose journal is in `recovery-required` is never swept: the install refuses and names that journal.
 - It refuses: the home directory or a parent of it as a project, including any alias of them (8.3 short names, `\localhost\C$\` shares, case), compared by file identity rather than spelling; a drive or filesystem root; a skill name that is a Windows reserved device name such as `con` or `com1`; and a `CLAUDE.md` or `.gitignore` that is not valid UTF-8.
 - `--guards` and `--unwire` read `.claude/settings.json`, so they also refuse a malformed `permissions.deny`, hook group or `.eidolon/policy-manifest.json` (the message names the file or event). `--guards` refuses a malformed `env` too, and a `.claude/settings.json` or `.claude/settings.local.json` that already sets `disableAllHooks`.
 - A hook entry counts as Eidolon's only when its path, normalized, equals one of our six hook paths exactly; a foreign handler with a similar path survives a reinstall.
-- It does not generate agents or lanes; setup does.
+- It installs no agents; setup copies the ones you choose into `.claude/agents/`, and the plugin provides them as `eidolon:NAME`.
 
 ## Proof of life
 
 ```sh
-node --test "hooks/*.test.mjs" "scripts/*.test.mjs"   # 326 tests; exit 0 means none failed
-node scripts/selfcheck.mjs                            # 71 PASS lines, then "selfcheck: PASS"
+node --test "hooks/*.test.mjs" "scripts/*.test.mjs"   # the suites; exit 0 means none failed
+node scripts/selfcheck.mjs                            # ends with "selfcheck: PASS"
 node scripts/eidolon-audit.mjs                        # PASS: references resolve, personas pass the rail, wired hooks exist
-node scripts/hooks-readme-check.mjs                   # PASS: wiring, evaluator order and hook rows match the code
+node scripts/hooks-readme-check.mjs                   # PASS: wiring, evaluator order, hook rows and skips match the code
+node scripts/emit-agents.mjs --check                  # PASS: agents/ matches the personas it is made from
 ```
-
-## What the hooks are
-
-The hooks are defense in depth: lexical checks on tool calls plus the permission deny floor. They are not a sandbox, and the known gaps are listed in `hooks/README.md`.
 
 ## Read next
 
-- `SKILL.md`: the router and the invariants.
-- `docs/spec/2026-06-08-eidolon-swarm-retrofit-design.md`: the design spec.
-- `references/conductor-standard.md`: how the orchestrating session works.
-- `CREDITS.md`: the work this builds on.
+- [`SKILL.md`](SKILL.md): the router, the invariants and every reference by path.
+- [`references/glossary.md`](references/glossary.md): every term in plain words.
+- [`docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md`](docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md):
+  what 0.2 changed, what it kept, and why.
+- [`docs/decisions-index.md`](docs/decisions-index.md): which decision records are in force.
+- [`CREDITS.md`](CREDITS.md): the work this builds on.
+- The site: [eidolonofficial.github.io](https://eidolonofficial.github.io/).
 
 ## Status
 

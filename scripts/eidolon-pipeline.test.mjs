@@ -21,7 +21,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 // What each kind of agent reports when a test does not say otherwise. The kind is the label prefix.
 const REPORTS = {
-  build: { files_changed: ['src/parse.js'], tests_written: ['src/parse.test.js'], red_then_green: true, gate_tail: 'ok', deviations: '' },
+  build: { summary: 'parser fixed', files_changed: ['src/parse.js'], tests_written: ['src/parse.test.js'], red_then_green: true, evidence: 'npm test: 12 pass', not_done: [], central_claim: 'the last row is kept' },
   gate: { pass: true, summary: 'all checks pass', failing: [], output_tail: 'ok' },
   review: { verdict: 'clean', findings: [] },
   fix: { addressed: ['parser drops the last row'], files_changed: ['src/parse.js'], notes: 'ok' },
@@ -101,7 +101,8 @@ test('a: green path returns GREEN; chains overlap and the steps of one chain run
   assert.ok(at(events, 'end gate:full') < at(events, 'start review:logic'), 'the lenses start after the gate');
   assert.deepEqual(phases.slice(0, 3), ['Build', 'Gate', 'Review']);
 
-  assert.deepEqual(Object.keys(result).sort(), ['build', 'finalGate', 'fixRounds', 'mustFixCount', 'reviews', 'status', 'unresolved']);
+  assert.deepEqual(Object.keys(result).sort(), ['build', 'errors', 'finalGate', 'fixRounds', 'mustFixCount', 'reviews', 'status', 'unresolved']);
+  assert.deepEqual(result.errors, []);
   assert.deepEqual(result.build.map((c) => c.failed), [false, false]);
   assert.deepEqual(result.build.map((c) => c.steps.map((s) => s.key)), [['a1', 'a2'], ['b1']]);
   assert.deepEqual(result.build[0].steps[1].report, REPORTS.build);
@@ -250,20 +251,89 @@ test('e: no build chains or no lenses is a valid run: the gate still decides', a
   assert.match(gateOnly.result.unresolved[0].title, /red after fix round 2/);
 });
 
-test('f: a review that returns nothing is dropped and logged by lens, and findings keep their own lens', async () => {
+test('f: a review that returns nothing is logged by lens, keeps the run RED, and findings keep their own lens', async () => {
   const lenses = [{ key: 'style', focus: 'naming' }, { key: 'logic', focus: 'correctness' }, { key: 'perf', focus: 'hot paths' }];
   const { result, logs, calls, labels } = await run(baseArgs({ lenses }), (c) => {
     if (c.label === 'review:style') return null; // skipped, or died after retries
-    if (c.label === 'review:perf') throw new Error('agent error'); // parallel() turns a throw into null
+    if (c.label === 'review:perf') throw new Error('agent error');
     if (c.label === 'review:logic') return { verdict: 'blocked', findings: [finding('must-fix')] };
   });
   assert.equal(count(labels, 'review:'), 3, 'every lens was started');
-  assert.deepEqual(result.reviews.map((r) => r.lens), ['logic'], 'the dropped lenses are gone and the survivor keeps its own key');
+  assert.deepEqual(result.reviews.map((r) => r.lens), ['logic'], 'only the lens that reported is in reviews, under its own key');
   assert.ok(logs.some((l) => l.includes('style')), 'the lens that returned null is named in a log line');
   assert.ok(logs.some((l) => l.includes('perf')), 'the lens that threw is named in a log line');
-  assert.match(calls.find((c) => c.label === 'fix:round-1').prompt, /"lens": "logic"/, 'the finding is not credited to the dropped first lens');
+  assert.deepEqual(result.errors, [{ label: 'review:perf', message: 'agent error' }], 'the thrown message is kept for the controller');
+  assert.match(calls.find((c) => c.label === 'fix:round-1').prompt, /"lens": "logic"/, 'the finding is not credited to a silent lens');
   assert.equal(result.mustFixCount, 1);
-  assert.equal(result.status, 'GREEN', 'the fix resolved it; a dropped lens does not change the status');
+  assert.deepEqual(result.unresolved.map((u) => u.title), ['lens style returned no report', 'lens perf returned no report'],
+    'the fix resolved the finding, but two lenses never reviewed the change');
+  assert.equal(result.status, 'RED-SURFACE-TO-CONTROLLER', 'GREEN needs every lens to have reported');
+});
+
+test('seats pass agentType, model and effort to every gate run, the fixer and the checker, and to nothing else', async () => {
+  const seats = { gate: { agentType: 'verifier', model: 'opus' }, fixer: { agentType: 'fullstack-engineer', effort: 'high' }, checker: { agentType: 'verifier' } };
+  const { calls } = await run(baseArgs({ seats }), stuck);
+  const opts = (prefix) => calls.filter((c) => c.label.startsWith(prefix)).map((c) => c.opts);
+  for (const o of opts('gate:')) { assert.equal(o.agentType, 'verifier'); assert.equal(o.model, 'opus'); assert.equal(o.effort, undefined); }
+  for (const o of opts('fix:')) { assert.equal(o.agentType, 'fullstack-engineer'); assert.equal(o.effort, 'high'); assert.equal(o.model, undefined); }
+  for (const o of opts('verify:')) assert.equal(o.agentType, 'verifier');
+  for (const o of [...opts('build:'), ...opts('review:')]) assert.ok(!('agentType' in o) && !('model' in o), 'a seat never leaks to a build step or a lens');
+  assert.equal(opts('gate:').length, 3, 'the first gate and both gates after a fix round are seated');
+  const plain = await run(baseArgs(), stuck);
+  for (const c of plain.calls.filter((x) => /^(gate|fix|verify):/.test(x.label))) assert.ok(!('agentType' in c.opts) && !('model' in c.opts), 'without seats they inherit');
+});
+
+test('a seat persona goes in front of that seat prompt only, and never reaches a lens', async () => {
+  const seats = { gate: { persona: 'PERSONA-GATE' }, fixer: { persona: 'PERSONA-FIXER' }, checker: { persona: 'PERSONA-CHECKER' } };
+  const { calls } = await run(baseArgs({ seats }), stuck);
+  const prompts = (prefix) => calls.filter((c) => c.label.startsWith(prefix)).map((c) => c.prompt);
+  for (const p of prompts('gate:')) assert.ok(p.startsWith('PERSONA-GATE\n\nGATE-PROMPT'), 'every gate run starts with its persona');
+  for (const p of prompts('fix:')) assert.ok(p.startsWith('PERSONA-FIXER\n\n'), 'the fixer starts with its persona');
+  for (const p of prompts('verify:')) assert.ok(p.startsWith('PERSONA-CHECKER\n\nREVIEW-CONTEXT'), 'the checker starts with its persona, then the shared context');
+  for (const p of [...prompts('review:'), ...prompts('build:')]) assert.ok(!/PERSONA-/.test(p), 'no seat persona reaches a lens or a build step');
+  for (const c of calls) assert.ok(!('persona' in c.opts), 'persona is prompt text, never an agent() option');
+});
+
+test('seats are checked before any agent starts: unknown seat, unknown key, a value that is not text', async () => {
+  for (const [seats, pattern] of [
+    [{ judge: { agentType: 'verifier' } }, /unknown seat "judge"/],
+    [{ gate: { role: 'verifier' } }, /unknown key "role" in seats\.gate/],
+    [{ checker: { persona: 7 } }, /seats\.checker\.persona is not text/],
+    [{ fixer: { model: 3 } }, /seats\.fixer\.model is not text/],
+    [{ checker: 'verifier' }, /seats\.checker is not an object/],
+    [['verifier'], /seats is not an object/],
+  ]) {
+    const calls = [];
+    await assert.rejects(run(baseArgs({ seats }), undefined, calls), pattern);
+    assert.equal(calls.length, 0, 'no agent started for ' + JSON.stringify(seats));
+  }
+});
+
+test('an agent that throws outside parallel() loses nothing: the gate, the fixer and the checker', async () => {
+  const gateThrows = await run(baseArgs(), (c) => { if (c.label === 'gate:full') throw new Error('gate died'); });
+  assert.equal(gateThrows.result.status, 'RED-SURFACE-TO-CONTROLLER');
+  assert.deepEqual(gateThrows.result.build.map((ch) => ch.failed), [false, false], 'the build reports are still there');
+  assert.deepEqual(gateThrows.result.reviews.map((r) => r.lens), ['logic'], 'the lenses still ran and reported');
+  assert.deepEqual(gateThrows.result.errors, [{ label: 'gate:full', message: 'gate died' }]);
+
+  const fixerThrows = await run(baseArgs(), (c) => { if (c.label.startsWith('fix:')) throw new Error('fixer died'); return stuck(c); });
+  assert.equal(fixerThrows.result.fixRounds.length, 2, 'a fixer that throws still spends its round');
+  assert.equal(fixerThrows.result.errors.filter((e) => e.message === 'fixer died').length, 2);
+  assert.equal(fixerThrows.result.status, 'RED-SURFACE-TO-CONTROLLER');
+
+  const checkerThrows = await run(baseArgs(), (c) => {
+    if (c.label.startsWith('verify:')) throw new Error('checker died');
+    if (c.kind === 'review') return { verdict: 'blocked', findings: [finding('must-fix')] };
+  });
+  assert.deepEqual(checkerThrows.result.unresolved.map((u) => u.title), ['parser drops the last row'], 'the finding stays open');
+  assert.ok(checkerThrows.result.errors.some((e) => e.label === 'verify:round-1' && e.message === 'checker died'));
+});
+
+test('a build step reports the brief contract and nothing else', async () => {
+  const { calls } = await run(baseArgs());
+  const schema = calls.find((c) => c.label === 'build:a1').opts.schema;
+  assert.deepEqual(schema.required, ['summary', 'files_changed', 'tests_written', 'red_then_green', 'evidence', 'not_done', 'central_claim']);
+  assert.deepEqual(Object.keys(schema.properties), schema.required);
 });
 
 test('model, effort and agentType pass through only when given; a security lens gets effort high', async () => {

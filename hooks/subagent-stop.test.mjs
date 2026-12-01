@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, mkdirSync, rmSync, realpathSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, rmSync, realpathSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -84,4 +84,14 @@ test('S7 malformed input fails open with empty stdout', t => {
     const r = spawnSync(process.execPath, [HOOK, '--project', root], {cwd: root, input, encoding: 'utf8', timeout: 15000});
     silent(r, 'input ' + input);
   }
+});
+
+test('S8 a log line that is valid JSON but not an object is skipped, so the hook still logs and still sends back once', t => {
+  const root = project(t);
+  mkdirSync(dirname(logPath(root)), {recursive: true});
+  writeFileSync(logPath(root), ['null', '3', '"text"', '[1,2]', JSON.stringify({kind: 'dispatch', agent_type: 'builder'}), ''].join('\n'));
+  assert.deepEqual(readLog(root).map(l => l.kind), ['dispatch'], 'only the object row is read');
+  sentBack(stop(root, 'All finished.', {agent_id: 'w9'}), 'the first firing after the odd lines');
+  silent(stop(root, 'Done.', {agent_id: 'w9'}), 'the second firing');
+  assert.deepEqual(outcomes(root).map(l => l.sent_back), [true, false]);
 });

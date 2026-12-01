@@ -51,6 +51,10 @@ export function inventory(root, filtered = false) {
   walk(root); return files;
 }
 const lstatExists = path => { try { lstatSync(path); return true; } catch { return false; } };
+// Two file sets are the same skill when they hold the same paths with the same bytes and executable bits.
+const sameFile = (a, b) => hash(a.bytes) === hash(b.bytes) && (a.mode & 0o111) === (b.mode & 0o111);
+const isFolder = path => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
+const sameFiles = (have, want) => have.size === want.size && [...want].every(([key, file]) => have.has(key) && sameFile(have.get(key), file));
 export function fingerprint(path) {
   if (!existsSync(path)) return null;
   if (lstatSync(path).isFile()) return hash(readFileSync(path));
@@ -264,7 +268,14 @@ export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], p
   afterLockCheck?.();
   const items = [], configurations = [];
   const textItem = (path, text) => items.push({ path: confinedPath(root, root, path), text, merge: true });
-  for (const src of sources) items.push({ path: confinedPath(root, root, '.claude/skills/' + src.name), files: bundles.get(src), merge: false });
+  const notes = [];
+  for (const src of sources) {
+    const path = confinedPath(root, root, '.claude/skills/' + src.name), files = bundles.get(src);
+    // The same skill, file for file and byte for byte, is already there: nothing to replace, so no --replace and no backup.
+    // Only a folder can be the same skill; a file or a link in its place stays an item, and the apply refuses or replaces it as before.
+    if (isFolder(path) && sameFiles(inventory(path), files)) { notes.push('.claude/skills/' + src.name + ' is already installed and identical to this bundle, so it is left as it is.'); continue; }
+    items.push({ path, files, merge: false });
+  }
   if (wireHooks) {
     if (!project || !sources.some(s => s.name === 'eidolon')) throw Error('Hook wiring (--guards) needs --project and an Eidolon bundle');
     const path = join(root, '.claude', 'settings.json');
@@ -294,7 +305,7 @@ export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], p
     const keep=Array.isArray(previous.configurations)?previous.configurations.filter(c=>!configurations.some(n=>n.path===c.path)):[];
     textItem(join(root,MANIFEST),json({version:1,owner:'Eidolon',workType,configurations:[...keep,...configurations],protectedPaths:['.claude/skills/eidolon',MANIFEST,'.claude/eidolon-manifest.yaml']}));
   }
-  const notes = unwire ? unwireItems(root, textItem) : undefined;
+  if (unwire) notes.push(...unwireItems(root, textItem));
   if (project && !unwire) {
     const legacy=join(root,'.claude/eidolon-manifest.yaml'), stub=stubAt(legacy);
     if (stub === null || wireHooks && stub === STUB) textItem(legacy, wireHooks ? WIRED_STUB : STUB);
@@ -319,7 +330,7 @@ export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], p
   for (const item of items) item.original = fingerprint(item.path);
   const plan = {version:1, root, items, workType, replace,
     sourcePins:sources.map(src=>({name:src.name,path:realpathSync(resolve(src.source)),fingerprint:filesFingerprint(bundles.get(src)),commit:pins[src.name]??null}))};
-  if (notes) plan.notes = notes;
+  if (notes.length) plan.notes = notes;
   plan.digest=planDigest(plan); planSeals.set(plan,plan.digest); return plan;
 }
 
@@ -357,7 +368,7 @@ function recoveryJournal(lock, root) {
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null;
   return read(join(dir, 'journal.json'))?.phase === 'recovery-required' ? join(dir, 'journal.json') : null;
 }
-// An unwire plan carries notes; they travel with its result, so a wrapper that binds the plan object prints them too.
+// A plan may carry notes (an unwire, or a skill left as it is); they travel with its result, so a wrapper that binds the plan object prints them too.
 export function applyPlan(plan, options) {
   const result=applyItems(plan, options);
   return plan.notes ? {...result,notes:plan.notes} : result;
@@ -459,8 +470,8 @@ function previewsOf(plan) {
     if (item.files) {
       // Replacing an existing skill: list what changes by fingerprint, without a content diff.
       if (!existsSync(item.path)) continue;
-      const have = inventory(item.path), same = (a, b) => hash(a.bytes) === hash(b.bytes) && (a.mode & 0o111) === (b.mode & 0o111);
-      const files = { added: [...item.files.keys()].filter(k => !have.has(k)), changed: [...item.files].filter(([k, f]) => have.has(k) && !same(have.get(k), f)).map(([k]) => k), removed: [...have.keys()].filter(k => !item.files.has(k)) };
+      const have = inventory(item.path);
+      const files = { added: [...item.files.keys()].filter(k => !have.has(k)), changed: [...item.files].filter(([k, f]) => have.has(k) && !sameFile(have.get(k), f)).map(([k]) => k), removed: [...have.keys()].filter(k => !item.files.has(k)) };
       if (Object.values(files).some(list => list.length)) out.push({ path: item.path, files });
       continue;
     }
@@ -483,7 +494,7 @@ const HELP = [
   '--guards         with --project: also wire the example guard pack. Six hook handlers and a permission deny floor go into .claude/settings.json, and .eidolon/policy-manifest.json records them. Refused when .claude/settings.json or .claude/settings.local.json sets disableAllHooks, or when the bundle lacks a hook file.',
   '--unwire         with --project: take that wiring out of an existing install, with the same preview, digest and backup. It removes the handlers and deny rules the policy manifest lists and nothing else; other handlers, your own deny rules, the skill and the two blocks stay. Without a policy manifest it removes the handlers at the Eidolon hook paths, leaves deny rules alone and says so. When nothing is wired it says so and writes nothing. Cannot be combined with --guards, --home or --replace.',
   '--yes --expect-plan DIGEST   apply exactly the previewed plan. Run the preview first and pass the digest it prints. --yes without --expect-plan is refused and prints no digest.',
-  '--replace        allow replacing an existing skill; the old one is kept under .eidolon/backups.',
+  '--replace        allow replacing an existing skill that differs from the bundle; the old one is kept under .eidolon/backups. An identical installed skill is left as it is and needs no --replace.',
   '--lock FILE      verify every bundled file against a vendor lock; a git source must be at the pinned commit (a pin of 7 or more characters may be abbreviated).',
   '--work-type standard|infrastructure   work profile recorded in the policy manifest by --guards (default standard).',
   'The installer never writes env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, effortLevel or maxEffortLevel. Versions before 0.2 set them; --unwire leaves them, because it cannot tell them apart from your own values.',

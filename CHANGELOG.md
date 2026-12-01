@@ -1,5 +1,49 @@
 # Changelog
 
+## v0.2.0 (unreleased)
+
+The guard pack becomes an opt-in example, Eidolon generates a project's own safety rules,
+and the build pipeline gets an executor and a runnable agent roster. The decision record is
+`docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md`; it lists every rule
+that was removed or loosened and every rule kept on purpose.
+
+Changed: a project install (`scripts/install.mjs --project`) wires no hooks, adds no
+permission rules and never writes `effortLevel`, `maxEffortLevel` or
+`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`. `--guards` wires the example guard pack as before;
+`--unwire` takes that wiring out again with the same preview, digest and backup; `--dry-run`
+names the preview; an unknown option is refused by name; an installed skill identical to the
+bundle needs no `--replace`.
+
+Added:
+- `references/hook-generation.md` and `hooks/starter-guard.mjs`: setup offers a few rules in
+  plain words and writes the chosen ones as permission rules, hookify rules or a copy of the
+  starter guard (command text or, with `on: 'content'`, the new text of a file edit), each
+  fired once before it is reported.
+- `workflows/eidolon-pipeline.js`: the build executor, a Workflow script that runs parallel
+  build chains, one gate, the review lenses and at most two fix rounds; optional `seats` for
+  the gate, the fixer and the checker; a thrown agent error is kept, never fatal.
+- `agents/`: 17 runnable agent files generated from `references/personas/` by
+  `scripts/emit-agents.mjs` (with `--check`); new personas `security-red`, `security-blue`
+  and `verifier`; the lint holds every roster persona to a runnable header.
+- `references/glossary.md`, `references/templates/` (spec, wave plan, brief) and
+  `docs/decisions-index.md`.
+
+Rewritten: the reference documents for current Claude Code (checked against its
+documentation at 2.1.333): one delegation rule, parallel by default, the agent count stated
+before launch, human stops only at the edges, findings in one table, no fixed lease, no
+model-version premises. `references/current-platform-contract.md` carries a minimum version
+per claim.
+
+Fixed (each with a record in `docs/fixes/`): the SubagentStop hook kept finished workers
+running without end; the drift guard counted every write in a git worktree as scaffold; the
+update check compared two different version streams. Also: the model-tier check advises
+instead of asking, eight ordinary words left the sensitive-dispatch list, and a
+`[CONTROLLER-ONLY]` title is a controller-only seat.
+
+Gates: the hooks README check reads the installer's `--guards` plan and lists every test
+skip; selfcheck also checks the agent roster and dash-checks the root documents, every
+reference, the agents and the workflows; CI runs the gates on three systems.
+
 ## v0.1.3 (2026-10-14)
 
 Docs and tests: wording tidied in two decision records and two test fixtures. No hook or

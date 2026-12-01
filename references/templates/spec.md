@@ -26,7 +26,8 @@ boundaries:
   never:          <the project's standing never-do rules>
 
 # why: a guess written down as a fact is a defect; the build cannot close while a question stands.
-#      When nothing is open, delete the item and write "open_questions: none"
+#      When nothing is open, write "open_questions: none" in place of the list, without the AMBIGUOUS tag:
+#      the tag marks a question that stands
 open_questions:
   - AMBIGUOUS: <what is not settled: the two readings, or the fact that is missing>
 ```

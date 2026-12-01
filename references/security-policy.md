@@ -69,8 +69,12 @@ deploy_or_ship:
 dispatch_sensitive_work:
   trigger:       dispatching destructive work, a deploy, or work on sensitive data (a migration,
                  anything touching prod, PII, payments, or credentials).
-  action:        ask the human before the dispatch; proceed on an explicit yes.
-  example_guard: guard-dispatch (ask, when the dispatch text names such work)
+  action:        ask the human before the dispatch; proceed on an explicit yes. Dispatching the security or
+                 trust-and-safety swarm to review a change is not such work, and it asks nothing.
+  example_guard: guard-dispatch (ask), only when the dispatch text names destructive, deploy or sensitive-data
+                 phrases; it never asks for a review swarm. The guard pack also asks before a write-capable
+                 dispatch when no wave plan is newer than the session; that ask is a property of the pack, not
+                 a rule of this policy (references/conductor-standard.md, section "2. Dispatch and the wave plan")
 
 subagent_out_of_lane:
   trigger:       a dispatched subagent is asked to (or tries to) seat the Expediter (the

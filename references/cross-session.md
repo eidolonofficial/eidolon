@@ -31,8 +31,8 @@ packet:
                  a change to it shows
 verdict:
   result:        PASS or red, each red with its file and line and the rubric item it fails
-  where:         verdict.md in the packet folder: a separate session writes it there, and the
-                 controller saves there what an in-session verifier returns
+  where:         verdict.md in the packet folder. The verifier writes no file: the controller saves
+                 there what an in-session verifier returns, and what the separate session printed
 contract:        the verifier reads only the packet and gives back only the verdict: no conversation,
                  no inheritance, no shared context
 ```
@@ -47,8 +47,9 @@ PLAN names this run cross-session
   -> the controller assembles the packet
   -> a fresh session starts with only the packet path, as a headless run
      (references/current-platform-contract.md, section "Headless runs")
-  -> the cold session re-derives PASS or red from the packet and writes the verdict
-  -> the controller reads the verdict; a red spends a fix round: two at most, and a third red re-plans
+  -> the cold session re-derives PASS or red from the packet and returns the verdict as its closing message
+  -> the controller saves the verdict as verdict.md in the packet folder and reads it; a red spends a
+     fix round: two at most, and a third red re-plans
 ```
 
 - List the tools the headless run needs before it starts; with nobody present, an ask is a denial.

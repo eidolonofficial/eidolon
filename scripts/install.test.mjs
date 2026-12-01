@@ -587,3 +587,40 @@ test('v0.2 a failed --unwire apply rolls back, a change after the preview is ref
     assert.equal(text(bad, file), body);
   }
 });
+
+test('v0.2 an identical installed skill is not a replacement: --guards after a default install needs no --replace', t => {
+  const root = tmp(t), sources = eidolon(t);
+  install({ project: root, sources, dryRun: false });
+  const plan = planInstall({ project: root, sources, wireHooks: true });
+  assert.ok(!plan.items.some(i => i.files), 'the identical skill folder is not in the plan');
+  assert.ok(plan.notes.some(n => /\.claude\/skills\/eidolon is already installed and identical/.test(n)), 'the preview says so');
+  const before = backupsOf(root), result = install({ project: root, sources, wireHooks: true, dryRun: false });
+  assert.ok(result.changed > 0);
+  assert.equal(settings(root).hooks.PreToolUse.length, 3, 'the pack is wired');
+  const receipt = JSON.parse(readFileSync(join(result.backups, 'receipt.json')));
+  assert.ok(!receipt.changes.some(c => c.path.endsWith('eidolon')), 'the skill folder was not backed up or rewritten');
+  assert.ok(backupsOf(root).length >= before.length);
+});
+test('v0.2 a second default install over an identical one is a no-op that writes nothing', t => {
+  const root = tmp(t), sources = eidolon(t);
+  install({ project: root, sources, dryRun: false });
+  const before = backupsOf(root), result = install({ project: root, sources, dryRun: false });
+  assert.equal(result.changed, 0); assert.equal(result.backups, null); assert.deepEqual(backupsOf(root), before);
+});
+test('v0.2 one changed byte in the installed skill brings the refusal back, and --replace still backs it up', t => {
+  const root = tmp(t), sources = eidolon(t);
+  install({ project: root, sources, dryRun: false });
+  const skill = join(root, '.claude/skills/eidolon/SKILL.md'), original = readFileSync(skill);
+  writeFileSync(skill, Buffer.concat([original, Buffer.from(' ')]));
+  assert.throws(() => install({ project: root, sources, wireHooks: true, dryRun: false }), /replace/);
+  const result = install({ project: root, sources, wireHooks: true, replace: true, dryRun: false });
+  const backup = JSON.parse(readFileSync(join(result.backups, 'receipt.json'))).changes.find(c => c.path.endsWith('eidolon')).backup;
+  assert.deepEqual(readFileSync(join(backup, 'SKILL.md')), Buffer.concat([original, Buffer.from(' ')]), 'the edited copy is kept');
+  assert.deepEqual(readFileSync(skill), original, 'the bundle copy is back');
+});
+test('v0.2 an extra file in the installed skill also counts as different', t => {
+  const root = tmp(t), sources = eidolon(t);
+  install({ project: root, sources, dryRun: false });
+  put(root, '.claude/skills/eidolon/notes.md', 'mine');
+  assert.throws(() => install({ project: root, sources, dryRun: false }), /replace/);
+});

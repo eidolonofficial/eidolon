@@ -115,7 +115,7 @@ post_fix_verify: red's own detection re-run on a signal independent of the one t
                  payload alone, which a blocklist would pass), and the ASVS requirement
                  re-checked against the fixed code, each with its output; a fix that
                  does not pass both is reopened, not counted
-fire_drill:      a cosmetic fix (the matched variable renamed) still fails post-fix
+fire_drill:      at high_risk only: a cosmetic fix (the matched variable renamed) still fails post-fix
                  verify; if it passes, the verify signal is not independent and nothing
                  it cleared is trusted. The drill runs in a scratch copy: the cosmetic
                  fix is applied there, post-fix verify is run against it, and the copy is

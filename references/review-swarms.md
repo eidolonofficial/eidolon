@@ -19,8 +19,8 @@ findings:     go to the architect's one table (references/architect-synthesis.md
               disposition table"); no swarm takes a finding to the person itself
 out_of_scope: a finding beyond self-assessment (a formal privacy assessment, an assistive-technology
               audit) is escalated to independent review, never faked
-five_parts:   each swarm below names its failure, its evidence, its manifest, its fire drill and what
-              blocks closeout
+five_parts:   each swarm below names its failure, its evidence, its manifest, its fire drill (run at
+              high_risk only) and what blocks closeout
 loadout:      each persona's own file lists the skills it uses
 ```
 
@@ -79,7 +79,8 @@ never_final:   the swarm never reviews its own work as the last signal; the lens
 required: [the test name and the behavior it checks, the test output red before the change, the test
            output green after, the spec acceptance line the change satisfies, the diff that made it pass]
 rejected: ["I implemented it", "it works", "looks done", a green with no red before it]
-executor: each step reports files_changed, tests_written, red_then_green, gate_tail and deviations
+executor: each step reports summary, files_changed, tests_written, red_then_green, evidence, not_done and
+          central_claim, all required (references/templates/brief.md)
 ```
 
 ### What blocks closeout
@@ -95,18 +96,21 @@ scope_drift:   changes outside the item's write root landed in the diff
 
 ## Code review swarm
 
-Finds redundancy and unguarded behavior at REVIEW, at every tier; at trivial, only when behavior
-changed. Seated as qa-test-lead (references/personas/qa-test-lead.md).
+Finds redundancy and unguarded behavior at REVIEW; at trivial it is the only lens, and runs when
+behavior changed. Seated as qa-test-lead (references/personas/qa-test-lead.md), which has no Edit or Write.
 
 ```yaml
 # why: a cleanup is safe only when the suite proves that nothing it runs has changed
-read_only:          as a lens it changes nothing; it proposes, and a builder applies
+read_only:          the lens changes nothing and applies nothing; it returns each simplification, each
+                    duplicate to remove and each missing test as a proposed patch with the file and the
+                    exact lines, and a builder applies it (a fix round, or a later work item)
 guards_behavior:    the tests that passed before the change still exist and still pass: none deleted,
                     skipped or weakened to go green
 behavior_change:    a change in behavior that the spec does not ask for is a finding for a builder,
                     never a silent edit
 simplify_and_dedup: duplication, dead code, a tangled path or a needless abstraction is a finding with
-                    the proposed diff; when it is applied, the passing set stays identical
+                    the proposed patch; the lens runs the suite with the patch applied in a scratch copy
+                    that is discarded, and the passing set must stay identical
 guarding_proof:     a refactor is safe only where the suite guards the behavior; where it does not,
                     the gap is a finding before any cleanup
 named_failure:      a behavior-changing edit disguised as a cleanup
@@ -116,8 +120,9 @@ manifest:           what could be simplified, what was left alone and why, and w
 
 ```yaml
 # why: what the lens hands forward, and the claims that are refused
-required: [the suite result before the change and after it (the two passing sets), each proposed
-           simplification as a diff, for a behavior change the file and line and the test that shows it]
+required: [the suite result before the change and, with the proposed patches applied in a scratch copy, after
+           them (the two passing sets), each proposed simplification or missing test as a patch, for a
+           behavior change the file and line and the test that shows it]
 rejected: ["cleaned it up", "simpler now", a green after with no identical green before, a refactor in
            a region with no behavior-guarding test]
 ```
@@ -184,6 +189,9 @@ devops-release-engineer, with documentation-architect for the changelog and the 
 # why: a deploy is the step a commit cannot take back, so readiness is shown item by item and the person says go
 consent:       the deploy is a consent moment at any tier: the person approves it after the checklist
                is green; a screenshot or a health check proves the deploy happened, not that it is right
+deploys_on:    only a brief that states the person's sign-off for this release; without one the swarm
+               returns the readiness evidence and the go or no-go question, and runs no deploy, however
+               green the checklist (references/personas/devops-release-engineer.md)
 interview:     before the checklist, ask only what the spec and recon leave open, one question at a
                time (references/interview.md): where it deploys, who it affects, what the rollback
                is, what must be in place first, and what deployed and healthy looks like in a way

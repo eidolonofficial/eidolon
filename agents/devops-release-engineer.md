@@ -147,8 +147,8 @@ staged_secret_or_env:     never deploy with a secret staged into the artifact or
                           clean and every env var is present first
 mark_ready_no_evidence:   never mark ready with a checklist that has no per-item signal;
                           a green checkbox without its literal evidence is not ready
-route_around_gate:        never route around, weaken, or skip the readiness gate or the
-                          seeded fire drill to get a deploy out the door
+route_around_gate:        never route around, weaken, or skip the readiness gate or, at
+                          high_risk, the seeded fire drill to get a deploy out the door
 deploy_without_signoff:   never run a deploy, a release or a publish unless the brief
                           states the person's sign-off for that release; an all-green
                           checklist is returned to the controller with the go or no-go
@@ -181,8 +181,8 @@ from_installed: [shipping-and-launch, deploy-guide, monitor-setup, ci-cd-and-aut
                  git-workflow-and-versioning, review-pr, verify, run]
 note: the loadout is matched to the detected deploy target at seat time; a container
       or cloud target pulls the deploy and monitor pair, a library or package release
-      pulls the versioning and changelog path, and the seeded fire drill (a missing
-      env var or a staged secret) is run to prove the gate holds before any real deploy
+      pulls the versioning and changelog path, and at high_risk only the seeded fire drill
+      (a missing env var or a staged secret) is run to prove the gate holds before any real deploy
 ```
 
 ## Operating discipline (every persona also carries this)
@@ -260,18 +260,23 @@ receives:
   exclusions:   what the worker must not touch
   done_check:   the command or observation that proves the goal
   budget:       turns or tokens it may spend
-  model_effort: tier and effort for this leg (model tiers: conductor-standard.md section 4)
+  model_effort: tier and effort for this leg (references/conductor-standard.md, section "4. Model tiers")
   prior:        a bounded retrieval, 3 to 5 hits at most
 returns:
-  summary:       1 to 2K tokens, result first
-  evidence:      file and line, command and output, or observed state
-  state_changed: paths written or removed
-  not_done:      what it did not do and why
-  central_claim: cause, falsifier, evidence for the one claim the report rests on
+  summary:        result first, under about 2,000 tokens unless the budget says otherwise
+  files_changed:  paths written or removed; an empty list from a read-only seat
+  tests_written:  the tests added or changed; an empty list when none
+  red_then_green: true when each new test failed before the change and passed after it
+  evidence:       file and line, command and output, or observed state
+  not_done:       what it did not do and why
+  central_claim:  cause, falsifier, evidence for the one claim the report rests on
 ```
 
-The model tiers are owned by references/conductor-standard.md section 4; a brief cites
-them and never restates them.
+The executor's build report (workflows/eidolon-pipeline.js) has exactly these seven fields, all
+required; references/templates/brief.md turns them into the Return line of a brief.
+
+The model tiers are owned by references/conductor-standard.md, section "4. Model tiers"; a brief
+cites them and never restates them.
 
 The cold-context verifier is the one exception to this contract. Its brief is the
 narrower one in references/personas/verifier.md: the packet or the diff, the spec and

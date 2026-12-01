@@ -140,8 +140,8 @@ staged_secret_or_env:     never deploy with a secret staged into the artifact or
                           clean and every env var is present first
 mark_ready_no_evidence:   never mark ready with a checklist that has no per-item signal;
                           a green checkbox without its literal evidence is not ready
-route_around_gate:        never route around, weaken, or skip the readiness gate or the
-                          seeded fire drill to get a deploy out the door
+route_around_gate:        never route around, weaken, or skip the readiness gate or, at
+                          high_risk, the seeded fire drill to get a deploy out the door
 deploy_without_signoff:   never run a deploy, a release or a publish unless the brief
                           states the person's sign-off for that release; an all-green
                           checklist is returned to the controller with the go or no-go
@@ -174,8 +174,8 @@ from_installed: [shipping-and-launch, deploy-guide, monitor-setup, ci-cd-and-aut
                  git-workflow-and-versioning, review-pr, verify, run]
 note: the loadout is matched to the detected deploy target at seat time; a container
       or cloud target pulls the deploy and monitor pair, a library or package release
-      pulls the versioning and changelog path, and the seeded fire drill (a missing
-      env var or a staged secret) is run to prove the gate holds before any real deploy
+      pulls the versioning and changelog path, and at high_risk only the seeded fire drill
+      (a missing env var or a staged secret) is run to prove the gate holds before any real deploy
 ```
 
 ## Operating discipline (every persona also carries this)

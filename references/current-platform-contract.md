@@ -61,6 +61,9 @@ on_failure:      the key onFailure set to block turns that failure into a block:
 person_or_model: systemMessage reaches the person and not the model (a hookify rule's message travels in it); the model reads additionalContext
 continue_false:  continue set to false stops Claude; it does not block a PreToolUse call
 live_edits:      a hook edit in a settings file applies to the running session; restart if it does not show after a few seconds
+powershell_pipe: observed on 2026-12-01, not documented: in Windows PowerShell 5.1 a string piped to a native program carries a
+                 UTF-8 byte order mark, so a sample event can fail to parse (the hookify engine then fails open); set
+                 [Console]::InputEncoding to UTF-8 without a byte order mark first ([System.Text.UTF8Encoding]::new($false))
 ```
 
 ```yaml
@@ -212,6 +215,9 @@ validate:        claude plugin validate PATH (with --strict) checks a plugin or 
                  commands in a folder; exit 1 on a failure, 2 on an unexpected error; --json [2.1.259]
 one_session:     claude --plugin-dir PATH (a folder or a .zip, repeatable) loads a plugin for one session and overrides an
                  installed plugin of the same name; /reload-plugins picks up its edits
+own_plugin:      Eidolon's own plugin ships no hooks/hooks.json and no hooks key in its manifest: the host loads both for
+                 everyone who installs a plugin, so either would wire hooks with no opt-in; the guard pack is wired only
+                 by scripts/install.mjs --guards
 ```
 
 ## Skills

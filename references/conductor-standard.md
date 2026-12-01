@@ -34,10 +34,13 @@ file:        .claude/waves/<date>-<slug>.md, filled from references/templates/wa
              (a wave is one round of agents launched together)
 outcome:     the signal the work exists for, named before work starts (section 6)
 inventory:   a read-only look at the files, data and running state the work touches
-items:       the work items; each has a write root (the files it may change), disjoint from that of
-             every item that runs beside it, its dependencies, a persona, a model and an effort
-             (section 4), and a done-check (the command or observation that proves the item)
-count:       the number of agent runs, written as arithmetic
+items:       the work items; each has an id, a goal (the outcome it makes true, in one sentence), a
+             write root (the files it may change), disjoint from that of every item that runs beside
+             it, its exclusions (what it must not touch), its dependencies, a persona, a model and an
+             effort (section 4), a done-check (the command or observation that proves the item), and
+             may have a budget; the plan also has a default budget for an item with none
+count:       the number of agent runs, written as arithmetic: steps + 1 gate + lenses + 1 architect
+             (SYNTHESIZE) + 1 verifier (VERIFY), and at most 3 more per fix round (references/templates/wave-plan.md)
 stops:       the human stops this build will make (section 8)
 resume:      an existing plan is reused when it still matches the tree; it is a planning
              artifact and need not be newer than the session
@@ -102,7 +105,9 @@ hire:            when recon names a gap no roster persona anchors, generate an e
                  it with the plan (references/find-skills-reach.md, section "Hiring an expert persona")
 brief:           every dispatch carries the Brief contract (references/persona-template.md, section
                  "Brief contract"), filled from references/templates/brief.md; a brief is the
-                 prompt a worker starts from
+                 prompt a worker starts from, and the worker returns summary, files_changed,
+                 tests_written, red_then_green, evidence, not_done and central_claim, the seven
+                 fields of the executor's build report
 reasoning:       every claim states its cause, mechanism, falsifier and evidence, the controller's
                  included (references/persona-template.md, section "Reasoning")
 ```
@@ -120,11 +125,12 @@ tiers:
   - tier:    premium judgment
     models:  [opus]
     effort:  [high, xhigh]
-    use:     security and trust review, architecture synthesis, a failed item a re-plan moves up
+    use:     security and trust review, verification and code review (the roster puts qa-test-lead
+             and verifier here), architecture synthesis, a failed item a re-plan moves up
   - tier:    workhorse
     models:  [sonnet]
     effort:  [medium, high]
-    use:     build chains, focused review, research, tests
+    use:     build chains, research, tests, a narrow check of one file or one fix
   - tier:    fast mechanical
     models:  [haiku]
     effort:  [low, medium]

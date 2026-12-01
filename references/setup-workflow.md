@@ -91,8 +91,9 @@ dry_run:   with --dry-run, stop here
 ```yaml
 # why: the person's own agent is built to the same template as the roster, so it answers to named standards
 what:    the primary persona (references/persona-template.md, section "The primary persona")
-source:  the proposal the plan carried; its anchors (the named standards it holds the code to) come from recon, and
-         the person is never asked to name a standard from memory
+source:  the proposal the Stage 2 plan carried, ratified by the plan approval, with no question round of its own; its
+         anchors (the named standards it holds the code to) come from recon, and the person is never asked to name a
+         standard from memory
 file:    references/personas/<project>-primary.md in the project, assembled against the template
 lint:    node "$EIDOLON_SKILL_ROOT/scripts/persona-lint.mjs" "$REPO_ROOT/references/personas/<project>-primary.md"
 on_fail: propose grounded anchors from the detected stack and assemble again; a persona that fails the lint is never seated
@@ -150,16 +151,21 @@ live:         a skill loads without a restart; check that the running session li
 
 ```yaml
 # why: an agent file is a persona with its tools, model and effort already set, so nobody writes frontmatter by hand
-source:  the agents/ folder at the skill root: one runnable file per roster persona, generated from
-         references/personas/*.md by scripts/emit-agents.mjs
-plugin:  when the Agent tool lists eidolon:NAME agent types, the plugin provides the roster; copy nothing
-copy:    otherwise copy the chosen files, byte for byte, into the project's .claude/agents/; a file already there
-         under the same name is left alone and reported
+source:  the agents/ folder at the skill root: 17 runnable files, the 16 roster personas of references/personas/ plus
+         skill-scout. The 16 are generated from the personas by scripts/emit-agents.mjs, which also copies the hand-written
+         references/agents/skill-scout.md into agents/ unchanged. geospatial-viz-engineer is not among them: it moved to
+         references/personas/examples/ and is never installed
+plugin:  when the Agent tool lists eidolon:NAME agent types, the plugin provides the roster; copy nothing, and dispatch
+         by that name
+copy:    otherwise copy each chosen agents/NAME.md, byte for byte, into the project's .claude/agents/; a file already
+         there under the same name is left alone and reported
 chosen:  the builders that match the detected stack, the reviewers, and the verifier (the fresh agent that checks a
          finished build from the diff, the spec and a rubric); the plan listed them
-scout:   references/agents/skill-scout.md is copied the same way, so a later skill gap reuses one discovery path
+scout:   agents/skill-scout.md is copied the same way (or eidolon:skill-scout is used), so a later skill gap reuses one
+         discovery path
+tools:   each file already carries its tools, model and effort, set by the emitter; setup adds nothing to them
 nesting: whether a worker (a dispatched agent) may start helpers follows the host and its brief, the prompt it
-         starts from (references/conductor-standard.md section 2); setup writes no spawn-depth variable
+         starts from (references/conductor-standard.md, section "2. Dispatch and the wave plan")
 lanes:   .claude/agent-scopes.json, the folders each worker may write to, is read only by the guard pack
          (hooks/README.md, section "Write lanes"); write it only in a project that wires the pack
 ```
@@ -288,9 +294,10 @@ for s in .claude/skills/*/SKILL.md; do head -1 "$s" | grep -q '^---$' && echo "$
 seat_ask: one AskUserQuestion with a plain-language summary of the persona: [Seat it] [Edit] [Explain]
 seat:     on the yes, and only for a persona that passed Stage 9's lint, write .claude/active-persona.json (persona id,
           title, anchors, and both anti-behavior layers: the shared destructive floor and the persona's own lines)
-read_by:  the CLAUDE.md line that names the persona file; the seat-surface hook, when the plan wired it, which puts
-          the seat in context at each session start; and persona-conduct-guard, the example guard that checks the
-          seat's anti-behaviors on each tool call when the guard pack is installed
+read_by:  the CLAUDE.md line that names the persona file; the seat-surface template hook (hooks/README.md, section
+          "Template hooks"), when the plan wired it, which puts the seat in context at each session start. Enforcing the
+          seat's anti-behaviors on each tool call is persona-conduct-guard's job, and it does that only when the guard
+          pack is installed; without the pack the seat is read and binds Claude, and nothing blocks
 registry: .claude/eidolon-manifest.yaml, below; where the guard pack is wired it protects that file, so give the
           person the text to save
 logs:     docs/fixes/ and docs/insights/, for what broke and what worked
@@ -305,7 +312,7 @@ artifacts:
   - path: .claude/skills/...              kind: skill    status: ...          last_verified: <date>
   - path: .claude/agents/...              kind: agent    status: ...          last_verified: <date>
   - path: .claude/settings.json           kind: rule     mechanism: permission rule  last_verified: <date>
-  - path: .claude/hooks/NAME.mjs          kind: rule     mechanism: native guard, PreToolUse(Bash|PowerShell)  last_verified: <date>
+  - path: .claude/hooks/NAME.mjs          kind: rule     mechanism: native guard, PreToolUse(Bash|PowerShell, plus Write|Edit when a rule reads file content)  last_verified: <date>
   - path: "<effective-post-commit-path>"  kind: capture  last_verified: <date>  # Stage 9 postCommit.path, never a hardcoded default
 logs:
   fixes:    docs/fixes/        # FIX-YYYY-MM-DD-<slug>.md, flat markdown

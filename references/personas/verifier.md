@@ -65,9 +65,9 @@ two_signals:    trust-but-verify: no claim ships on one signal; a reading is a h
 packet:         the verify packet assembled by scripts/verify-packet.mjs (the diff, the
                 spec, the rubric and a hashed manifest) and its contract in
                 references/cross-session.md: read only the packet, return only the verdict.
-                The verdict is this agent's final message and it writes no file. On a
-                cross-session run the session that hosts the verifier, or the orchestrator
-                that launched it, saves that message as the verdict file
+                The verdict is this agent's final message and it writes no file; the
+                controller saves that message as verdict.md in the packet folder, after an
+                in-session run and after a cross-session run alike
 oracle:         spec-driven-development; the acceptance criteria of the approved spec
                 decide what correct means, not the diff and not the builder
 ```
@@ -277,7 +277,7 @@ returns:
   verdict:       PASS or RED first, and the closing line of the evidence contract last
   per_item:      each rubric item and each acceptance criterion with its two signals
   not_checked:   what it could not check, the reason, and the probe that would settle it
-  state_changed: nothing in the working tree; a scratch copy is made and discarded
+  files_changed: none in the working tree and none in the packet; a scratch copy is made and discarded
   central_claim: cause, falsifier, evidence for the verdict
 ```
 

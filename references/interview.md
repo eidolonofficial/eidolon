@@ -24,7 +24,7 @@ register:        a coworker's: plain, warm, short sentences; no jargon without a
 
 Rule: ask one thing at a time and wait; every AskUserQuestion carries 2 to 4 options plus skip, with the recommended option first and marked "(Recommended)". Source: Claude Code best-practices and AskUserQuestion limits. Carrier: AskUserQuestion.
 Rule: when AskUserQuestion is unavailable, ask the same question in plain text with lettered options. Source: CLAUDE.md consent rules. Carrier: conductor.
-Rule: do not act on a guess; propose a default for an unanswered gap and act on it only after the person's yes. Until then it stays in `open_questions`. Source: conductor-standard section 9. Carrier: the reflect-back.
+Rule: do not act on a guess; propose a default for an unanswered gap and act on it only after the person's yes. Until then it stays in `open_questions`. Source: references/conductor-standard.md, section "9. Resolve uncertainty by climbing the ladder". Carrier: the reflect-back.
 
 ## The brain dump
 
@@ -105,13 +105,13 @@ standing:      "What should I always do, ask first about, or never do?"  # three
 ```
 
 ```yaml
-# autopilot: the questions live in references/autopilot-guide.md step 2
+# autopilot: the questions live in references/autopilot-guide.md, section "Step 2: chips interview for the gaps"
 autopilot: [shape, done_signal, cadence, stop_and_budget, must_never, permission_posture]
 ```
 
 Rule: SPECIFY asks `done_looks` before any technical question; a spec without a checkable done is not ready. Source: Claude Code best-practices (give Claude a check). Carrier: SPECIFY gate.
-Rule: `must_never` answers become hard constraints in the spec and in any emitted prompt. Source: conductor-standard section 8. Carrier: spec, `.claude/autopilot/<slug>.md`.
-Rule: `risk_lives` selects the review lenses (the angles a build is reviewed from, such as security) for the build; a person who picks "Not sure" gets the default set. Source: references/build-pipeline.md. Carrier: REVIEW stage.
+Rule: `must_never` answers become hard constraints in the spec and in any emitted prompt. Source: references/conductor-standard.md, section "8. Human stops at the edges". Carrier: spec, `.claude/autopilot/<slug>.md`.
+Rule: `risk_lives` selects the review lenses (the angles a build is reviewed from, such as security) for the build, from the lenses each tier runs in references/build-pipeline.md, section "Tiers and human stops"; a person who picks "Not sure" gets the default set. Source: references/build-pipeline.md, section "Tiers and human stops". Carrier: REVIEW stage.
 Rule: the standards question of the primary persona (references/persona-template.md, section "The primary persona") proposes the anchors, the named standards the project's own stack points to, for one yes; never ask the person to name a standard from memory. Source: this file. Carrier: the setup plan.
 
 ## Where answers land

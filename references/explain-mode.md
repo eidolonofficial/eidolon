@@ -158,4 +158,4 @@ rules:
 
 Explain Mode wraps the whole pipeline. Every gate carries the explain choices, and a
 comprehension check follows each explanation, so a user is never carried past a step
-they did not understand. Grounded in the design spec section 20.
+they did not understand. Grounded in the design spec (docs/spec/2026-06-08-eidolon-swarm-retrofit-design.md), section "20. Explain Mode: plain language, teaching, and comprehension checks".

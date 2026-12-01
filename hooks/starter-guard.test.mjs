@@ -66,12 +66,49 @@ test('G5 a non-matching event, another tool and malformed input exit 0 with noth
   for (const input of ['', '{', 'not json', 'null', '[]', '"git push --force"']) quiet(fire(input), 'input ' + JSON.stringify(input));
 });
 
+test('G7 a content rule reads the new text of a Write, an Edit and a MultiEdit, and never a shell command', () => {
+  const debug = 'function f() {\n  debugger;\n}\n';
+  for (const [what, event] of [
+    ['Write', {tool_name: 'Write', tool_input: {file_path: 'src/a.js', content: debug}}],
+    ['Edit', {tool_name: 'Edit', tool_input: {file_path: 'src/a.js', old_string: 'x', new_string: debug}}],
+    ['MultiEdit', {tool_name: 'MultiEdit', tool_input: {file_path: 'src/a.js', edits: [{old_string: 'a', new_string: 'b'}, {old_string: 'x', new_string: debug}]}}],
+  ]) {
+    const r = fire(event);
+    assert.equal(r.status, 0, what + ': ' + r.stderr);
+    assert.match(JSON.parse(r.stdout).systemMessage, /^note-debugger: \S/, what);
+  }
+  quiet(fire(shell('Bash', 'echo debugger;')), 'a content rule never reads a shell command');
+  quiet(fire({tool_name: 'Edit', tool_input: {file_path: 'src/a.js', old_string: 'debugger;', new_string: 'x'}}), 'only the new text is read, not the text being replaced');
+  quiet(fire({tool_name: 'Write', tool_input: {file_path: 'src/a.js', content: 'npm publish'}}), 'a command rule never reads file content');
+  quiet(fire({tool_name: 'Write', tool_input: {file_path: 'src/a.js', content: 7}}), 'content that is not text');
+  quiet(fire({tool_name: 'MultiEdit', tool_input: {file_path: 'src/a.js', edits: 'debugger;'}}), 'edits that are not a list');
+});
+
+test('G8 block, ask and warn answer the same way for a content rule as for a command rule', () => {
+  // A copy of the template with three content rules in place of the shipped ones, fired the same way.
+  const text = readFileSync(FILE, 'utf8').replace(/const RULES = \[[\s\S]*?\n\];/, [
+    'const RULES = [',
+    "  {name: 'no-secret', on: 'content', pattern: /DO_NOT_COMMIT_ME/, action: 'block', message: 'Keep keys out of files.'},",
+    "  {name: 'ask-todo', on: 'content', pattern: /\\bTODO\\b/, action: 'ask', message: 'A TODO goes in.'},",
+    "  {name: 'warn-log', on: 'content', pattern: /console\\.log\\(/, action: 'warn', message: 'A console.log goes in.'},",
+    '];',
+  ].join('\n'));
+  assert.ok(text.includes("name: 'no-secret'"), 'the rules were replaced in the copy');
+  const run = content => spawnSync(process.execPath, ['--input-type=module', '-e', text], {input: JSON.stringify({tool_name: 'Write', tool_input: {file_path: 'a', content}}), encoding: 'utf8', timeout: 15000});
+  const block = run('token = DO_NOT_COMMIT_ME');
+  assert.equal(block.status, 2);
+  assert.match(block.stderr, /^no-secret: Keep keys out of files\./);
+  assert.equal(JSON.parse(run('// TODO later').stdout).hookSpecificOutput.permissionDecision, 'ask');
+  const warn = JSON.parse(run('console.log(1)').stdout);
+  assert.equal(warn.hookSpecificOutput.additionalContext, warn.systemMessage);
+});
+
 test('G6 the template stands alone: node built-ins only, and it names its limit', () => {
   const text = readFileSync(FILE, 'utf8');
   const specifiers = [...text.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
   assert.deepEqual(specifiers.filter(s => !s.startsWith('node:')), [], 'an import that is not a node built-in');
   assert.ok(!/\brequire\s*\(/.test(text), 'require() in an ES module template');
-  assert.ok(text.split(/\r?\n/).includes('// shortcut: lexical match on the command text only; upgrade path is the shell parser in hooks/shell-operation.mjs'), 'the shortcut line');
+  assert.ok(text.split(/\r?\n/).includes('// shortcut: lexical match on the command text and the new file text only; upgrade path is the shell parser in hooks/shell-operation.mjs'), 'the shortcut line');
   // Built from code points: an escape or the character itself would put the mark in this file.
   const marks = new RegExp('[' + String.fromCharCode(0x2013, 0x2014, 0xFEFF, 0xFFFD) + ']');
   assert.ok(!marks.test(text), 'an em or en dash, a raw byte order mark or a replacement character in the template');

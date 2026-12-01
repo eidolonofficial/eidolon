@@ -44,7 +44,10 @@ export function auditRepo(root) {
       .map(String)
       .filter((f) => f.endsWith(".md") && !/README/i.test(f));
     for (const f of files) {
-      const r = validatePersona(readFileSync(join(pdir, f), "utf8"));
+      // The same rule the lint's command line uses: a house persona (*-primary.md) carries its problem-solving
+      // section, and every other persona the runnable header an agent file is made from.
+      const primary = /-primary\.md$/i.test(f);
+      const r = validatePersona(readFileSync(join(pdir, f), "utf8"), { primary, roster: !primary });
       if (!r.ok) problems.push("persona fails the rail (" + f + "): " + r.problems.join(", "));
     }
   }

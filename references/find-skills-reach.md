@@ -128,10 +128,13 @@ trigger:   a named gap: a domain, framework, data sensitivity, or regulatory sur
            persona anchors (a PCI-DSS payments surface, a PHI clinical surface, an adversarial-ML
            surface); never a hire to look thorough
 rail:      scripts/persona-lint.mjs validates the generated persona before it is seated: persona,
-           title, swarm, at least one anchor, an evidence contract, and the two anti-behavior
-           layers. No anchor and no evidence contract, no seat; a hire that fails is rejected,
-           not patched in
-gate:      at high_risk the person approves the hire with the plan; at other tiers the plan names it and no stop is added
+           title, swarm, at least one anchor, an evidence contract, the two anti-behavior
+           layers and the runnable header. No anchor and no evidence contract, no seat; a hire that
+           fails is rejected, not patched in
+runnable: a hire carries the runnable header (description, tools, model, effort, beside its swarm), and
+           becomes an agent with scripts/emit-agents.mjs; setup then copies it into .claude/agents/
+           (references/persona-template.md, section "Hiring an expert (per-persona generation)")
+gate:      the person approves the hire with the plan at high_risk only; at other tiers the plan names it and no stop is added
 record:    the hire goes in the coverage manifest (who, against which standard) and the decision
            log (which detection signal produced it)
 retool:    the expert's skill loadout comes from the installed registry first; reach beyond it
@@ -140,11 +143,12 @@ retool:    the expert's skill loadout comes from the installed registry first; r
 
 - Hire the moment recon names a gap; the rail filters, the conductor (the main session; references/glossary.md) does not pre-self-censor.
 - Bound the hire from its first action: the shared destructive floor plus domain anti-behaviors. hooks/persona-conduct-guard.mjs is the example guard that checks them when the guard pack (the opt-in hooks in hooks/) is installed; without it they still bind the hire and nothing blocks.
-- The two worked examples under `references/personas/examples/` show what a generated expert looks like.
+- The three worked hires under `references/personas/examples/` show what a generated expert looks like; they were written for other projects, so treat each as a pattern and not as a file to install.
 
 ## Where this is grounded
 
-The find-skills reach and its rails are design spec section 16 ("Reaching beyond the installed
-set"); hiring, the anti-synthetic rail, and drift-catching are design spec section 19. The
+The find-skills reach and its rails are in the design spec (docs/spec/2026-06-08-eidolon-swarm-retrofit-design.md),
+section "16. Swarm skill loadout", subsection "Reaching beyond the installed set (find-skills)"; hiring, the
+anti-synthetic rail, and drift-catching are section "19. Review personas and expert hiring". The
 rail is enforced by `scripts/persona-lint.mjs`. The current host freshness rules are
 `references/current-platform-contract.md`.

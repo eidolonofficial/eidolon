@@ -103,7 +103,7 @@ proposed_patch: every simplification, removed duplicate or missing test as a pat
                 with the file and the exact lines, for a builder to apply, beside the
                 suite result before and after it in the scratch copy (the same passing
                 set). This seat has no Edit or Write and applies nothing itself
-fire_drill:     the planted behavior change of the code review swarm, made in a
+fire_drill:     at high_risk only: the planted behavior change of the code review swarm, made in a
                 scratch copy: the suite is run there and the copy is discarded. A
                 suite that stays green is the finding, and no simplification of that
                 region is proposed
