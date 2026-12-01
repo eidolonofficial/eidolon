@@ -59,6 +59,10 @@ Fixed (each with a record in `docs/fixes/`):
   so it catches `&>` redirections, quoted separators and flags, `--mirror`, and a push behind a
   wrapper, a keyword, a group or a PowerShell block, and no longer blocks a commit message that
   mentions push;
+- a commit message span hid a command the shell runs from it (`git commit -m "$(git clean -fdx)"`)
+  from every guard that reads a command without its message; a span is now dropped only when
+  nothing runs inside it, and a quote inside the usual `$(cat <<'EOF' ... EOF)` message no longer
+  ends the span early;
 - a fix-now finding that added behavior without a spec change, and an install line that gave
   a terminal-only flag as a slash command.
 Also: the model-tier check advises instead of asking, and eight ordinary words left the

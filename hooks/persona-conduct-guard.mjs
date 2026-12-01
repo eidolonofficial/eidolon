@@ -164,7 +164,10 @@ function pathspecReachesSeat(command) {
       if (spec.includes("{") && spec.includes("}") && (spec.includes(",") || spec.includes(".."))) return true;
       if (spec.startsWith("~")) return true;
       if (spec.startsWith(":")) return true;
+      // A word that starts with - cannot match the seat's path, which starts with . or a, even after --.
       if (spec.startsWith("-") || !/[*?[]/.test(spec)) continue;
+      // git makes an absolute pathspec relative to the repository, which this does not know: such a glob fails closed.
+      if (/^(?:\/|[A-Za-z]:)/.test(spec)) return true;
       // A bracket expression ([!x], [[:punct:]]) is read as *, which matches at least what it does; . and .. resolve
       // as git resolves them; and the pattern is tried from the root and from inside .claude, the folders it can run in.
       const open = spec.indexOf("["), close = spec.lastIndexOf("]");

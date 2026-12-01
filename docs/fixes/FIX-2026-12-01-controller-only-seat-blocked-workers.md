@@ -237,3 +237,22 @@ blocked, not passed. That parser cost is a known limit, not fixed here.
 On the 140-case seat corpus, re-run on this code, the numbers are unchanged: 1 silent miss, 3 misses
 another guard asks about, 14 false blocks, all for a worker, and the main session never hit. This rule
 is still a lexical net in front of the parser, not a boundary.
+
+## Addendum: a message span that runs a command, and an absolute pathspec glob
+
+Added on 2026-12-01, after a sixth automated security review of the pushed branch. Two more gaps, each
+closed with a case in the same `hooks/hooks.test.mjs` test, allowed on the code at 1bf5209 and blocked
+after:
+
+- `git commit -m "$(git clean -fdx)"` hid the sweep, because the check reads the command without its
+  commit message, and the shell runs a command substitution inside double quotes. The cause was in
+  `withoutMessage`, which other guards share, so its own record is
+  `FIX-2026-12-01-message-span-hid-a-command.md`.
+- An absolute pathspec glob (`git checkout -- '/proj/.claude/*'`) was matched as if relative, and git
+  makes it relative to the repository first. An absolute or drive-letter pathspec glob now fails
+  closed.
+
+The review also named a pathspec that starts with `-` after `--`; such a word cannot match the seat's
+path, which starts with `.` or `a`, so it stays skipped, with a comment that says why. It named the
+shell parser dropping `git checkout` operands before `--`; this check reads every word after the verb,
+with or without `--`, so it does not depend on the parser there.

@@ -52,9 +52,16 @@ export function commitMessageOf(cmd, cwd) {
 // The command with its message spans (and the heredoc body of a commit) removed, so text inside
 // -m '...' is never mistaken for a flag, a file operand or a verb of the command itself.
 // A heredoc fed to git commit (git commit -F - <<'EOF' ... EOF) is a message too; only its opening line stays.
+// A span goes only when the shell runs nothing inside it: single quotes, double quotes with no $ or backtick, the
+// usual -m "$(cat <<'EOF' ... EOF)" (a quoted delimiter keeps the body literal), or a heredoc with a quoted
+// delimiter. -m "$(git clean -fdx)" or an unquoted heredoc holding $(...) stays, so the nets read what it runs.
+const MESSAGE_HEREDOC = /(?:^|\s)(?:--message=?|-[a-zA-Z]*m)\s*"\$\(\s*cat\s*<<-?[ \t]*(['"])(\w+)\1[^\n]*\n[^]*?\n[ \t]*\2[ \t]*\n?\s*\)"/g;
 const COMMIT_HEREDOC = /(git\b[^\n]*\bcommit\b[^\n]*<<-?[ \t]*(['"]?)(\w+)\2[^\n]*)\n[^]*?\n[ \t]*\3[ \t]*(?=\n|$)/g;
 export function withoutMessage(cmd) {
-  return String(cmd).replace(MESSAGE_FLAG, " ").replace(COMMIT_HEREDOC, "$1");
+  return String(cmd)
+    .replace(MESSAGE_HEREDOC, " ")
+    .replace(MESSAGE_FLAG, (span, quote, body) => (quote === "'" || !/[$`]/.test(body) ? " " : span))
+    .replace(COMMIT_HEREDOC, (all, head, quote) => (quote || !/[$`]/.test(all.slice(head.length)) ? head : all));
 }
 
 // True when the command references the governance hook suite: the hooks dir as

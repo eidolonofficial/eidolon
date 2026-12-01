@@ -73,6 +73,17 @@ test("lib: withoutMessage strips the quoted message but keeps the flags", () => 
   assert.ok(/-n\b/.test(s));
 });
 
+test("lib: withoutMessage keeps a message span the shell would run a command from", () => {
+  // nothing runs inside these, so the message goes
+  for (const cmd of ['git commit -m "plain words, git clean -fdx"', "git commit -m '$(git clean -fdx)'",
+    "git commit -m \"$(cat <<'EOF'\nfix: say \"git clean -fdx\" here\nEOF\n)\"", "git commit -F - <<'EOF'\n$(git clean -fdx)\nEOF"])
+    assert.ok(!withoutMessage(cmd).includes("clean"), cmd);
+  // a command substitution in double quotes, after the heredoc inside $(...), or in an unquoted heredoc runs
+  for (const cmd of ['git commit -m "$(git clean -fdx)"', 'git commit -m "`git clean -fdx`"', "git commit -m \"$(cat <<'EOF'\nx\nEOF\ngit clean -fdx\n)\"",
+    "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)$(git clean -fdx)\"", "git commit -F - <<EOF\n$(git clean -fdx)\nEOF"])
+    assert.ok(withoutMessage(cmd).includes("git clean -fdx"), cmd);
+});
+
 test("lib: touchesHookSuite means the governance suite, not application hooks dirs", () => {
   const touchesHookSuite = (cmd) => touchesHookSuiteIn(cmd, { cwd: process.cwd() });
   assert.ok(touchesHookSuite("rm -rf hooks"), "the bare hooks dir is the suite");
@@ -367,7 +378,9 @@ test("persona-conduct-guard: a worker cannot change the shared seat by a shell c
     // pieces, a sweep glued to a redirection, and the seat's name in pieces
     "git checkout -- @(.claude)/*", "git checkout -- '[!x]claude/*'", "cd sub && git checkout -- '../.claude/*'", "git checkout -- src/../.claude/*",
     "/usr/bin/git checkout -- '*'", "\"git\" checkout -- '*'", "\\git reset --hard", "g\"\"it clean -fdx", "git 'stash'", "git stash>/dev/null",
-    "echo {}>.claude/active-pers''ona.json"])
+    "echo {}>.claude/active-pers''ona.json",
+    // a sweep run from a commit message, and an absolute pathspec glob that git makes relative to the repository
+    'git commit -m "$(git clean -fdx)"', "git commit -F - <<EOF\n$(git stash -u)\nEOF", "git checkout -- '" + dir.replace(/\\/g, "/") + "/.claude/*'", "git checkout -- '/proj/.claude/*'"])
     blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
   // PowerShell: a subexpression argument, a splat and the stop-parsing token's %NAME% all reach git as other words
   for (const command of ["git checkout -- (Get-ChildItem .claude)", "git checkout -- @files", "git checkout --% -- %SPEC%", "& 'C:\\Program Files\\Git\\cmd\\git.exe' clean -fdx",
@@ -380,7 +393,9 @@ test("persona-conduct-guard: a worker cannot change the shared seat by a shell c
     // a revision with braces but no expansion, a file named like a sweep, a bracket folder, and a long glob that
     // cannot match the seat (a regex built from it once backtracked for seconds)
     "git stash show stash@{0}", "git reset HEAD@{1}", "git checkout @{-1}", "git add clean.sh stash.js", "git add app/[slug]/page.tsx",
-    "git checkout -- '" + "*".repeat(40) + "q'"])
+    "git checkout -- '" + "*".repeat(40) + "q'",
+    // the usual commit with a heredoc message that names a sweep runs nothing from it
+    "git commit -m \"$(cat <<'EOF'\nfix: git clean -fdx and \"git stash -u\" reach the seat\nEOF\n)\""])
     allowed(run("persona-conduct-guard.mjs", worker(command)));
   for (const command of ["New-Item -ItemType Directory -Force .claude", "Get-Content .claude\\active-persona.json", "Test-Path .claude\\active-persona.json"])
     allowed(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }));
