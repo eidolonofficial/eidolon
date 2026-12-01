@@ -275,6 +275,24 @@ test("persona-conduct-guard: end-to-end seat enforcement", (t) => {
   allowed(run("persona-conduct-guard.mjs", bash("rm -rf build", dir)));
 });
 
+test("persona-conduct-guard: a worker under a title tagged [CONTROLLER-ONLY] is hard-stopped; the controller is not", (t) => {
+  const dir = tmp();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, ".claude"), { recursive: true });
+  const seatFile = join(dir, ".claude", "active-persona.json");
+  const seat = JSON.stringify({ persona: "fable-conductor", title: "The Fable Conductor - long-horizon cascade controller [CONTROLLER-ONLY]",
+    anchors: ["conductor-standard"], anti_behaviors: { floor: ["irreversible-without-safety-net"], specific: [] } });
+  writeFileSync(seatFile, seat);
+  const worker = run("persona-conduct-guard.mjs", { ...bash("ls -la", dir), agent_id: "w1" });
+  blocked(worker, "PERSONA CONDUCT GUARD \\[HARD STOP - controller state retained\\]");
+  assert.match(worker.stderr, /controller-only persona/);
+  assert.equal(readFileSync(seatFile, "utf8"), seat, "the controller seat is retained unchanged");
+  allowed(run("persona-conduct-guard.mjs", bash("ls -la", dir)));
+  // the same seat without the tag is an ordinary persona for a worker
+  writeFileSync(seatFile, seat.replace(" [CONTROLLER-ONLY]", ""));
+  allowed(run("persona-conduct-guard.mjs", { ...bash("ls -la", dir), agent_id: "w1" }));
+});
+
 // ------------------------------------------------------- visual-evidence-gate
 
 function gitRepo(t) {
@@ -342,6 +360,27 @@ test("drift-guard: preflight is pure and successful outcomes advance actor-local
   assert.equal(existsSync(join(dir,'scripts/ten.mjs')),false);
   const feature=event('src/feature.js','feature');silent(run('drift-guard.mjs',feature));apply(feature);
   assert.equal(JSON.parse(readFileSync(file)).count,0);
+});
+
+// docs/fixes/FIX-2026-12-01-drift-guard-worktree.md: with the policy root at the main checkout, every path in a git
+// worktree under .claude/worktrees/NAME/ starts with .claude/, so every write there counted as a scaffold write.
+test("drift-guard: a write in a git worktree under .claude/worktrees/NAME/ is judged by its path inside the worktree", (t) => {
+  const dir=tmp();t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const wt='.claude/worktrees/feature-a250f5/';
+  const event=(file_path,id)=>({cwd:dir,session_id:'drift-worktree',tool_use_id:id,tool_name:'Write',tool_input:{file_path,content:'ok'}});
+  const apply=(e)=>{mkdirSync(dirname(join(dir,e.tool_input.file_path)),{recursive:true});writeFileSync(join(dir,e.tool_input.file_path),'ok');return commitDrift({...e,hook_event_name:'PostToolUse',tool_response:{success:true}});};
+  // Ten source writes in the worktree: none is scaffold, so nothing advises and the wall is never reached.
+  for(let i=1;i<=10;i++) {
+    const e=event(wt+'src/app'+i+'.js','src'+i);silent(run('drift-guard.mjs',e));
+    assert.equal(apply(e).count,0,'source write '+i+' in the worktree');
+  }
+  // Scaffold paths inside the worktree still count, one by one, and the sixth still advises.
+  const scaffold=['scripts/x.mjs','.github/ci.yml','.claude/settings.json','hooks/guard.mjs','deploy.yaml'];
+  scaffold.forEach((p,i)=>assert.equal(apply(event(wt+p,'scaffold'+i)).count,i+1,p+' in the worktree'));
+  advised(run('drift-guard.mjs',event(wt+'scripts/six.mjs','six')),'DRIFT GUARD');
+  // Only the worktree's own prefix is set aside: a file beside the worktrees is still under .claude/.
+  assert.equal(apply(event('.claude/worktrees/notes.md','beside')).count,6);
+  assert.equal(apply(event(wt+'src/app.js','reset')).count,0);
 });
 
 // ------------------------------------------------------------- dispatchers

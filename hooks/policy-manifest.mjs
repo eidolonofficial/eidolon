@@ -5,6 +5,10 @@ import {fileURLToPath} from 'node:url';
 import {confinedPath} from './confined-path.mjs';
 import {boundedRead} from './operation.mjs';
 export const MANIFEST = '.eidolon/policy-manifest.json';
+const NO_MANIFEST = 'Managed installation has no policy manifest';
+// Shown with the no-manifest block only. The agent cannot run it (this block stops every shell call) and does not unwire its own guards.
+// The --replace hint: a managed install already holds the skill, and the installer refuses to write over it without that flag.
+const RECOVERY = ' This installation has no policy manifest. Recovery is a step for a person, in a terminal at the project root: run "node .claude/skills/eidolon/scripts/install.mjs --project . --guards" to wire it again (add "--replace" when the installer says the skill already exists), or the same command with "--unwire" in place of "--guards" to remove the wiring.';
 export function stable(value) {
   if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
   if (value && typeof value === 'object') return '{' + Object.keys(value).filter(k=>value[k]!==undefined).sort().map(k => JSON.stringify(k)+':'+stable(value[k])).join(',') + '}';
@@ -13,7 +17,7 @@ export function stable(value) {
 export function manifestAt(root) {
   const path = confinedPath(root, root, MANIFEST);
   if (!existsSync(path)) {
-    if (/[\\/]\.(?:claude|agents)[\\/]skills[\\/]eidolon[\\/]/.test(fileURLToPath(import.meta.url))) throw Error('Managed installation has no policy manifest');
+    if (/[\\/]\.(?:claude|agents)[\\/]skills[\\/]eidolon[\\/]/.test(fileURLToPath(import.meta.url))) throw Error(NO_MANIFEST);
     return null;
   }
   const value = JSON.parse(boundedRead(path, 1048576).toString('utf8'));
@@ -64,5 +68,5 @@ export function evalManagedState(j) {
       assertManagedWiring(config,required);
     }
     return null;
-  } catch {return {kind:'block',label:'MANAGED POLICY',why:'The required managed manifest or wiring is missing, changed or invalid. Review the installation outside ordinary agent execution. No configuration contents were logged.'};}
+  } catch (e) {return {kind:'block',label:'MANAGED POLICY',why:'The required managed manifest or wiring is missing, changed or invalid. Review the installation outside ordinary agent execution. No configuration contents were logged.'+(e?.message===NO_MANIFEST?RECOVERY:'')};}
 }

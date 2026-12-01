@@ -1,5 +1,5 @@
 // Dependency-free installer for Claude Code. Skill files are copied byte for byte; CLAUDE.md and .gitignore receive a delimited block.
-// Dry-run unless --yes; replacing an existing skill also requires --replace.
+// Dry-run unless --yes; replacing an existing skill also requires --replace. Hooks are wired only with --guards; --unwire takes that wiring out.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
   realpathSync, renameSync, rmSync, statSync, writeFileSync, openSync, closeSync, fsyncSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -139,7 +139,8 @@ const OWNED_PATHS = new Set([...OWNED_HOOKS].map(f => HOOK_DIR + f));
 const isOwned = h => !!h && [h.command, ...(Array.isArray(h.args) ? h.args : [])].some(s =>
   typeof s === 'string' && s.split(/\s+/).some(tok => OWNED_PATHS.has(posix.normalize(tok.replace(/["']/g, '').replaceAll('\\', '/')))));
 // Owned handlers are dropped and the fresh groups take the place of the first dropped group; foreign groups never move.
-function mergeGroups(config, groups) {
+// --unwire passes no fresh groups and its own test of ownership; an event that this pass emptied is dropped.
+function mergeGroups(config, groups, owned = isOwned) {
   config.hooks ??= {};
   if (Array.isArray(config.hooks) || typeof config.hooks !== 'object') throw Error('Invalid existing hooks');
   for (const [event, additions] of Object.entries(groups)) {
@@ -148,15 +149,58 @@ function mergeGroups(config, groups) {
     const kept = []; let at = -1;
     for (const group of prior) {
       if (!group || typeof group !== 'object' || Array.isArray(group)) throw Error('Invalid existing hook group for ' + event + ': each group must be an object');
-      if (!Array.isArray(group.hooks) || !group.hooks.some(isOwned)) { kept.push(group); continue; }
+      if (!Array.isArray(group.hooks) || !group.hooks.some(h => owned(h, event, group))) { kept.push(group); continue; }
       if (at < 0) at = kept.length;
-      const foreign = group.hooks.filter(h => !isOwned(h));
+      const foreign = group.hooks.filter(h => !owned(h, event, group));
       if (foreign.length) kept.push({ ...group, hooks: foreign });
     }
     kept.splice(at < 0 ? kept.length : at, 0, ...additions);
-    config.hooks[event] = kept;
+    if (kept.length || !prior.length) config.hooks[event] = kept; else delete config.hooks[event];
   }
   return config;
+}
+const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
+function checkDeny(conf, path) {
+  if (conf.permissions !== undefined && !plain(conf.permissions)) throw Error(path + ': "permissions" must be an object');
+  if (conf.permissions?.deny !== undefined && !Array.isArray(conf.permissions.deny)) throw Error(path + ': "permissions.deny" must be an array');
+}
+// The stub marks a project install and names the policy manifest only while the installer has one wired. Any other content is a manifest setup wrote; it is never touched.
+const STUB = 'version: 1\n', WIRED_STUB = STUB + 'policy_manifest: ' + MANIFEST + '\n';
+const stubAt = path => existsSync(path) ? readFileSync(path, 'utf8').replaceAll('\r\n', '\n') : null;
+// What a policy manifest lists for .claude/settings.json under one key: handlers, deny, or denyBefore (the floor rules the person had before the pack was wired).
+const listed = (manifest, key) => new Set((Array.isArray(manifest?.configurations) ? manifest.configurations : []).filter(c => c?.path === '.claude/settings.json').flatMap(c => Array.isArray(c[key]) ? c[key] : []));
+// --unwire: plan the removal of the wiring that --guards wrote, and nothing else. Returns the notes the preview prints.
+function unwireItems(root, textItem) {
+  const notes = ['Versions before 0.2 also set effortLevel, maxEffortLevel and env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH in .claude/settings.json. --unwire cannot tell those apart from your own values, so it leaves them.'];
+  const path = join(root, '.claude', 'settings.json'), conf = readJson(path), was = stable(conf);
+  checkDeny(conf, path);
+  const manifestPath = join(root, MANIFEST), manifest = existsSync(manifestPath) ? readJson(manifestPath) : null;
+  const handlers = listed(manifest, 'handlers'), deny = listed(manifest, 'deny'), yours = listed(manifest, 'denyBefore');
+  // With a manifest, exactly the handlers it lists go (same key as handlerKeys). Without one, the handlers at our hook paths go.
+  const ours = manifest ? (h, event, group) => handlers.has(stable({ event, matcher: group.matcher ?? '', handler: h })) : isOwned;
+  if (conf.hooks != null) {
+    const events = Object.keys(conf.hooks).filter(event => conf.hooks[event] != null);
+    mergeGroups(conf, Object.fromEntries(events.map(event => [event, []])), ours);
+    if (events.length && !Object.keys(conf.hooks).length) delete conf.hooks;
+  }
+  // shortcut: a manifest written before 0.2 has no denyBefore, so there a rule the person wrote that equals a listed one goes with the rest (the preview diff shows it, the backup keeps it); nothing on disk tells the two apart.
+  const rules = conf.permissions?.deny, rest = rules?.filter(rule => !deny.has(rule) || yours.has(rule));
+  const stay = rules?.filter(rule => deny.has(rule) && yours.has(rule)) ?? [];
+  if (stay.length) notes.push(stay.length + ' permission deny rule(s) were in .claude/settings.json before the guard pack was wired, so they stay: ' + stay.join(', ') + '. Remove them by hand if you do not want them.');
+  if (rules && rest.length < rules.length) {
+    if (rest.length) conf.permissions.deny = rest; else delete conf.permissions.deny;
+    if (!Object.keys(conf.permissions).length) delete conf.permissions;
+  }
+  if (stable(conf) !== was) textItem(path, json(conf));
+  if (manifest) {
+    if (!Array.isArray(manifest.configurations) || manifest.configurations.length) textItem(manifestPath, json({ ...manifest, configurations: [] }));
+    const left = Object.values(conf.hooks ?? {}).flat().flatMap(group => Array.isArray(group?.hooks) ? group.hooks : []).filter(isOwned);
+    if (left.length) notes.push(MANIFEST + ' does not list ' + left.length + ' handler(s) that point at Eidolon hook files, so they stay in .claude/settings.json: ' + left.map(h => JSON.stringify(h)).join(' ') + '. Remove them by hand if you do not want them.');
+  } else notes.push('No ' + MANIFEST + ' was found, so handlers are recognised by their Eidolon hook paths and permission deny rules are left as they are.');
+  const stubPath = join(root, '.claude', 'eidolon-manifest.yaml'), stub = stubAt(stubPath);
+  if (stub === WIRED_STUB) textItem(stubPath, STUB);
+  else if (stub !== null && stub !== STUB) notes.push('.claude/eidolon-manifest.yaml is not the installer stub, so it is left as it is.');
+  return notes;
 }
 // Strict decode: a lossy utf8 round trip would corrupt other bytes in a file we only mean to append to.
 function readText(path) {
@@ -190,9 +234,12 @@ function markedText(path, block, [begin, end]) {
   return before + (before && !before.endsWith('\n') ? '\n' : '') + '\n' + wrapped + '\n';
 }
 
-export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], project, home = homedir(), wireHooks = !!project, workType = 'standard', replace = false, lock, afterLockCheck } = {}) {
+export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], project, home = homedir(), wireHooks = false, unwire = false, workType = 'standard', replace = false, lock, afterLockCheck } = {}) {
   if (Number(process.versions.node.split('.')[0]) < 22) throw Error('Node.js 22 or newer is required; nothing was installed');
   if (!['standard','infrastructure'].includes(workType)) throw Error('Invalid work type');
+  if (unwire && (!project || wireHooks || replace)) throw Error('--unwire needs --project and cannot be combined with --guards, --home or --replace');
+  // Unwiring installs nothing, so it reads no bundle and no lock.
+  if (unwire) { sources = []; lock = undefined; }
   const root = realpathSync.native(resolve(project || home));
   if (project) {
     // Hooks wired at the home directory, one of its parents or a filesystem root would apply to every project on the machine.
@@ -219,16 +266,14 @@ export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], p
   const textItem = (path, text) => items.push({ path: confinedPath(root, root, path), text, merge: true });
   for (const src of sources) items.push({ path: confinedPath(root, root, '.claude/skills/' + src.name), files: bundles.get(src), merge: false });
   if (wireHooks) {
-    if (!project || !sources.some(s => s.name === 'eidolon')) throw Error('Project hook wiring requires an Eidolon bundle');
+    if (!project || !sources.some(s => s.name === 'eidolon')) throw Error('Hook wiring (--guards) needs --project and an Eidolon bundle');
     const path = join(root, '.claude', 'settings.json');
     const conf = readJson(path);
-    const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
     for (const file of [path, join(root, '.claude', 'settings.local.json')]) {
       if (readJson(file).disableAllHooks === true) throw Error(file + ' sets "disableAllHooks": true, so the Eidolon hooks would never run; remove the key or set it to false, then retry');
     }
     if (conf.env !== undefined && !plain(conf.env)) throw Error(path + ': "env" must be an object');
-    if (conf.permissions !== undefined && !plain(conf.permissions)) throw Error(path + ': "permissions" must be an object');
-    if (conf.permissions?.deny !== undefined && !Array.isArray(conf.permissions.deny)) throw Error(path + ': "permissions.deny" must be an array');
+    checkDeny(conf, path);
     const group =(matcher, file) => ({ matcher, hooks: [{ type: 'command', command: 'node', args: [PROJECT_DIR + '/.claude/skills/eidolon/hooks/' + file, '--project', PROJECT_DIR], timeout: 20, onFailure: 'block' }] });
     const groups = {PreToolUse:[group(SHELL_TOOLS.join('|'),'guard-bash.mjs'),group('Write|Edit','guard-write.mjs'),group(DISPATCH_TOOLS.join('|'),'guard-dispatch.mjs')],PostToolUse:[group('Write|Edit','post-tool-entry.mjs')],SubagentStart:[group('','subagent-start.mjs')],SubagentStop:[group('','subagent-stop.mjs')]};
     // The wired hook files must ship in the bundle, or the wired hook would fail open.
@@ -236,22 +281,23 @@ export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], p
     const lacking = [...new Set(Object.values(groups).flatMap(gs => gs.flatMap(g => g.hooks.map(h => 'hooks/' + h.args[0].slice(HOOK_DIR.length)))))].filter(rel => !shipped.has(rel));
     if (lacking.length) throw Error('The Eidolon bundle lacks hook files the settings would wire: ' + lacking.join(', '));
     mergeGroups(conf, groups);
-    conf.env = { ...conf.env, CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1' }; conf.effortLevel = 'xhigh'; conf.maxEffortLevel = 'max';
     const gitRules = ['git push --force *', 'git push * --force *', 'git push -f *', 'git push * -f *', 'git config*core.hooksPath*', 'git filter-branch *', 'git filter-repo *'];
     const floor = [...gitRules.flatMap(r => ['Bash(' + r + ')', 'PowerShell(' + r + ')']), 'Write(**/.claude/settings.local.json)', 'Edit(**/.claude/settings.local.json)'];
     for (const tool of ['Write','Edit']) for (const target of ['**/.claude/skills/eidolon/**','**/.eidolon/policy-manifest.json','**/.eidolon/sessions/**','**/.claude/eidolon-manifest.yaml']) floor.push(tool+'('+target+')');
+    // A floor rule that is already there and that no earlier wiring added is the person's own. The manifest lists it under deny all the same,
+    // so the guards require it while wired, and names it under denyBefore, so --unwire leaves it.
+    const previous = readJson(join(root, MANIFEST)), ours = listed(previous, 'deny'), yours = listed(previous, 'denyBefore');
+    const denyBefore = [...new Set(floor)].filter(rule => conf.permissions?.deny?.includes(rule) && (yours.has(rule) || !ours.has(rule)));
     conf.permissions ??= {}; conf.permissions.deny = [...new Set([...(conf.permissions.deny || []), ...floor])];
     textItem(path, json(conf));
-    configurations.push({path:'.claude/settings.json',handlers:[...handlerKeys({hooks:groups})],deny:[...new Set(floor)]});
-  }
-  if (project && wireHooks) {
-    const previous=readJson(join(root,MANIFEST));
+    configurations.push({path:'.claude/settings.json',handlers:[...handlerKeys({hooks:groups})],deny:[...new Set(floor)],...(denyBefore.length&&{denyBefore})});
     const keep=Array.isArray(previous.configurations)?previous.configurations.filter(c=>!configurations.some(n=>n.path===c.path)):[];
     textItem(join(root,MANIFEST),json({version:1,owner:'Eidolon',workType,configurations:[...keep,...configurations],protectedPaths:['.claude/skills/eidolon',MANIFEST,'.claude/eidolon-manifest.yaml']}));
-    const legacy=join(root,'.claude/eidolon-manifest.yaml');
-    if (!existsSync(legacy)) textItem(legacy,'version: 1\npolicy_manifest: .eidolon/policy-manifest.json\n');
   }
-  if (project) {
+  const notes = unwire ? unwireItems(root, textItem) : undefined;
+  if (project && !unwire) {
+    const legacy=join(root,'.claude/eidolon-manifest.yaml'), stub=stubAt(legacy);
+    if (stub === null || wireHooks && stub === STUB) textItem(legacy, wireHooks ? WIRED_STUB : STUB);
     const claudeGuide = [
       '## Eidolon for Claude Code',
       '',
@@ -273,6 +319,7 @@ export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], p
   for (const item of items) item.original = fingerprint(item.path);
   const plan = {version:1, root, items, workType, replace,
     sourcePins:sources.map(src=>({name:src.name,path:realpathSync(resolve(src.source)),fingerprint:filesFingerprint(bundles.get(src)),commit:pins[src.name]??null}))};
+  if (notes) plan.notes = notes;
   plan.digest=planDigest(plan); planSeals.set(plan,plan.digest); return plan;
 }
 
@@ -310,11 +357,18 @@ function recoveryJournal(lock, root) {
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null;
   return read(join(dir, 'journal.json'))?.phase === 'recovery-required' ? join(dir, 'journal.json') : null;
 }
-export function applyPlan(plan, {dryRun=true,replace=false,beforeCommit,afterRename,afterStaleCheck}={}) {
+// An unwire plan carries notes; they travel with its result, so a wrapper that binds the plan object prints them too.
+export function applyPlan(plan, options) {
+  const result=applyItems(plan, options);
+  return plan.notes ? {...result,notes:plan.notes} : result;
+}
+function applyItems(plan, {dryRun=true,replace=false,beforeCommit,afterRename,afterStaleCheck}={}) {
   const {root,items}=plan;
   assertFresh(plan);
   for(const item of items) if(!item.merge&&existsSync(item.path)&&(!replace||!plan.replace)) throw Error('Skill already exists; review it and use --replace to back it up before replacement');
   if(dryRun)return {dryRun:true,paths:items.map(i=>i.path),backups:null,planDigest:plan.digest,previews:previewsOf(plan)};
+  // An empty plan (an unwire that found nothing) takes no lock and creates no directory.
+  if(!items.length)return {dryRun:false,changed:0,paths:[],backups:null,planDigest:plan.digest};
   const id=randomUUID(),prepared=[],changed=[],created=[];
   const backups=confinedPath(root,root,'.eidolon/backups/'+id), lock=confinedPath(root,root,'.eidolon/install.lock');
   mkdirTracked(dirname(lock),created);
@@ -399,7 +453,6 @@ export function applyPlan(plan, {dryRun=true,replace=false,beforeCommit,afterRen
     if(failed)for(const dir of created)pruneEmpty(dir);
   }
 }
-const SETTINGS_NOTE = 'NOTE: a project install overwrites any existing env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH (set to "1"), effortLevel (xhigh) and maxEffortLevel (max); these are Eidolon requirements.';
 function previewsOf(plan) {
   const out = [];
   for (const item of plan.items) {
@@ -414,7 +467,7 @@ function previewsOf(plan) {
     const current = existsSync(item.path) ? readFileSync(item.path, 'utf8') : null;
     if (current === item.text) continue;
     const rel = relative(plan.root, item.path).replaceAll(sep, '/');
-    out.push(rel === '.claude/settings.json' ? { path: item.path, note: SETTINGS_NOTE, diff: unifiedDiff(current, item.text, rel) } : { path: item.path, text: item.text });
+    out.push(rel === '.claude/settings.json' ? { path: item.path, diff: unifiedDiff(current, item.text, rel) } : { path: item.path, text: item.text });
   }
   return out;
 }
@@ -423,46 +476,52 @@ export function install(options = {}) {
   const plan=planInstall(options); if(options.expectedPlan&&options.expectedPlan!==plan.digest)throw Error('Installation plan changed; review a new preview'); return applyPlan(plan, options); }
 
 const HELP = [
-  'node scripts/install.mjs [--project PATH | --home PATH] [--yes --expect-plan DIGEST] [--replace] [--lock FILE] [--work-type standard|infrastructure]',
-  'Default: preview only, nothing is written. Home installs skills only; project installs also wire hooks.',
-  '--project PATH   install the skill and wire the hooks. Refused: the home directory, a parent of it, an alias of either (8.3 short name, UNC share) and a filesystem root.',
+  'node scripts/install.mjs [--project PATH [--guards | --unwire] | --home PATH] [--dry-run | --yes --expect-plan DIGEST] [--replace] [--lock FILE] [--work-type standard|infrastructure]',
+  'Default: preview only, nothing is written. --dry-run asks for that same preview by name and cannot be combined with --yes.',
+  '--project PATH   install the skill for one project: the skill files, a block in CLAUDE.md, a block in .gitignore and a stub .claude/eidolon-manifest.yaml. No hooks are wired and .claude/settings.json is not touched. Refused: the home directory, a parent of it, an alias of either (8.3 short name, UNC share) and a filesystem root.',
   '--home PATH      install the skill only.',
+  '--guards         with --project: also wire the example guard pack. Six hook handlers and a permission deny floor go into .claude/settings.json, and .eidolon/policy-manifest.json records them. Refused when .claude/settings.json or .claude/settings.local.json sets disableAllHooks, or when the bundle lacks a hook file.',
+  '--unwire         with --project: take that wiring out of an existing install, with the same preview, digest and backup. It removes the handlers and deny rules the policy manifest lists and nothing else; other handlers, your own deny rules, the skill and the two blocks stay. Without a policy manifest it removes the handlers at the Eidolon hook paths, leaves deny rules alone and says so. When nothing is wired it says so and writes nothing. Cannot be combined with --guards, --home or --replace.',
   '--yes --expect-plan DIGEST   apply exactly the previewed plan. Run the preview first and pass the digest it prints. --yes without --expect-plan is refused and prints no digest.',
   '--replace        allow replacing an existing skill; the old one is kept under .eidolon/backups.',
   '--lock FILE      verify every bundled file against a vendor lock; a git source must be at the pinned commit (a pin of 7 or more characters may be abbreviated).',
-  '--work-type standard|infrastructure   work profile recorded in the policy manifest by a project install (default standard).',
-  'A project install refuses when .claude/settings.json or .claude/settings.local.json sets disableAllHooks.',
-  'A project install sets env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH to "1", effortLevel to xhigh and maxEffortLevel to max, overwriting existing values; the preview says so.',
+  '--work-type standard|infrastructure   work profile recorded in the policy manifest by --guards (default standard).',
+  'The installer never writes env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, effortLevel or maxEffortLevel. Versions before 0.2 set them; --unwire leaves them, because it cannot tell them apart from your own values.',
   'The CLAUDE.md and .gitignore blocks are matched as whole marker lines; a file with duplicate or out of order markers is refused.',
   'Every changed install leaves .eidolon/backups/<id>/journal.json and receipt.json, under --home too.',
 ].join('\n');
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const args = process.argv.slice(2), allowed = new Set(['--project', '--home', '--yes', '--replace', '--help', '--work-type', '--expect-plan', '--lock']);
+    const args = process.argv.slice(2), allowed = new Set(['--project', '--home', '--yes', '--dry-run', '--replace', '--guards', '--unwire', '--help', '--work-type', '--expect-plan', '--lock']);
     const options = { dryRun: true };
     for (let i = 0; i < args.length; i++) {
-      const flag = args[i]; if (!allowed.has(flag)) throw Error('Unknown option');
+      const flag = args[i]; if (!allowed.has(flag)) throw Error('Unknown option: ' + flag);
       if (flag === '--help') { console.log(HELP); process.exit(0); }
       if (flag === '--yes') options.dryRun = false;
+      else if (flag === '--dry-run') continue; // the default; checked against --yes below
       else if (flag === '--replace') options.replace = true;
+      else if (flag === '--guards') options.wireHooks = true;
+      else if (flag === '--unwire') options.unwire = true;
       else { const value = args[++i]; if (!value || value.startsWith('--')) throw Error('Missing option value'); options[flag==='--work-type'?'workType':flag==='--expect-plan'?'expectedPlan':flag.slice(2)] = value; }
     }
+    if (args.includes('--dry-run') && !options.dryRun) throw Error('--dry-run is the preview and cannot be combined with --yes');
     if (options.project && options.home) throw Error('Choose project or home, not both');
     const applyLine = digest => 'To apply exactly this plan: --yes --expect-plan ' + digest;
     if (!options.dryRun && !options.expectedPlan) {
       planInstall(options); // surface the refusals a preview would show; the digest is never printed
       throw Error('--yes needs --expect-plan so that exactly the previewed plan is applied. Run the preview first (without --yes), read it, then pass the digest it prints as --expect-plan.');
     }
-    const result = install(options);
-    if (!result.dryRun) console.log(json(result));
+    const result = install(options), notes = (result.notes ?? []).map(note => 'NOTE: ' + note).join('\n');
+    if (options.unwire && !result.paths.length) console.log('EIDOLON UNWIRE: nothing is wired in ' + resolve(options.project) + ' that --unwire removes; nothing was written.\n' + notes);
+    else if (!result.dryRun) console.log(json(result));
     else {
-      console.log('EIDOLON INSTALL PREVIEW (nothing written)\nplan: ' + result.planDigest + '\n');
+      console.log('EIDOLON ' + (options.unwire ? 'UNWIRE' : 'INSTALL') + ' PREVIEW (nothing written)\nplan: ' + result.planDigest + '\n' + (notes && '\n' + notes + '\n'));
       for (const path of result.paths) {
         console.log(path);
         const preview = result.previews.find(p => p.path === path);
         if (preview?.files) for (const [kind, list] of Object.entries(preview.files)) { if (list.length) console.log('    | ' + kind + ' (' + list.length + '): ' + list.join(', ')); }
-        else if (preview) console.log((preview.note ? '    > ' + preview.note + '\n' : '') + (preview.diff ?? preview.text).trimEnd().split('\n').map(l => '    | ' + l).join('\n'));
+        else if (preview) console.log((preview.diff ?? preview.text).trimEnd().split('\n').map(l => '    | ' + l).join('\n'));
       }
       console.log('\n' + applyLine(result.planDigest));
     }

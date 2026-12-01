@@ -95,12 +95,14 @@ export function hasAnchor(seat) {
 // loops. It is locked to the main session by design. A dispatched subagent that seats
 // or claims the Expediter has stepped outside its mandate (a worker conducting the
 // orchestra), so the guard hard-stops the action without changing another actor's seat.
-// True when the seated persona identifies as the Expediter under any plain spelling.
+// True when the seated persona identifies as the Expediter under any plain spelling, or when its title carries the
+// [CONTROLLER-ONLY] tag a controller persona declares itself with (references/personas/fable-conductor.md). Only the
+// bracketed tag counts: the bare word "controller" in a title is not a lock.
 export function isExpediterSeat(seat) {
   if (!seat) return false;
   const id = String(seat.persona || "").toLowerCase();
   const title = String(seat.title || "").toLowerCase();
-  return /^(the[-_ ])?expediter$/.test(id) || /\bexpediter\b/.test(title);
+  return /^(the[-_ ])?expediter$/.test(id) || /\bexpediter\b/.test(title) || title.includes("[controller-only]");
 }
 
 // a Write/Edit that targets the seat file itself is always allowed: it is how an
@@ -115,7 +117,7 @@ function isSeatRepair(toolName, toolInput) {
 
 // Decide what to do for a seated persona and a proposed action.
 //   null              -> allow (exit 0)
-//   { kind: "subagent-expediter" }              -> block: a subagent is seated as the Expediter (controller-only persona)
+//   { kind: "subagent-expediter" }              -> block: a subagent is seated as a controller-only persona (the Expediter, or a [CONTROLLER-ONLY] title)
 //   { kind: "no-anchor" }                       -> block: seat has teeth but no anchor
 //   { kind: "anti-behavior", behavior, hit }    -> block: action crosses a declared anti-behavior
 // The Expediter lock runs FIRST and unconditionally: it does not require declared
@@ -175,7 +177,7 @@ export function evalPersonaConduct(j) {
   if (verdict.kind === 'invalid-state') return {kind:'block',label:'PERSONA CONDUCT GUARD',why:'Persona anti-behavior schema is invalid; operation blocked. No state was changed.'};
   if (verdict.kind === 'subagent-expediter') {
     return {kind:'block',label:'PERSONA CONDUCT GUARD',tag:'HARD STOP - controller state retained',why:
-      'A dispatched worker cannot act as the controller Expediter. The shared controller seat was retained unchanged. Use a separately scoped, grounded worker persona through the reviewed dispatch pipeline.'};
+      'A dispatched worker cannot act under a controller-only persona (the Expediter, or a title tagged [CONTROLLER-ONLY]). The shared controller seat was retained unchanged. Use a separately scoped, grounded worker persona through the reviewed dispatch pipeline.'};
   }
 
   if (verdict.kind === "no-anchor") {

@@ -115,6 +115,34 @@ test("the main session keeps full Expediter use: no ctx or isSubagent:false chan
   assert.equal(evaluateSeat(expediterSeat, "Bash", { command: "ls" }, { isSubagent: false }), null);
 });
 
+// --- The [CONTROLLER-ONLY] title tag: a persona that declares itself controller-only is locked the same way ---
+// references/personas/fable-conductor.md carries the tag in its title and says this guard honors it.
+
+const taggedSeat = {
+  persona: "fable-conductor",
+  title: "The Fable Conductor - long-horizon cascade controller [CONTROLLER-ONLY]",
+  anchors: ["conductor-standard"],
+  anti_behaviors: { floor: ["irreversible-without-safety-net"], specific: [] },
+};
+
+test("isExpediterSeat treats a title that carries the [CONTROLLER-ONLY] tag as a controller-only seat, and only the tag", () => {
+  assert.equal(isExpediterSeat(taggedSeat), true);
+  assert.equal(isExpediterSeat({ persona: "release-captain", title: "Release captain [controller-only]" }), true, "the tag is read in any letter case");
+  assert.equal(isExpediterSeat({ persona: "release-captain", title: "Release captain" }), false, "no tag, no lock");
+  assert.equal(isExpediterSeat({ persona: "release-captain", title: "Cascade controller" }), false, "the bare word controller is not the tag");
+  assert.equal(isExpediterSeat({ persona: "release-captain", title: "Controller-only by convention" }), false, "the words without the brackets are not the tag");
+  assert.equal(isExpediterSeat({ persona: "builder [CONTROLLER-ONLY]", title: "Builder" }), false, "the tag counts in the title, not in the persona id");
+});
+
+test("a subagent seated under a [CONTROLLER-ONLY] title is hard-stopped on any action; the main session keeps the seat", () => {
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "ls" }, { isSubagent: true })?.kind, "subagent-expediter");
+  assert.equal(evaluateSeat({ ...taggedSeat, anchors: [], anti_behaviors: { floor: [], specific: [] } }, "Bash", { command: "ls" }, { isSubagent: true })?.kind, "subagent-expediter", "the lock does not require teeth");
+  assert.equal(evaluateSeat(taggedSeat, "Write", { file_path: ".claude/active-persona.json", content: "{}" }, { isSubagent: true })?.kind, "subagent-expediter", "seat repair is no way around the lock");
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "ls" }), null);
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "ls" }, { isSubagent: false }), null);
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "rm -rf build" })?.kind, "anti-behavior", "the persona's own teeth still bind the main session");
+});
+
 test("a subagent under any non-Expediter persona is judged by the ordinary rules only", () => {
   assert.equal(evaluateSeat(anchored, "Bash", { command: "ls" }, { isSubagent: true }), null);
   const v = evaluateSeat(anchored, "Bash", { command: "rm -rf build" }, { isSubagent: true });

@@ -4,8 +4,10 @@
 # Portable text for hash-pinned personas and generated configuration.
 *.md text eol=lf
 *.mjs text eol=lf
+*.js text eol=lf
 *.json text eol=lf
 *.yml text eol=lf
+*.yaml text eol=lf
 
 # Original persona sources are byte-pinned, not silently reformatted.
 references/personas/*.md -text

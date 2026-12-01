@@ -168,7 +168,7 @@ test('disabled, malformed and non-repository inputs fail verification without re
   assert.equal(f.cli().status, 1);
 });
 
-test('non-file and non-executable post-commit do not pass existence-only verification', t => {
+test('non-file and non-executable post-commit do not pass existence-only verification', async t => {
   const f = fixture(t), hooks = join(f.project, '.githooks');
   f.git(['config', 'core.hooksPath', '.githooks']);
   mkdirSync(join(hooks, 'post-commit'), { recursive: true });
@@ -176,11 +176,12 @@ test('non-file and non-executable post-commit do not pass existence-only verific
   assert.equal(f.cli().status, 1);
   rmSync(join(hooks, 'post-commit'), { recursive: true });
   const hook = f.hook(hooks);
-  if (process.platform !== 'win32') {
+  // A named subtest, so a run on Windows counts it as skipped and prints the reason; it was an unannounced branch before.
+  await t.test('a post-commit without the executable bit fails the check', { skip: process.platform === 'win32' && 'Windows has no executable bit, so chmod cannot make the hook non-executable' }, () => {
     chmodSync(hook, 0o644);
     assert.equal(f.inspect().postCommit.executable, false);
     assert.equal(f.cli().status, 1);
-  }
+  });
   assert.deepEqual(readdirSync(hooks), ['post-commit']);
 });
 

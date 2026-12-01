@@ -1,20 +1,37 @@
 // scripts/hooks-readme-check.mjs
 //
-// Fails when hooks/README.md drifts from the code: the wiring table against .claude/settings.json,
-// the three evaluator tables against suite-evaluators.mjs and guard-dispatch.mjs (same names, same
-// order), the --project arg on a wired entry that has one, the "What asks" heading, a hook file with no
-// README row, and any em or en dash. Read-only; reports, never fixes.
+// Fails when hooks/README.md drifts from the code: the wiring table and the example entry against the installer's
+// --guards plan (this repository wires none of its own hooks, so the plan is the one source of the wiring), the three
+// evaluator tables against suite-evaluators.mjs and guard-dispatch.mjs (same names, same order), the --project arg on a
+// wired entry that has one, the "What asks" heading, a hook file with no README row, the table of conditional skips
+// against the test files, and any em or en dash. It needs no settings file, so it runs the same in a checkout, a bundle
+// and an installed copy. Read-only; reports, never fixes.
 //
 //   node scripts/hooks-readme-check.mjs          # check the repo it lives in
 //   node scripts/hooks-readme-check.mjs PATH     # check another checkout
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { planInstall } from "./install.mjs";
+import { stable } from "../hooks/policy-manifest.mjs";
 
 const SHARED = ["lib.mjs", "operation.mjs", "shell-operation.mjs", "confined-path.mjs",
   "suite-evaluators.mjs", "dispatch-evaluators.mjs", "lanes.mjs", "policy-manifest.mjs"];
 const DASH = /[\u2013\u2014]/;
+const PROJECT_DIR = "${CLAUDE_PROJECT_DIR}";
+// A place where a test can be skipped or parked: a skip or todo option, or a .skip( or .todo( call.
+const SKIP_SITE = /\b(?:skip|todo)\s*:|\.(?:skip|todo)\(/g;
+
+// The .claude/settings.json that `install.mjs --project PATH --guards` would write into a project with no settings of
+// its own. planInstall only plans: nothing is installed. It needs a folder that exists, and this script's own folder
+// serves: it holds no Claude settings, and no temp folder has to be made and removed, so the check writes nothing.
+// (A version that made a temp folder was asked about by the pack's own script scan; hooks/review-round6 T2b caught it.)
+const HERE = dirname(fileURLToPath(import.meta.url));
+export function guardsSettings() {
+  const item = planInstall({ project: HERE, wireHooks: true }).items.find((i) => typeof i.text === "string" && i.path.split(sep).join("/").endsWith("/.claude/settings.json"));
+  return JSON.parse(item.text);
+}
 
 // Cells of the first table after the heading that starts with `title`; \| inside a cell is a literal pipe.
 function table(readme, title) {
@@ -37,8 +54,8 @@ function wiredFromSettings(settings) {
   const out = [];
   for (const [event, groups] of Object.entries(settings.hooks || {}))
     for (const group of groups) for (const h of group.hooks || []) {
-      const file = [h.command, ...(h.args || [])].map(String).find((s) => /\.mjs$/.test(s));
-      out.push({ key: `${event} | ${group.matcher || "(empty)"} | hooks/${basename(file || "?")}`, project: (h.args || []).includes("--project") });
+      const file = [h.command, ...(h.args || [])].map(String).find((s) => /\.mjs$/.test(s)) || "?";
+      out.push({ key: `${event} | ${group.matcher || "(empty)"} | ${file.replace(PROJECT_DIR + "/", "")}`, project: (h.args || []).includes("--project") });
     }
   return out;
 }
@@ -60,10 +77,11 @@ export function checkReadme(root, readme) {
   const problems = [];
   const hooks = join(root, "hooks");
 
-  // (a) wiring; a bundle or an installed copy carries no .claude/settings.json, so this part needs the repo checkout
-  const settings = join(root, ".claude", "settings.json");
-  if (existsSync(settings)) {
-    const wired = wiredFromSettings(JSON.parse(readFileSync(settings, "utf8")));
+  // (a) wiring: the table and the example entry against what --guards would write
+  let settings = null;
+  try { settings = guardsSettings(); } catch (e) { problems.push("wiring: cannot read the installer's --guards plan: " + e.message); }
+  if (settings) {
+    const wired = wiredFromSettings(settings);
     const wiring = table(readme, "Wiring");
     const listed = wiring && wiring.map((r) => `${bare(r[0])} | ${bare(r[1])} | ${bare(r[2])}`);
     if (!listed) problems.push("wiring: no table found in hooks/README.md");
@@ -74,8 +92,14 @@ export function checkReadme(root, readme) {
         if (at < 0) problems.push(`wiring: README is missing ${w.key}`);
         else if (w.project && !String(wiring[at][3] || "").includes("--project")) problems.push(`wiring: README row for ${w.key} lacks the --project arg`);
       }
-      for (const l of listed) if (!keys.includes(l)) problems.push(`wiring: README lists ${l}, which .claude/settings.json does not wire`);
+      for (const l of listed) if (!keys.includes(l)) problems.push(`wiring: README lists ${l}, which the installer's --guards plan does not wire`);
     }
+    // The first json block of the Wiring section is one hook group exactly as the plan writes it: command, args, timeout, onFailure.
+    const section = readme.split(/^#{1,6}\s+/m).find((s) => s.startsWith("Wiring")) || "";
+    let example = null;
+    try { example = JSON.parse(/```json\r?\n([\s\S]*?)```/.exec(section)[1]); } catch { /* no block, or not JSON: reported below */ }
+    if (!example || !Object.values(settings.hooks || {}).flat().some((group) => stable(group) === stable(example)))
+      problems.push("wiring: the example entry under Wiring is not an entry the installer's --guards plan writes");
   }
 
   // (b) evaluators, in code order
@@ -102,6 +126,22 @@ export function checkReadme(root, readme) {
   // (e) the "What asks" section
   if (!/^#{1,6}\s+What asks\s*$/m.test(readme)) problems.push('hooks/README.md has no "What asks" heading');
 
+  // (f) conditional skips: the table has one row per skip site of each test file, so a skip cannot be added unseen.
+  // shortcut: it counts skip sites per file and reads neither the test titles nor the reasons, and a platform branch
+  // inside a test body (an if around some assertions) is not a skip site: those are listed by hand under the table.
+  // Upgrade to matching titles and reasons when a row is found to describe the wrong test.
+  const skipRows = (table(readme, "Conditional skips") || []).map((r) => bare(r[0]));
+  for (const dir of ["hooks", "scripts"]) {
+    if (!existsSync(join(root, dir))) continue; // a copy that ships one of the two folders is checked for that one
+    const files = readdirSync(join(root, dir)).filter((n) => n.endsWith(".test.mjs")).sort();
+    for (const f of files) {
+      const sites = (readFileSync(join(root, dir, f), "utf8").match(SKIP_SITE) || []).length;
+      const rows = skipRows.filter((r) => r === `${dir}/${f}`).length;
+      if (sites !== rows) problems.push(`skips: ${dir}/${f} has ${sites} skip site(s) and the README table of conditional skips lists ${rows}`);
+    }
+    for (const r of new Set(skipRows)) if (r.startsWith(dir + "/") && !files.includes(r.slice(dir.length + 1))) problems.push(`skips: README lists ${r}, which is not a test file`);
+  }
+
   // (d) dashes
   readme.split(/\r?\n/).forEach((l, i) => { if (DASH.test(l)) problems.push(`hooks/README.md line ${i + 1}: em or en dash`); });
 
@@ -115,6 +155,5 @@ if (invokedDirectly) {
   if (!existsSync(path)) { console.error("FAIL  hooks/README.md not found"); process.exit(1); }
   const problems = checkReadme(root, readFileSync(path, "utf8"));
   if (problems.length) { console.error(problems.map((p) => "FAIL  " + p).join("\n")); process.exit(1); }
-  const wiring = existsSync(join(root, ".claude", "settings.json")) ? "wiring" : "wiring skipped (no .claude/settings.json in this copy)";
-  console.log("PASS  hooks/README.md matches the code: " + wiring + ", evaluator order, hook rows, no dashes.");
+  console.log("PASS  hooks/README.md matches the code: wiring, evaluator order, hook rows, conditional skips, no dashes.");
 }

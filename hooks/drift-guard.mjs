@@ -7,6 +7,8 @@ import {actorIdentity,actorPath,policyRoot,boundedRead,sha256,escapesRoot,fileTa
 import {manifestAt} from './policy-manifest.mjs';
 const WALL=10,WARN=6;
 const SCAFFOLD=/(^|[\\/])(hooks[\\/]|\.claude[\\/]|scripts[\\/]|\.github[\\/]|Dockerfile|Makefile|\.gitignore$|[^\\/]*\.(ya?ml|toml|ini|cfg)$|[^\\/]*\.config\.[jt]s$)/i;
+// A git worktree under .claude/worktrees/NAME/ is a checkout of the project: a path in it is judged from the worktree's own root.
+const WORKTREE=/^\.claude[\\/]worktrees[\\/][^\\/]+[\\/]/i;
 export function mutationPaths(j) {
   if(['Write','Edit'].includes(j.tool_name))return escapesRoot(j)?[]:[fileTarget(j)];
   return [];
@@ -20,7 +22,7 @@ function state(j) {
 }
 function projected(s,paths,root) {
   let count=s.count;
-  for(const path of paths)count=SCAFFOLD.test(relative(root,path))?count+1:0;
+  for(const path of paths)count=SCAFFOLD.test(relative(root,path).replace(WORKTREE,''))?count+1:0;
   return count;
 }
 export function evalDrift(j) {
