@@ -125,8 +125,27 @@ function isSeatRepair(toolName, toolInput) {
 // {--x,y}). A bare -- only ends the options, so it is allowed.
 const PLAIN_READ = /^\s*(?:cat|type|head|tail|grep|rg|jq|gc|Get-Content|Test-Path|Select-String|git\s+(?:diff|log|show|status|blame))(?:\s+(?:--(?=\s|$)|[A-Za-z0-9._\/:@%+=,~][^\s;&|<>`$()\n"'\\{}*?[\]]*))*\s*$/i;
 // A sweep of the whole tree reaches the seat file: git clean, any git stash but list and show (git add -A then a stash
-// takes an untracked file too), and a hard, merge or keep reset (git add -A then reset --hard deletes it).
-const GIT_SWEEP = /(?:^|[\s;&|(){}])git\b[^;&|\n]*?\s(?:clean\b|stash\b(?!\s+(?:list|show)\b)|reset\b[^;&|\n]*?\s--(?:hard|merge|keep)(?![\w-]))/i;
+// takes an untracked file too), a hard, merge or keep reset (git add -A then reset --hard deletes it; git takes an
+// abbreviated long option, so --ha counts), a forced checkout or switch, and read-tree -u.
+const GIT_SWEEP = /(?:^|[\s;&|(){}])git\b[^;&|\n]*?\s(?:clean\b|stash\b(?!\s+(?:list|show)\b)|reset\b[^;&|\n]*?\s--(?:h|ha|har|hard|me|mer|merg|merge|k|ke|kee|keep)(?![\w-])|(?:checkout|switch)\b[^;&|\n]*?\s(?:-[A-Za-z]*f[A-Za-z]*|--f[a-z]*|--di[\w-]*)(?![\w-])|read-tree\b[^;&|\n]*?\s-[A-Za-z]*u)/i;
+// A git pathspec is matched against the whole path, * crossing folders, and a magic one (:/, :(top)) names the top of
+// the tree whatever the folder the command runs in. So a git checkout, restore, rm, stash, reset or add whose
+// pathspec is magic, or is a glob that can match the seat file's path, reaches it, with or without --.
+const SEAT_REL = ".claude/active-persona.json";
+function pathspecReachesSeat(command) {
+  for (const m of command.matchAll(/(?:^|[\s;&|(){}])git\b[^;&|\n]*?\s(?:checkout|restore|rm|stash|reset|add)\b([^;&|\n]*)/gi)) {
+    for (const token of m[1].trim().split(/\s+/)) {
+      const spec = token.replace(/^['"]|['"]$/g, "");
+      if (spec.startsWith(":")) return true;
+      if (spec.startsWith("-") || !/[*?[]/.test(spec)) continue;
+      try {
+        const glob = spec.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+        if (new RegExp("^(?:.*/)?" + glob + "$", "i").test(SEAT_REL)) return true;
+      } catch { return true; } // a pathspec this cannot read is taken as one that reaches the seat
+    }
+  }
+  return false;
+}
 function shellChangesSeat(j, root) {
   if (j.tool_name !== "Bash") return false;
   const fold = (p) => (process.platform === "win32" ? p.toLowerCase().replace(/[. ]+$/, "") : p);
@@ -134,14 +153,14 @@ function shellChangesSeat(j, root) {
   const seat = fold(canonicalPath(resolve(root, ".claude/active-persona.json"))), claude = fold(canonicalPath(resolve(root, ".claude")));
   const top = fold(canonicalPath(resolve(root)));
   const facts = tolerant((e) => shellPathFacts(command, e.cwd || root, root, e.shell_language, true))(j) || [];
-  // The seat itself, the .claude folder (making it excepted), a glob directly under it, a delete of the project root
-  // (git checkout . and git restore . and the :/ pathspec discard every change under it), and a git pathspec glob at
-  // the root, which matches across folders ('*', '*.json'); a shell glob at the root (rm *.tmp) does not.
+  // The seat itself, the .claude folder (making it excepted), a glob directly under it, and a delete of the project
+  // root (git checkout . and git restore . discard every change under it). Git pathspec globs are matched below.
   if (facts.some((f) => f.op && (
     (f.path && (fold(f.path) === seat || (fold(f.path) === claude && !/^(?:mkdir|md|new-item|ni)$/i.test(f.verb || "")) ||
       (f.op === "delete" && fold(f.path) === top))) ||
-    (f.kind === "glob" && f.prefix && (fold(f.prefix) === claude || (f.verb === "git" && f.op === "delete" && fold(f.prefix) === top)))))) return true;
-  if (GIT_SWEEP.test(withoutMessage(command))) return true;
+    (f.kind === "glob" && f.prefix && fold(f.prefix) === claude)))) return true;
+  const bare = withoutMessage(command); // a commit message may name these words
+  if (GIT_SWEEP.test(bare) || pathspecReachesSeat(bare)) return true;
   // shortcut: a lexical net for what the parser cannot place (a > glued to a word, input piped into Remove-Item, a .NET
   // call, curl -o, a cd alias): a worker's command that names the seat file and is not one plain read. It also blocks a
   // copy of the seat, a script that reads it and a message that names it; upgrade path is the parser in shell-operation.mjs

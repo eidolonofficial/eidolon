@@ -163,3 +163,24 @@ gaps, each closed with a test in the same `hooks/hooks.test.mjs` case:
 On the 140-case seat corpus, re-run on this code: 1 silent miss, 3 misses another guard asks about,
 14 false blocks, all for a worker, and the main session never hit. Each review of this rule has found
 more spellings; it is a lexical net in front of the parser, and the pack says so (`hooks/README.md`).
+
+## Addendum: abbreviated options, magic pathspecs, globs without --
+
+Added later on 2026-12-01, after a third automated security review of the pushed branch. Three more
+gaps, each closed with a test in the same `hooks/hooks.test.mjs` case:
+
+- git takes an unambiguous abbreviation of a long option, so `git reset --ha` passed for `--hard`. The
+  abbreviations of `--hard`, `--merge` and `--keep` now count, and so do a forced `git checkout`
+  (`-f`, `--force`), `git switch --discard-changes` and `git read-tree -u`.
+- A magic pathspec (`:/`, `:(top)`) names the top of the tree whatever the folder the command runs in,
+  so `cd sub && git checkout :/` and `git -C sub checkout ':(top)'` escaped the check of a delete of
+  the project root. A git checkout, restore, rm, stash, reset or add with a magic pathspec now counts.
+- A pathspec glob without `--` (`git checkout '*'`) was not reported as a path by the parser. Each git
+  pathspec glob is now matched against the seat file's path the way git matches it, with `*` crossing
+  folders, with or without `--`; one that can match counts. This replaces the earlier rule that counted
+  every git glob delete at the root, so `git checkout -- '*.log'` passes, while `'*'`, `'*.json'` and
+  `'*persona*'` count.
+
+The new patterns run in under a millisecond on 100,000-character inputs. On the 140-case seat corpus,
+re-run on this code, the numbers are unchanged: 1 silent miss, 3 misses another guard asks about,
+14 false blocks, all for a worker, and the main session never hit.

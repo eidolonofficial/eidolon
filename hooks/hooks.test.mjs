@@ -353,11 +353,16 @@ test("persona-conduct-guard: a worker cannot change the shared seat by a shell c
     blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
   // a sweep of the whole tree reaches the seat too: a discard of every change, a clean, a stash, a hard reset, a pathspec
   for (const command of ["git checkout .", "git restore .", "git clean -fdx", "git stash -u", "git stash push --include-untracked", "cd sub && git clean -fd",
-    "git stash", "git stash push -ku", "git stash pop", "git add -A && git reset --hard", "git reset --merge HEAD", "git checkout -- '*'", "git restore -- '*.json'", "git checkout -- :/"])
+    "git stash", "git stash push -ku", "git stash pop", "git add -A && git reset --hard", "git reset --merge HEAD", "git checkout -- '*'", "git restore -- '*.json'", "git checkout -- :/",
+    // git takes an abbreviated long option, a forced checkout discards tracked changes, and a magic pathspec or a glob
+    // that can match the seat reaches it from any folder, with or without --
+    "git reset --ha", "git reset --merg HEAD", "git checkout -f", "git checkout --force main", "git switch --discard-changes main", "git read-tree -u HEAD",
+    "cd sub && git checkout :/", "git -C sub checkout ':(top)'", "git checkout '*'", "git checkout '*.json'", "git rm --cached '*persona*'"])
     blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
   assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT, "the seat is unchanged");
   // reading the seat, writing elsewhere under .claude, making the folder and ordinary work stay allowed
-  for (const command of ["cat " + rel, "grep persona " + rel, "git diff " + rel, "git diff -- " + rel, "echo x > .claude/notes.md", "mkdir -p .claude", "git status", "git stash list", "git stash show", "git checkout -- src/a.js", "git checkout -- src/*.js", "git reset HEAD src/a.js", "rm *.tmp", "npm test"])
+  for (const command of ["cat " + rel, "grep persona " + rel, "git diff " + rel, "git diff -- " + rel, "echo x > .claude/notes.md", "mkdir -p .claude", "git status", "git stash list", "git stash show", "git checkout -- src/a.js", "git checkout -- src/*.js", "git reset HEAD src/a.js", "rm *.tmp", "npm test",
+    "git checkout -- '*.log'", "git checkout -b feature", "git switch main", "git reset --soft HEAD~1", "git checkout feature-fix"])
     allowed(run("persona-conduct-guard.mjs", worker(command)));
   for (const command of ["New-Item -ItemType Directory -Force .claude", "Get-Content .claude\\active-persona.json", "Test-Path .claude\\active-persona.json"])
     allowed(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }));
