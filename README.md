@@ -24,14 +24,15 @@ language.
 ## Quickstart
 
 1. Install [Claude Code](https://code.claude.com/docs/en/overview) and open it in your project.
-2. Install Eidolon. Type this inside Claude Code:
+2. Install Eidolon. Type these two lines inside Claude Code, one at a time:
 
    ```
-   /plugin install eidolon --marketplace eidolonofficial/Hearth
+   /plugin marketplace add eidolonofficial/Hearth
+   /plugin install eidolon@hearth
    ```
 
-   If your version of Claude Code does not know `--marketplace`, run `/plugin marketplace add
-   eidolonofficial/Hearth` and then `/plugin install eidolon@hearth`.
+   Or, in a terminal, one line does both (Claude Code 2.1.292 or later):
+   `claude plugin install eidolon --marketplace eidolonofficial/Hearth`.
 3. Type `/eidolon:eidolon` (or just `/eidolon` when no other command uses that name). Eidolon looks
    around, then shows you its setup plan and waits.
 4. Read the plan and answer. Say yes, ask it to change something, or stop. Before it installs any

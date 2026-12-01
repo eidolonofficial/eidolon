@@ -23,7 +23,8 @@ fallback: where a separate session is unavailable, the in-session verifier reads
 assemble:  node scripts/verify-packet.mjs --base <ref> --spec <path> [--rubric <path>] --out <dir>
            (the script sits under the skill root; run it from the project)
 packet:
-  diff.patch:    the change under review (git diff from the base)
+  diff.patch:    the change under review: git diff from the base, plus every untracked file git does not
+                 ignore, as an added file, because workers neither stage nor commit
   spec.md:       the approved spec, with its acceptance criteria
   rubric.md:     the verify rubric; the script's default covers security, function, encoding and
                  spec conformance, and --rubric replaces it

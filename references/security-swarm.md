@@ -48,7 +48,7 @@ api_top10:   # for API-heavy repositories (broken object-level authorization and
 ```yaml
 # why: a pass or fail rubric makes the defense checkable instead of a matter of taste
 asvs:        # OWASP ASVS v5.0.0, 17 chapters (not the old V1 to V14 layout)
-  level: L1 | L2 | L3   # chosen by the risk tier of the change
+  level: L1 | L2 | L3   # L1 at standard, L2 at high_risk, L3 only when the spec asks for it
   url: https://owasp.org/www-project-application-security-verification-standard/
 ssdf:        # NIST SP 800-218; maps the swarm onto a recognized secure-development frame
   groups: [prepare-the-organization, protect-the-software,

@@ -32,8 +32,9 @@ autopilot: "keep doing this", loop, goal, routine           ->  references/autop
 ```
 
 Pick by what was asked and state the mode at the top. Setup prepares the project once; build works
-in it each time; build's SPECIFY stage reuses setup's recon and references/interview.md and does not
-set up again. A fresh repo plus a first work item runs setup, then build.
+in it each time; build's SPECIFY stage reuses setup's recon (or takes the same read-only look) and
+references/interview.md, and does not set up again. A repo with no `.claude/` folder has never been
+set up: a first work item there runs setup, then build, unless the person asked for build alone.
 
 ## Invariants (every mode)
 
@@ -75,8 +76,8 @@ safety_rules:
 `<skill root>` below is the folder this file was loaded from.
 
 1. If no path was given, use `.`; do not ask for one.
-2. Run `node <skill root>/scripts/check-updates.mjs` (read-only: two requests to GitHub, at most once a
-   day; `EIDOLON_UPDATE_CHECK=0` turns it off). If it prints `UPDATE AVAILABLE`, name both versions and
+2. Run `node <skill root>/scripts/check-updates.mjs` (two requests to GitHub at most once a day; it
+   writes only a small cache file in the OS temp folder; `EIDOLON_UPDATE_CHECK=0` turns it off). If it prints `UPDATE AVAILABLE`, name both versions and
    ask once, with AskUserQuestion, whether to update now. On yes, update the copy that is loaded: for
    the plugin, `claude plugin update eidolon@hearth`; otherwise `npx -y eidolon-hearth@latest --yes` for
    the user copy, with ` .` added for a project copy. Keep one copy per machine: a user copy wins over a

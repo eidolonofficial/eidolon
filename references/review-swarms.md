@@ -36,7 +36,9 @@ verdict:
   evidence: per finding and per claim of clean
 rule:      a lens fails on any blocker in its "What blocks closeout" list, whatever its score; the
            score measures coverage, never a pass threshold
-executor:  a lens is read-only on either path; each blocker is a must-fix finding, which the fix loop
+executor:  a lens changes nothing on either path (the host enforces that only for an agent file with no
+           Edit or Write tool; references/build-pipeline.md, "Dispatch assembly", read_only); each
+           blocker is a must-fix finding, which the fix loop
            takes; verdict carries the result, the score and what was not run, as in "fail 0.8; not
            run: the dynamic scan" (references/build-pipeline.md, section "Executor")
 fire_drills:   # high_risk only: a planted defect the lens must catch before its real pass
@@ -65,7 +67,8 @@ devx-engineer (references/personas/), or a hired expert.
 unit:          one work item per agent; independent items run in parallel, and only a true dependency
                runs in order
 test_first:    the item's test is written first and must fail before the change, then pass after; a
-               test that passes before the change guards nothing, so fix the test before building
+               test that passes before the change guards nothing, so fix the test before building;
+               where a failing check already reports the bug, that check is the red
 against_spec:  the change is measured against the spec's acceptance criteria, not a guess
 no_drift:      a new idea is noted for a later work item, never added to the live diff
 simpler:       on non-trivial work, stop once and ask whether a smaller, simpler change would do

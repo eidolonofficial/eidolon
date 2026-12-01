@@ -33,7 +33,10 @@ order:        severity is base times blast radius; rows are sorted by that produ
 no_drop:      every finding from every lens has a row, traceable to its source; the only exception
               is an unconfirmed candidate, which is listed under the table (two_signals, below)
 fixed:        a must-fix finding the fix loop resolved, with the check that proved it
-fix_now:      fixed before VERIFY, in a fix round while one remains; with none left it is a human call
+fix_now:      fixed before VERIFY, in a fix round while one remains; with none left it is a human call.
+              A fix-now row that adds behavior the spec does not state (a new guard, a new error, a new
+              limit) is a spec change: it goes back for spec approval first, or the cold verifier will
+              rightly fail the change against the spec as written
 human_call:   a row that accepts a risk (accept-with-reason, bypass), changes scope or goes to
               independent review (escalate-to-human); only these rows are asked, and every other row
               is fixed without asking

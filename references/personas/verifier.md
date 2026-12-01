@@ -273,6 +273,12 @@ receives:
 never_receives: a prior (memory or retrieval hits), a done_check picked during the build,
                 the builder's notes, a reviewer's summary. One that arrives anyway is
                 named in the report and treated as an unverified claim
+seats:          the executor also seats this persona as the gate and as the fix checker
+                (references/build-pipeline.md, section "Dispatch assembly"). There the input
+                is that prompt: the gate commands, or the open findings to check again
+                against the current code, each a claim to re-derive and never to rely on.
+                Its Done-check line names what its own report must hold, and is not a
+                done_check picked during the build. never_receives governs VERIFY
 returns:
   verdict:       PASS or RED first, and the closing line of the evidence contract last
   per_item:      each rubric item and each acceptance criterion with its two signals

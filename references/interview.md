@@ -111,7 +111,8 @@ autopilot: [shape, done_signal, cadence, stop_and_budget, must_never, permission
 
 Rule: SPECIFY asks `done_looks` before any technical question; a spec without a checkable done is not ready. Source: Claude Code best-practices (give Claude a check). Carrier: SPECIFY gate.
 Rule: `must_never` answers become hard constraints in the spec and in any emitted prompt. Source: references/conductor-standard.md, section "8. Human stops at the edges". Carrier: spec, `.claude/autopilot/<slug>.md`.
-Rule: `risk_lives` selects the review lenses (the angles a build is reviewed from, such as security) for the build, from the lenses each tier runs in references/build-pipeline.md, section "Tiers and human stops"; a person who picks "Not sure" gets the default set. Source: references/build-pipeline.md, section "Tiers and human stops". Carrier: REVIEW stage.
+Rule: at SPECIFY, a question the request already answers is not asked, as with a dump; the written spec is the reflect-back, the person's approval of it is the yes for every field it fills, and a default proposed for a gap is written in the spec and marked as a default. Source: this file. Carrier: SPECIFY gate.
+Rule: `risk_lives` points the review lenses (the angles a build is reviewed from, such as security) at where the risk lives: it shapes each lens's focus, and the tier decides which lenses run (references/build-pipeline.md, section "Tiers and human stops"); "Not sure" leaves each lens on its default focus. Source: references/build-pipeline.md, section "Tiers and human stops". Carrier: REVIEW stage.
 Rule: the standards question of the primary persona (references/persona-template.md, section "The primary persona") proposes the anchors, the named standards the project's own stack points to, for one yes; never ask the person to name a standard from memory. Source: this file. Carrier: the setup plan.
 
 ## Where answers land

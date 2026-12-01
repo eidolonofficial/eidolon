@@ -16,7 +16,9 @@ delegation:   work directly when the task is small or each step depends on the l
 plans:        writes the wave plan for standard and high_risk work (section 2)
 checks:       reads state after every agent returns; a report is a claim (section 5)
 runs_gates:   runs the gate (the project's own check commands) itself before the commit of record,
-              and judges it against the expected output, never an exit code alone
+              and judges it against the expected output, never an exit code alone; where the
+              project states none, the runner's summary shows 0 failures and at least as many tests
+              as at the pre-run commit
 merges:       resolves conflicts, checks the changed files against the plan, and authors the
               commit of record
 guard_infra:  edits hooks, loop commands and the loop queue itself; a worker never does
@@ -52,8 +54,8 @@ resume:      an existing plan is reused when it still matches the tree; it is a 
 ```yaml
 # why: independent work waits on nothing, and a count the person never saw is a bill they never agreed to
 together:      independent items launch in one controller message; only a true dependency runs in order
-size:          the count is sized to the work and stated in the wave plan before launch; it rises
-               only with the person's yes
+size:          the count is sized to the work and stated in the wave plan before launch (said, not
+               asked, where the tier has no plan approval); it rises only with the person's yes
 no_silent_cap: a run that covers less than its plan says what it left out
 prompts:       every prompt stands alone, because a worker sees none of the conversation; a
                worker may read the plan file
