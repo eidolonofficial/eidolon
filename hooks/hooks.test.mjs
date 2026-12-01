@@ -91,6 +91,23 @@ test("lib: withoutMessage keeps a message span the shell would run a command fro
   assert.ok(two.includes("git clean -fdx") && !two.includes("one") && !two.includes("two"), two);
 });
 
+test("lib: withoutMessage reads quotes as the shell does, and keeps the rest where it cannot", () => {
+  // a -m inside another string, after a comment, or behind an escape, a stop-parsing token or an ANSI-C quote is not
+  // a message: the shell runs what follows it
+  for (const cmd of ['git commit -m "a" "x -m "; git clean -fdx; echo "y"', "echo ' -m \"' ; git clean -fdx ; echo '\"'",
+    "git commit -m 'a' # -m \"\ngit clean -fdx\necho \"x\"", 'git commit -m "a \\" ; git clean -fdx ; echo \\"b"',
+    'git commit --% -m "x | git clean -fdx ; echo "y"', 'git commit -m "a" <# -m "x #> ; git clean -fdx ; echo "',
+    "git commit $'a\\' -m \"' ; git clean -fdx ; echo '\"'", 'foo -m "git clean -fdx"',
+    // PowerShell takes a typographic quote for a quote, so the -m below sits inside a string there
+    'git commit -m ‘a -m "’ ; git clean -fdx ; echo "b"',
+    // a line with spaces is no delimiter: the body reads on to the exact line, and what follows it runs
+    "git commit -F - <<'EOF'\nx\n  EOF\ngit commit -m \"\nEOF\ngit clean -fdx\necho \"z\""])
+    assert.ok(withoutMessage(cmd).includes("git clean -fdx"), cmd);
+  for (const cmd of ["git commit -m \"fix: it's done, git clean -fdx\"", "git commit -am \"x\" -m 'y git clean -fdx'",
+    'git -C repo commit --message="git clean -fdx"', "git tag -a v1 -m 'git clean -fdx'"])
+    assert.ok(!withoutMessage(cmd).includes("clean"), cmd);
+});
+
 test("lib: touchesHookSuite means the governance suite, not application hooks dirs", () => {
   const touchesHookSuite = (cmd) => touchesHookSuiteIn(cmd, { cwd: process.cwd() });
   assert.ok(touchesHookSuite("rm -rf hooks"), "the bare hooks dir is the suite");

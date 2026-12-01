@@ -69,3 +69,29 @@ with a case in "lib: withoutMessage keeps a message span the shell would run a c
 A delimiter line with spaces around it ends a body here though the shell would read on; that only
 leaves more text for the nets to read. On the 100,000-character inputs above, `withoutMessage` now
 takes at most 201 ms.
+
+## Addendum: a -m inside another string is not a message
+
+Added on 2026-12-01, after an eighth automated security review of the pushed branch. The patterns
+found a message flag wherever its text appeared, whatever the quotes around it, so a `-m "` inside
+another string, after a comment, or behind an escape began a span that hid a command the shell runs:
+`git commit -m "a" "x -m "; git clean -fdx; echo "y"`, `echo ' -m "' ; git clean -fdx ; echo '"'`,
+a `#` or PowerShell `<# #>` comment, PowerShell's `--%`, a bash `$'...'` quote, and a heredoc line with
+spaces around the delimiter, which the shell does not take as the end. These predate the branch: on
+the code at 31db461, eight of nine such cases hid the command.
+
+`withoutMessage` is now one scan over the command that reads quotes as bash and PowerShell both read
+them. It drops the quoted argument of `-m` or `--message` only in a git commit, tag, merge, notes or
+stash command, and only when the argument is one literal: single quotes, double quotes with no `$`,
+backslash or backtick, the usual `-m "$(cat <<'EOF' ... EOF)"` form, or a git commit's heredoc with a
+quoted delimiter, whose body ends at the first line that is exactly the delimiter. At the first
+construct the two shells could read differently or that can run a command (a backslash, a backtick,
+`$(`, `${`, `$'`, `$"`, `#`, `%`, a PowerShell here-string, any other heredoc, a quote left open), it
+stops and keeps the rest as written. A command holding a typographic quote (U+2018 to U+201E), which
+PowerShell reads as a quote and bash does not, keeps all its messages; a probe of the new scan found
+that case, which hid the command on the code at 31db461 too. Each case is in "lib: withoutMessage
+reads quotes as the shell does, and keeps the rest where it cannot" in `hooks/hooks.test.mjs`.
+
+What this costs: a message in a command that is not git, or after any of those constructs, or with a
+`$` or a backslash in double quotes, is read by the nets, and can block or ask where it did not. On
+100,000-character inputs built to make it slow, the scan takes at most 13 ms.
