@@ -346,9 +346,15 @@ test("persona-conduct-guard: a worker cannot change the shared seat by a shell c
     blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
   for (const command of ["Copy-Item x .claude\\active-persona.json.", "[IO.File]::Delete('.claude/active-persona.json')", "Push-Location .claude; Remove-Item active-persona.json"])
     blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }), stop);
+  // a read command with a flag is no plain read: git diff --output writes a file and rg --pre runs one
+  for (const command of ["git diff --output=" + rel, "git log --output " + rel, "rg --pre rm x " + rel, "grep -r --include=x persona " + rel])
+    blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
+  // a sweep of the whole tree reaches the seat too: a discard of every change, a clean, a stash of untracked files
+  for (const command of ["git checkout .", "git restore .", "git clean -fdx", "git stash -u", "git stash push --include-untracked", "cd sub && git clean -fd"])
+    blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
   assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT, "the seat is unchanged");
-  // reading the seat, writing elsewhere under .claude, making the folder and work on the whole tree stay allowed
-  for (const command of ["cat " + rel, "grep -n persona " + rel, "git diff " + rel, "echo x > .claude/notes.md", "mkdir -p .claude", "git checkout .", "npm test"])
+  // reading the seat, writing elsewhere under .claude, making the folder and ordinary work stay allowed
+  for (const command of ["cat " + rel, "grep persona " + rel, "git diff " + rel, "git diff -- " + rel, "echo x > .claude/notes.md", "mkdir -p .claude", "git status", "git stash list", "git checkout -- src/a.js", "rm *.tmp", "npm test"])
     allowed(run("persona-conduct-guard.mjs", worker(command)));
   allowed(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command: "New-Item -ItemType Directory -Force .claude" }, cwd: dir, agent_id: "w1" }));
   // the same rule under an ordinary seat, and with no seat at all: a worker does not seat a persona by shell either

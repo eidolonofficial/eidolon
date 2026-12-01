@@ -116,3 +116,27 @@ here a controller seats its persona and then a worker with no state of its own a
 tests of the one actor it is meant to stop. Every lock test passed a seat straight to `evaluateSeat`
 with `isSubagent: true`, and the one end-to-end case put the controller's seat in the shared file and
 asserted the stop, so the normal path was tested as the thing to stop.
+
+## Addendum: a plain read takes no flag, and a sweep of the tree counts
+
+Added later on 2026-12-01, after an automated security review of the pushed branch. Two gaps in the
+worker seat-file rule as recorded above:
+
+- The lexical net let a "plain read" carry flags, and a flag can turn a read into a write or a run:
+  `git diff --output=.claude/active-persona.json` overwrites the seat, and
+  `rg --pre rm x .claude/active-persona.json` runs `rm` on it. A plain read now takes operands only,
+  with no flag (a bare `--` excepted, since it only ends the options).
+- A sweep of the whole tree reaches the seat: `git checkout .` and `git restore .` (the parser reports a
+  delete of the project root), and `git clean` and `git stash -u` or `-a`, which the parser does not
+  place. A worker's command of either kind now blocks with the seat-file message. Before, other guards
+  in the pack asked about `git clean` and `git stash -u`, and nothing stopped the other two.
+
+Verification: `hooks/hooks.test.mjs`, "a worker cannot change the shared seat by a shell command, under
+any seat or none", now also blocks `git diff --output=`, `git log --output`, `rg --pre`, a flagged
+`grep`, `git checkout .`, `git restore .`, `git clean -fdx`, `git stash -u` and
+`git stash push --include-untracked`, and lets `git diff -- <seat>`, `git status`, `git stash list`,
+`git checkout -- src/a.js` and `rm *.tmp` through; it was red before these changes and is green after.
+On the third review's 140-case corpus, re-run on this code: 1 silent miss (a pipeline that selects the
+file without naming it), 3 misses that another guard asks about or blocks (`tar -x`, `unzip`,
+`Expand-Archive`), 15 false blocks, all for a worker (a discard of the whole tree among them, by
+design), and the main session never hit.
