@@ -44,7 +44,8 @@ Fixed (each with a record in `docs/fixes/`):
   stops a worker only when that seat is the worker's own: a worker that inherits the shared
   seat answers to its declared anti-behaviors, and its change to the shared seat file blocks
   whether it comes by Write, Edit or a shell command (a parsed write, a sweep of the whole tree such
-  as `git clean`, or any command that names the file and is not a plain read without flags). For a worker under a shared Expediter
+  as `git clean`, a git pathspec that can match the file or that the check cannot read whole, or any
+  command that names the file and is not a plain read without flags). For a worker under a shared Expediter
   seat this loosens 0.1, which stopped it; the decision record's addendum lists it;
 - `--unwire` on an install wired before 0.2 now says that a deny rule of yours identical to a
   pack rule goes too, and its note after a lost manifest no longer claims the rules were yours

@@ -24,7 +24,7 @@
 // block via stderr + exit 2.
 
 import { readFileSync, existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, posix } from "node:path";
 import {confinedPath, canonicalPath} from './confined-path.mjs';
 import {actorIdentity, actorPath, policyRoot, boundedRead} from "./operation.mjs";
 import { runHook, touchesHookSuite, emitVerdict, withoutMessage } from "./lib.mjs";
@@ -126,27 +126,51 @@ function isSeatRepair(toolName, toolInput) {
 const PLAIN_READ = /^\s*(?:cat|type|head|tail|grep|rg|jq|gc|Get-Content|Test-Path|Select-String|git\s+(?:diff|log|show|status|blame))(?:\s+(?:--(?=\s|$)|[A-Za-z0-9._\/:@%+=,~][^\s;&|<>`$()\n"'\\{}*?[\]]*))*\s*$/i;
 // A sweep of the whole tree reaches the seat file: git clean, any git stash but list and show (git add -A then a stash
 // takes an untracked file too), a hard, merge or keep reset (git add -A then reset --hard deletes it; git takes an
-// abbreviated long option, so --ha counts), a forced checkout or switch, and read-tree -u.
-const GIT_SWEEP = /(?:^|[\s;&|(){}])git\b[^;&|\n]*?\s(?:clean\b|stash\b(?!\s+(?:list|show)\b)|reset\b[^;&|\n]*?\s--(?:h|ha|har|hard|me|mer|merg|merge|k|ke|kee|keep)(?![\w-])|(?:checkout|switch)\b[^;&|\n]*?\s(?:-[A-Za-z]*f[A-Za-z]*|--f[a-z]*|--di[\w-]*)(?![\w-])|read-tree\b[^;&|\n]*?\s-[A-Za-z]*u)/i;
+// abbreviated long option, so --ha counts), a forced checkout or switch, and read-tree -u. git is found after a
+// separator, a path (/usr/bin/git, \git) or a quote ('git'), and clean and stash only as whole words (git add clean.sh
+// and git stash show stash@{0} are not sweeps). A git run through a shell function, an alias or a script is not seen.
+const GIT_SWEEP = /(?:^|[\s;&|(){}\/\\'"])git\b[^;&|\n]*?\s(?:clean(?![^\s;&|(){}<>,])|stash(?![^\s;&|(){}<>,])(?!\s+(?:list|show)\b)|reset\b[^;&|\n]*?\s--(?:h|ha|har|hard|me|mer|merg|merge|k|ke|kee|keep)(?![\w-])|(?:checkout|switch)\b[^;&|\n]*?\s(?:-[A-Za-z]*f[A-Za-z]*|--f[a-z]*|--di[\w-]*)(?![\w-])|read-tree\b[^;&|\n]*?\s-[A-Za-z]*u)/i;
 // A git pathspec is matched against the whole path, * crossing folders, and a magic one (:/, :(top)) names the top of
 // the tree whatever the folder the command runs in. So a git checkout, restore, rm, stash, reset or add whose
 // pathspec is magic, or is a glob that can match the seat file's path, reaches it, with or without --. A pathspec this
-// cannot read whole fails closed: a word with a quote inside it or at one end only, a backslash, $ or a backtick
-// (the shell would change it before git reads it), and a list of pathspecs read from a file.
+// cannot read whole fails closed: a word with a quote inside it or at one end only, a backslash, $, a backtick, a
+// parenthesis (a PowerShell subexpression or a bash extglob), a % (PowerShell's --% passes %NAME% through to be
+// expanded), a PowerShell splat (@name), a brace expansion or a leading ~ (the shell would change it before git reads
+// it), and a list of pathspecs read from a file, in any spelling git accepts.
 const SEAT_REL = ".claude/active-persona.json";
+// * matches any run of characters (a git pathspec glob crosses folders) and ? one. This two-pointer walk stays linear in
+// the pattern; a regex built from a pattern of many stars backtracked for seconds on a path it could not match.
+export function globMatches(pattern, text) {
+  let p = 0, t = 0, star = -1, mark = 0;
+  while (t < text.length) {
+    if (p < pattern.length && (pattern[p] === "?" || pattern[p] === text[t])) { p++; t++; }
+    else if (p < pattern.length && pattern[p] === "*") { star = p++; mark = t; }
+    else if (star >= 0) { p = star + 1; t = ++mark; }
+    else return false;
+  }
+  while (pattern[p] === "*") p++;
+  return p === pattern.length;
+}
 function pathspecReachesSeat(command) {
-  for (const m of command.matchAll(/(?:^|[\s;&|(){}])git\b[^;&|\n]*?\s(?:checkout|restore|rm|stash|reset|add)\b([^;&|\n]*)/gi)) {
+  for (const m of command.matchAll(/(?:^|[\s;&|(){}\/\\'"])git\b[^;&|\n]*?\s(?:checkout|restore|rm|stash|reset|add)\b([^;&|\n]*)/gi)) {
     for (const token of m[1].trim().split(/\s+/)) {
-      if (/^--pathspec-(?:from-file|file-nul)\b/.test(token)) return true;
       const quoted = /^(['"]).*\1$/.test(token) && token.length > 1;
       const spec = quoted ? token.slice(1, -1) : token;
-      if (/['"\\$`]/.test(spec)) return true;
+      // --pathspec-from-file and --pathspec-file-nul, quoted or abbreviated as git allows (--pat is enough)
+      if (/^--pat/.test(spec)) return true;
+      if (/['"\\$`()%]/.test(spec) || /^@\w/.test(spec)) return true;
+      // a brace expands only with a comma or .. inside it (stash@{0} is a revision), and ~ only at the start of a word
+      // (HEAD~1 is a revision); includes() keeps this linear on a long word
+      if (spec.includes("{") && spec.includes("}") && (spec.includes(",") || spec.includes(".."))) return true;
+      if (spec.startsWith("~")) return true;
       if (spec.startsWith(":")) return true;
       if (spec.startsWith("-") || !/[*?[]/.test(spec)) continue;
-      try {
-        const glob = spec.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
-        if (new RegExp("^(?:.*/)?" + glob + "$", "i").test(SEAT_REL)) return true;
-      } catch { return true; } // a pathspec this cannot read is taken as one that reaches the seat
+      // A bracket expression ([!x], [[:punct:]]) is read as *, which matches at least what it does; . and .. resolve
+      // as git resolves them; and the pattern is tried from the root and from inside .claude, the folders it can run in.
+      const open = spec.indexOf("["), close = spec.lastIndexOf("]");
+      const wide = open >= 0 && close > open ? spec.slice(0, open) + "*" + spec.slice(close + 1) : spec;
+      const glob = posix.normalize(wide).replace(/^(?:\.\.\/)+/, "").toLowerCase();
+      if (globMatches(glob, SEAT_REL) || globMatches(glob, SEAT_REL.slice(SEAT_REL.indexOf("/") + 1))) return true;
     }
   }
   return false;
@@ -164,14 +188,18 @@ function shellChangesSeat(j, root) {
     (f.path && (fold(f.path) === seat || (fold(f.path) === claude && !/^(?:mkdir|md|new-item|ni)$/i.test(f.verb || "")) ||
       (f.op === "delete" && fold(f.path) === top))) ||
     (f.kind === "glob" && f.prefix && fold(f.prefix) === claude)))) return true;
+  // The shell drops quotes, and in bash a backslash or in PowerShell a backtick, before it runs a word, so g""it,
+  // 'stash' and active-pers''ona are checked as written and with those removed. In PowerShell a backslash separates
+  // path parts (C:\Git\cmd\git.exe), so it is read as a slash.
+  const unquote = (s) => (j.shell_language === "powershell" ? s.replace(/\\/g, "/").replace(/`/g, "") : s.replace(/\\/g, "")).replace(/['"]/g, "");
   const bare = withoutMessage(command); // a commit message may name these words
-  if (GIT_SWEEP.test(bare) || pathspecReachesSeat(bare)) return true;
+  if ([bare, unquote(bare)].some((c) => GIT_SWEEP.test(c) || pathspecReachesSeat(c))) return true;
   // shortcut: a lexical net for what the parser cannot place (a > glued to a word, input piped into Remove-Item, a .NET
   // call, curl -o, a cd alias): a worker's command that names the seat file and is not one plain read. It also blocks a
   // copy of the seat, a script that reads it and a message that names it; upgrade path is the parser in shell-operation.mjs
   // In PowerShell a backslash separates path parts and escapes nothing (its escape is the backtick, refused above).
   const read = j.shell_language === "powershell" ? command.replace(/\\/g, "/") : command;
-  return /active-persona/i.test(command) && !PLAIN_READ.test(read);
+  return /active-persona/i.test(unquote(command)) && !PLAIN_READ.test(read);
 }
 
 // Decide what to do for a seated persona and a proposed action.

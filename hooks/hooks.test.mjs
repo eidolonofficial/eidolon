@@ -360,12 +360,27 @@ test("persona-conduct-guard: a worker cannot change the shared seat by a shell c
     "cd sub && git checkout :/", "git -C sub checkout ':(top)'", "git checkout '*'", "git checkout '*.json'", "git rm --cached '*persona*'",
     // a pathspec the check cannot read whole is taken as one that reaches the seat: a quote inside the word, a backslash,
     // a variable, or a list of pathspecs in a file
-    "git checkout -- *'.json'", "git checkout -- \"*\"persona*", "git restore -- \\*.json", "git checkout -- $SPEC", "git checkout --pathspec-from-file=list.txt", "git restore --pathspec-from-file list.txt"])
+    "git checkout -- *'.json'", "git checkout -- \"*\"persona*", "git restore -- \\*.json", "git checkout -- $SPEC", "git checkout --pathspec-from-file=list.txt", "git restore --pathspec-from-file list.txt",
+    // quoted or abbreviated, the option is the same to git; brace expansion and ~ are the shell's too
+    "git checkout '--pathspec-from-file=list.txt'", "git restore --pathspec-f=list.txt", "git checkout -- {*.json,x}", "git checkout -- ~/x",
+    // an extglob, a negated bracket, a pathspec that climbs out of a folder, git spelled with a path, in quotes or in
+    // pieces, a sweep glued to a redirection, and the seat's name in pieces
+    "git checkout -- @(.claude)/*", "git checkout -- '[!x]claude/*'", "cd sub && git checkout -- '../.claude/*'", "git checkout -- src/../.claude/*",
+    "/usr/bin/git checkout -- '*'", "\"git\" checkout -- '*'", "\\git reset --hard", "g\"\"it clean -fdx", "git 'stash'", "git stash>/dev/null",
+    "echo {}>.claude/active-pers''ona.json"])
     blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
+  // PowerShell: a subexpression argument, a splat and the stop-parsing token's %NAME% all reach git as other words
+  for (const command of ["git checkout -- (Get-ChildItem .claude)", "git checkout -- @files", "git checkout --% -- %SPEC%", "& 'C:\\Program Files\\Git\\cmd\\git.exe' clean -fdx",
+    "g`it clean -fdx"])
+    blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }), stop);
   assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT, "the seat is unchanged");
   // reading the seat, writing elsewhere under .claude, making the folder and ordinary work stay allowed
   for (const command of ["cat " + rel, "grep persona " + rel, "git diff " + rel, "git diff -- " + rel, "echo x > .claude/notes.md", "mkdir -p .claude", "git status", "git stash list", "git stash show", "git checkout -- src/a.js", "git checkout -- src/*.js", "git reset HEAD src/a.js", "rm *.tmp", "npm test",
-    "git checkout -- '*.log'", "git checkout -b feature", "git switch main", "git reset --soft HEAD~1", "git checkout feature-fix"])
+    "git checkout -- '*.log'", "git checkout -b feature", "git switch main", "git reset --soft HEAD~1", "git checkout feature-fix",
+    // a revision with braces but no expansion, a file named like a sweep, a bracket folder, and a long glob that
+    // cannot match the seat (a regex built from it once backtracked for seconds)
+    "git stash show stash@{0}", "git reset HEAD@{1}", "git checkout @{-1}", "git add clean.sh stash.js", "git add app/[slug]/page.tsx",
+    "git checkout -- '" + "*".repeat(40) + "q'"])
     allowed(run("persona-conduct-guard.mjs", worker(command)));
   for (const command of ["New-Item -ItemType Directory -Force .claude", "Get-Content .claude\\active-persona.json", "Test-Path .claude\\active-persona.json"])
     allowed(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }));

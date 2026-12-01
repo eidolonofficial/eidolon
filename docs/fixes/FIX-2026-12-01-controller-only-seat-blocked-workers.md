@@ -196,3 +196,44 @@ quote inside it or at one end only, a backslash, `$` or a backtick, and `--paths
 `--pathspec-file-nul`, count as reaching the seat. A word quoted whole, such as `'*.log'`, is still
 read as its content. The cases are in the same `hooks/hooks.test.mjs` test, red before and green after;
 the 140-case seat corpus numbers are unchanged.
+
+## Addendum: unread spellings of git and its pathspecs, and a glob match that backtracked
+
+Added on 2026-12-01, after a fifth automated security review of the pushed branch and a probe of the
+same code that followed it. (The addendum above says 2026-12-02; it was written on 2026-12-01, and
+commit fcdb27d carries that date.) Each case below is in the same `hooks/hooks.test.mjs` test. On the
+code at fcdb27d, 17 of the new blocked cases were allowed, two of the new allowed cases were blocked,
+and one ran past a 15-second limit.
+
+- `--pathspec-from-file` was caught only as written. Git takes it quoted
+  (`'--pathspec-from-file=list.txt'`) and abbreviated (`--pathspec-f`), so a word that starts with
+  `--pat` once its quotes are removed now counts.
+- The shell changes a word before git reads it in more ways than the fourth round listed. A brace
+  expansion (a comma or `..` inside braces, as in `{*.json,x}`), a leading `~`, a parenthesis (a bash
+  extglob such as `@(.claude)/*`, or a PowerShell subexpression such as `(Get-ChildItem .claude)`), a
+  `%` (PowerShell's `--%` passes `%NAME%` on to be expanded) and a PowerShell splat (`@files`) now count
+  as a pathspec the check cannot read. Braces with no comma or `..` inside are a revision
+  (`stash@{0}`, `HEAD@{1}`, `@{-1}`) and pass.
+- git was found only after a separator. It is now also found after a path (`/usr/bin/git`,
+  `C:\Program Files\Git\cmd\git.exe`) or a quote (`"git"`), and the git patterns and the lexical net
+  also read the command with its quotes removed, and with a bash backslash or a PowerShell backtick
+  removed, so `g""it clean`, `git 'stash'` and `active-pers''ona.json` are seen. A git run through a
+  shell function, an alias or a script is still not seen, and `hooks/README.md` says so.
+- `git clean` and `git stash` counted wherever the word began, so `git add clean.sh` and
+  `git stash show stash@{0}` were blocked for a worker. They now count only as whole words.
+- A pathspec glob was matched by a regular expression built from it, and a pattern of many stars that
+  cannot match the seat backtracked: 10 stars took 5.6 seconds and 40 ran past 15. The match is now a
+  two-pointer walk that stays linear in the pattern (`globMatches`, with a timed unit test in
+  `hooks/persona-conduct-guard.test.mjs`). A bracket expression such as `[!x]` or `[[:punct:]]` is read
+  as `*`, which matches at least what it does; the regular expression had read `[!x]` as "`!` or `x`",
+  so `'[!x]claude/*'` passed. `.` and `..` in a pathspec now resolve as git resolves them.
+
+On 100,000-character commands built to make these patterns backtrack (brackets, stars, braces,
+quotes, `../`), the check answers in under a second. A command with about 25,000 operands spends about
+20 seconds in the shared shell parser (`hooks/shell-operation.mjs`), before and after this change; the
+installer wires each hook with a 20-second timeout and `onFailure: 'block'`, so such a command is
+blocked, not passed. That parser cost is a known limit, not fixed here.
+
+On the 140-case seat corpus, re-run on this code, the numbers are unchanged: 1 silent miss, 3 misses
+another guard asks about, 14 false blocks, all for a worker, and the main session never hit. This rule
+is still a lexical net in front of the parser, not a boundary.

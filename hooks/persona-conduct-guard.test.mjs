@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasAnchor, evaluateSeat, isExpediterSeat } from "./persona-conduct-guard.mjs";
+import { hasAnchor, evaluateSeat, isExpediterSeat, globMatches } from "./persona-conduct-guard.mjs";
 
 const anchored = {
   persona: "fullstack-engineer",
@@ -171,4 +171,14 @@ test("the lock holds for a worker's own controller-only seat, and for a caller t
     assert.equal(evaluateSeat(seat, "Bash", { command: "npm test" }, { isSubagent: true })?.kind, "subagent-expediter", "no ownSeat means the seat is the worker's own");
   }
   assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "npm test" }, { isSubagent: false, ownSeat: false }), null, "the main session is unchanged");
+});
+
+test("globMatches reads * as any run and ? as one character, and stays fast on a pattern of many stars", () => {
+  const seat = ".claude/active-persona.json";
+  for (const p of ["*", "*.json", ".claude/*", "*persona*", "?claude/active-persona.json", "*/active-*.json", "**"]) assert.equal(globMatches(p, seat), true, p);
+  for (const p of ["*.log", "src/*", "claude/*", "*q", ".claude/active", ""]) assert.equal(globMatches(p, seat), false, p);
+  const started = process.hrtime.bigint();
+  assert.equal(globMatches("*".repeat(5000) + "q", seat), false);
+  assert.equal(globMatches("*a".repeat(5000) + "q", seat), false);
+  assert.ok(Number(process.hrtime.bigint() - started) / 1e6 < 500, "a pattern of many stars is matched in well under a second");
 });

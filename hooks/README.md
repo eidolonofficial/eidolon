@@ -326,16 +326,20 @@ block:  (anti-behavior lines only when the seat declares them)
         .claude/active-persona.json; or a shell command that writes, moves, deletes or links it, changes the .claude
         folder (making the folder excepted), writes or deletes a glob directly under that folder, or discards or sweeps
         the whole tree (git checkout ., git restore ., a magic git pathspec such as :/, a git pathspec glob that can
-        match the seat's path, git clean, any git stash but list and show, git reset --hard, --merge or --keep or an
-        abbreviation of them, a forced git checkout or switch, git read-tree -u), as the parser or a git pattern reads it; or, as a lexical net for what the parser cannot place (a redirection glued to a word, a trailing dot, input
+        match the seat's path, a git pathspec the check cannot read whole: a quote inside a word, a backslash, $, a
+        backtick, a parenthesis, %, a PowerShell splat, a brace expansion, a leading ~ or --pathspec-from-file in any
+        spelling; git clean, any git stash but list and show, git reset --hard, --merge or --keep or an
+        abbreviation of them, a forced git checkout or switch, git read-tree -u), as the parser or a git pattern reads
+        it, with git found after a path or a quote and the command also read with its quotes removed; or, as a lexical net for what the parser cannot place (a redirection glued to a word, a trailing dot, input
         piped into Remove-Item, a .NET call, curl -o, a cd alias), any command that names the seat file and is not one
         plain read (cat, grep, Get-Content, git diff and the like, with operands only: no flag, since git diff --output
         writes a file and rg --pre runs one, no quote, backslash outside PowerShell, brace or glob character, which
         the shell removes before the flag is read, and no pipe or redirection). Each review of this rule has found more
         spellings; it is a lexical net in front of the parser, not a boundary The net also blocks a
-        copy of the seat, a script that reads it and a commit message that names it; a script, a variable, a glob
-        outside .claude itself or a pipeline that selects the file without naming it (Get-ChildItem .claude |
-        Remove-Item) is not seen; a worker copying a file into .claude is blocked too
+        copy of the seat, a script that reads it and a commit message that names it; a script, a variable, a git run
+        through a shell function or an alias, a glob outside .claude itself or a pipeline that selects the file
+        without naming it (Get-ChildItem .claude | Remove-Item) is not seen; a worker copying a file into .claude is
+        blocked too
         unreadable or invalid seat state or anti-behavior schema
         disable-or-route-around-hook, rewrite-history-to-dodge-gate, ship-stub-as-done
 ask:    irreversible-without-safety-net (rm -rf, DROP TABLE, TRUNCATE TABLE, del /f, git push --force); the human's yes
