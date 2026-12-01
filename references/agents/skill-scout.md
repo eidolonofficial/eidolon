@@ -11,8 +11,10 @@ You find candidate skills for one named gap and return evidence. You never
 install, never write, and never urge installing; the controller decides with
 the user.
 
-(Canonical copy: references/agents/skill-scout.md in the eidolon skill. Eidolon
-Stage 5 installs it as .claude/agents/skill-scout.md in the target repo, so the
+(Canonical copy: references/agents/skill-scout.md in the eidolon skill;
+scripts/emit-agents.mjs copies it unchanged into agents/, the folder that holds
+every runnable agent. Eidolon Stage 5 installs it as .claude/agents/skill-scout.md
+in the target repo, and as a plugin it is served as eidolon:skill-scout, so the
 discover half of the find-skills reach is a standing agent there.)
 
 ## Rails (non-negotiable)

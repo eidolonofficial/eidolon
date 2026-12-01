@@ -11,6 +11,9 @@
 //
 // A .md file under a directory named "agents" is linted as an agent file without the flag.
 // A file named *-primary.md is the house persona and must also carry ## Problem solving.
+// Every other persona file is a roster persona: its header must also carry the four fields
+// that make it runnable (description, tools, model, effort), unless its title is marked
+// [CONTROLLER-ONLY], the main session's own persona, which is never emitted as an agent.
 // README.md files are skipped (they describe personas, they are not personas).
 
 import { readFileSync } from "node:fs";
@@ -18,10 +21,57 @@ import { readFileSync } from "node:fs";
 const MODEL_ALIASES = ["sonnet", "opus", "haiku", "fable", "inherit"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
+// One problem line per bad value, shared by the persona header and the agent frontmatter.
+const modelProblems = (model) => MODEL_ALIASES.includes(model) || /^claude-[a-z0-9][a-z0-9.-]*$/.test(model) ? []
+  : ["model must be one of " + MODEL_ALIASES.join(", ") + " or a full model id (got " + model + ")"];
+const effortProblems = (effort) => EFFORTS.includes(effort) ? []
+  : ["effort must be one of " + EFFORTS.join(", ") + " (got " + effort + ")"];
+
 // Body of a "## <name>" section, or null when absent.
-function section(text, name) {
+export function section(text, name) {
   const m = text.match(new RegExp("(^|\\n)##\\s*" + name + "\\b[^\\n]*\\n([\\s\\S]*?)(?=\\n##\\s|$)", "i"));
   return m ? m[2] : null;
+}
+
+// A flow list ("[a, b]" or "a, b") as an array of bare entries.
+const list = (value) => String(value || "").replace(/^\[|\]$/g, "").split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+
+// The persona header: the first fenced yaml block, read as the fields scripts/emit-agents.mjs turns
+// into an agent file. A key starts at column 0; an indented line continues the value above it, and
+// " #" starts a comment, as in YAML. anchors stays one string: an anchor may hold a comma in parentheses.
+export function personaHeader(text) {
+  const block = String(text).replace(/\r\n/g, "\n").match(/```ya?ml\n([\s\S]*?)\n```/);
+  const raw = {};
+  let key = null;
+  for (const line of block ? block[1].split("\n") : []) {
+    const bare = line.replace(/(^|\s)#.*$/, "");
+    const kv = bare.match(/^([A-Za-z_][\w-]*):\s*(.*)$/);
+    if (kv) { key = kv[1]; raw[key] = kv[2].trim(); }
+    else if (key && bare.trim()) raw[key] += " " + bare.trim();
+  }
+  const inner = (re) => ((raw.anti_behaviors || "").match(re) || [])[1];
+  return {
+    persona: raw.persona || "", title: raw.title || "", swarm: raw.swarm || "",
+    description: raw.description || "", tools: list(raw.tools), model: raw.model || "", effort: raw.effort || "",
+    anchors: (raw.anchors || "").replace(/^\[|\]$/g, "").trim(),
+    floor: list(inner(/floor:\s*\[([^\]]*)\]/)), specific: list(inner(/specific:\s*\[([^\]]*)\]/)),
+    controllerOnly: /\[CONTROLLER-ONLY\]/i.test(raw.title || ""),
+  };
+}
+
+// The four header fields that make a roster persona runnable as an agent. A controller-only
+// persona is exempt: it runs as the main session, so it has no agent file to fill.
+function rosterProblems(text) {
+  const h = personaHeader(text);
+  if (h.controllerOnly) return [];
+  const problems = [];
+  // the id becomes the agent's name and its file name, so it may not hold a path or a separator
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(h.persona)) problems.push("persona id must be letters, digits, - or _ (it names the agent file; got " + h.persona + ")");
+  if (!h.description) problems.push("header missing description (one sentence: when to dispatch this persona)");
+  if (!h.tools.length) problems.push("header missing tools (a non-empty list, the least set the role needs)");
+  problems.push(...(h.model ? modelProblems(h.model) : ["header missing model (an alias: " + MODEL_ALIASES.join(", ") + ")"]));
+  problems.push(...(h.effort ? effortProblems(h.effort) : ["header missing effort (" + EFFORTS.join(", ") + ")"]));
+  return problems;
 }
 
 // The Reasoning contract: the section exists and names cause, falsifier and evidence.
@@ -45,8 +95,9 @@ function problemSolvingProblems(text) {
 }
 
 // Returns { ok, problems } for a persona file's text. A primary (house) persona also needs
-// its problem-solving section; the CLI sets primary for any *-primary.md path.
-export function validatePersona(text, { primary = false } = {}) {
+// its problem-solving section; the CLI sets primary for any *-primary.md path. A roster persona
+// also needs its runnable header; the CLI sets roster for every other path.
+export function validatePersona(text, { primary = false, roster = false } = {}) {
   const problems = [];
   const require_ = (re, label) => { if (!re.test(text)) problems.push("missing " + label); };
 
@@ -69,12 +120,13 @@ export function validatePersona(text, { primary = false } = {}) {
 
   problems.push(...reasoningProblems(text));
   if (primary) problems.push(...problemSolvingProblems(text));
+  if (roster) problems.push(...rosterProblems(text));
 
   return { ok: problems.length === 0, problems };
 }
 
 // Frontmatter as { key: rawValue } plus the body after it; null when there is none.
-function frontmatter(text) {
+export function frontmatter(text) {
   const m = text.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!m) return null;
   const fields = {};
@@ -98,22 +150,10 @@ export function validateAgent(text) {
     if (!fields[k]) problems.push("frontmatter missing " + k);
   }
 
-  if (fields.tools) {
-    const tools = fields.tools.split(/[\s,\[\]]+/).map((t) => t.replace(/^-+|["']/g, "")).filter(Boolean);
-    // Task is the legacy name of the Agent tool; both let a worker spawn workers
-    if (tools.some((t) => /^(Agent|Task)\b/.test(t))) problems.push("tools must never include Agent (workers do not spawn workers)");
-  }
-
-  if (fields.model) {
-    const model = fields.model.replace(/["']/g, "");
-    if (!MODEL_ALIASES.includes(model) && !/^claude-[a-z0-9][a-z0-9.-]*$/.test(model)) {
-      problems.push("model must be one of " + MODEL_ALIASES.join(", ") + " or a full model id (got " + model + ")");
-    }
-  }
-
-  if (fields.effort && !EFFORTS.includes(fields.effort.replace(/["']/g, ""))) {
-    problems.push("effort must be one of " + EFFORTS.join(", ") + " (got " + fields.effort + ")");
-  }
+  // The tool list is not judged here: nesting follows the host, so an agent may list Agent. The roster
+  // keeps least privilege by construction instead, and scripts/emit-agents.test.mjs asserts it.
+  if (fields.model) problems.push(...modelProblems(fields.model.replace(/["']/g, "")));
+  if (fields.effort) problems.push(...effortProblems(fields.effort.replace(/["']/g, "")));
 
   problems.push(...reasoningProblems(body));
   if (!/(^|\n)\s*(\*\*)?anchors(\*\*)?\s*:/i.test(body)) problems.push("missing anchors line");
@@ -138,7 +178,7 @@ if (invokedDirectly) {
       const text = readFileSync(path, "utf8");
       const agent = agentFlag || isAgentPath(path);
       const primary = /-primary\.md$/i.test(path);
-      const r = agent ? validateAgent(text) : validatePersona(text, { primary });
+      const r = agent ? validateAgent(text) : validatePersona(text, { primary, roster: !primary });
       if (!r.ok) { failed++; console.error("FAIL  " + path + "\n  " + r.problems.join("\n  ")); }
       else if (paths.length === 1) console.log("PASS  " + (agent ? "agent" : "persona") + " is well-formed: " + path);
     } catch (e) {

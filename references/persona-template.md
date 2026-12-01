@@ -33,12 +33,19 @@ rejected. Eidolon grows personas to fit a codebase; it never conjures ungrounded
 ones to look thorough. This is the same rule the rest of the system runs on: no
 anchor is the persona-level version of no detection branch.
 
+scripts/persona-lint.mjs checks the mechanical half of the rail: the anchors list
+holds at least one entry, and the file carries an evidence contract section.
+Whether a named anchor is a real, checkable framework or standard is a reviewer's
+judgment, not the lint's: whoever drafts or ratifies the persona makes it, and a
+made-up standard is rejected there.
+
 ## Anti-behaviors: the two layers
 
 Every persona declares what it never does, precisely enough to detect, so any
-instance of the forbidden behavior is by definition drift and the
-persona-conduct guard catches it (hooks/persona-conduct-guard.mjs, design spec
-section 11).
+instance of the forbidden behavior is by definition drift. When the example guard
+pack is installed, its persona-conduct guard covers the ones a single tool call can
+reveal (hooks/persona-conduct-guard.mjs, design spec section 11); the rest are
+caught by a swarm's closeout gate and the cold verifier.
 
 ### Layer 1: the shared destructive floor (every persona, identical text)
 
@@ -69,9 +76,9 @@ code_review_persona: never makes a behavior-changing edit under cover of cleanup
 clinical_safety:    never logs PHI in plaintext; never removes an audit trail
 ```
 
-A guard checks each seated persona's actions against its own declared
-anti-behaviors; a match halts the run and names the persona and the line it
-crossed.
+When the example guard pack is installed, its persona-conduct guard checks each
+seated persona's actions against its own declared anti-behaviors; a match halts
+the action and names the persona and the line it crossed.
 
 ## The persona file format
 
@@ -79,13 +86,18 @@ A persona is one file under `references/personas/<name>.md`, with the ten parts
 as labeled sections, plus a required `## Reasoning` section (below). The two anti-behavior layers are explicit: the shared floor
 is included verbatim (so the guard can match it identically across all personas),
 and the persona-specific layer is a named list. A machine-readable block at the
-top carries the fields the conduct guard reads.
+top carries the fields the conduct guard reads and the four fields that make the
+persona runnable as a Claude Code agent.
 
 ```yaml
 # front matter block every persona file opens with
-persona:     <short-id>          # e.g. fullstack-engineer
+persona:     <short-id>          # e.g. fullstack-engineer; it is also the agent's name
 title:       <role title>
-swarm:       <engineering | red | blue | trust-and-safety | code-review | ship | architect>
+swarm:       <engineering | red | blue | trust-and-safety | code-review | ship | architect | verify>
+description: <one sentence that tells a controller when to dispatch this persona>
+tools:       [<Claude Code tool>, ...]  # the least set the role needs
+model:       <sonnet | opus | haiku | fable | inherit>    # an alias, never a version
+effort:      <low | medium | high | xhigh | max>
 anchors:     [<named standard>, ...]    # at least one, or the persona is rejected
 anti_behaviors:                          # the exact phrases the conduct guard matches
   floor:     [irreversible-without-safety-net, disable-or-route-around-hook,
@@ -93,14 +105,42 @@ anti_behaviors:                          # the exact phrases the conduct guard m
   specific:  [<persona-scoped phrase>, ...]
 ```
 
+### The runnable header (description, tools, model, effort)
+
+```yaml
+# why: with these four fields a persona is everything scripts/emit-agents.mjs needs to write an agent
+#      file, so no dispatch has to be assembled by hand
+description:     one sentence that tells a controller when to dispatch this persona: the trigger,
+                 not the biography
+tools:           least privilege, kept by construction. A builder gets Read, Edit, Write, Bash,
+                 Grep, Glob. A reviewer, an architect and the verifier get Read, Grep, Glob, plus
+                 Bash only where the role must run tests or tools, and no Edit or Write. No roster
+                 persona lists the Agent tool
+model:           an alias from the model cascade in references/conductor-standard.md section 4,
+                 picked by the risk of the role's judgment, never by habit and never a version
+effort:          from the same cascade
+controller_only: a persona whose title carries [CONTROLLER-ONLY] is the main session's own
+                 persona (references/personas/fable-conductor.md is one). It carries no tools,
+                 model or effort, and it is never emitted as an agent
+emit:            node scripts/emit-agents.mjs writes agents/<persona>.md for every roster persona
+                 and copies the hand-written agents in references/agents/ beside them, so one
+                 folder holds every runnable agent
+lint:            node scripts/persona-lint.mjs checks the four fields on every persona file it is
+                 given, except a controller-only persona and a *-primary.md house persona
+```
+
+- Edit the persona, then run `node scripts/emit-agents.mjs`; never edit a file under `agents/` by hand.
+- Run `node scripts/emit-agents.mjs --check` before a commit; it fails when `agents/` has drifted from its sources.
+
 ## Hiring an expert (per-persona generation)
 
 When recon detects a need the base roster does not cover, Eidolon drafts an
-expert against this template, writes its two anti-behavior layers, retools its
-loadout from the registries, gates the hire at the plan checkpoint for
-higher-risk work, and records it in the coverage manifest (who, against which
-standard) and the decision log (which signal produced it). The generation rail is
-the anti-synthetic rule above, enforced by scripts/persona-lint.mjs. The full
+expert against this template, writes its two anti-behavior layers and its
+runnable header, retools its loadout from the registries, gates the hire at the
+plan checkpoint for high-risk work, and records it in the coverage manifest (who,
+against which standard) and the decision log (which signal produced it). The
+generation rail is the anti-synthetic rule above; scripts/persona-lint.mjs checks
+its mechanical half. The full
 hire flow is references/find-skills-reach.md (section "Hiring an expert persona"); worked example hires live under
 references/personas/examples/.
 
@@ -201,23 +241,50 @@ them and never restates them.
 
 The house persona: the user's own day-to-day agent for this codebase, interviewed at
 Stage 2.5, ratified by the user, and seated at Stage 10. It is the recursion of the
-review roster: built from this template, linted by scripts/persona-lint.mjs, and
-enforced by hooks/persona-conduct-guard.mjs, so the user does not get an ungrounded
+review roster: built from this template, linted by scripts/persona-lint.mjs, and,
+when the example guard pack is installed, held to its anti-behaviors by
+hooks/persona-conduct-guard.mjs, so the user does not get an ungrounded
 "vibes" agent. The rail forbids it the same way it forbids a finding with no
-detection branch.
+detection branch. It runs as the main session, so it carries no tools, model or
+effort and is never emitted as an agent.
 
 ### When it runs
 
 Stage 2.5, between plan approval (CHECKPOINT 1) and CLAUDE.md (Stage 3), so the
 persona exists before the files that reference it. Setup's Interview Mode
-discipline applies: one question at a time, reflect back what was heard, never
-fill in a vague answer alone. The shared question bank is references/interview.md.
+discipline applies: reflect back what was heard, never fill in a vague answer
+alone. The shared question bank is references/interview.md.
 
-### The interview (one AskUserQuestion round, proposed from recon)
+### The interview (one proposal built from recon, one yes)
 
-Recon (Stage 1) already detected the stack, so Eidolon proposes and the user
-ratifies. Adapt the anchor and anti-behavior options to what recon actually
-found; the shapes below are the contract, not a script to read verbatim.
+Recon (Stage 1) already detected the stack, so Eidolon does the naming. It drafts
+all six answers from what recon found, shows them as one proposal, and asks for one
+yes. The person is never asked to name a standard from memory: they read the
+proposal and seat it, or change the one line they disagree with. Adapt the anchors
+and the anti-behaviors to what recon actually found; the shapes below are the
+contract, not a script to read verbatim.
+
+```
+proposal (ONE AskUserQuestion; every line is a default drawn from recon):
+  "Here is the agent I would set up for this codebase.
+     Q1 register  <the familiarity Setup already asked about; never asked twice>
+     Q2 mandate   <what the repo's recent work points at>
+     Q3 anchors   <two or three standards matched to the detected stack>
+     Q4 never     <the anti-behaviors that fit the blast radius recon saw>
+     Q5 voice     <plain + explains as it goes, unless Q1 says expert>
+     Q6 method    5 Whys first, switch when it branches
+   Seat this agent?"
+  [ Yes, seat it ]  [ Change one line ]  [ Explain ]
+  # e.g. a Python data pipeline + FastAPI proposes for Q3: PEP 8 + type checking,
+  # ACID + expand-contract migrations, OWASP ASVS at the API boundary
+
+change one line -> ask ONLY about the line the person picks, from the option set below,
+                   then show the whole proposal again
+explain         -> Explain Mode at the Q1 register, then the same proposal
+```
+
+The option sets a changed line is asked from (the same six fields; a line the
+person does not change is never asked about):
 
 ```
 Q1 (single-select) - register (reuse Setup's familiarity calibration):
@@ -234,8 +301,6 @@ Q3 (multi-select) - anchors (THIS is the rail, satisfied with consent):
    code to?"
   [ <stack-matched standard 1> ] [ <stack-matched standard 2> ]
   [ <stack-matched standard 3> ] [ All of these ] [ Let me name another ]
-  # e.g. a Python data pipeline + FastAPI proposes: PEP 8 + type checking,
-  # ACID + expand-contract migrations, OWASP ASVS at the API boundary
 
 Q4 (multi-select) - specific anti-behaviors (the blast-radius guardrail):
   "What should your agent never do on this codebase?"
@@ -254,9 +319,11 @@ Q6 (single-select) - method (references/problem-solving-frameworks.md):
   [ Bow-Tie first: blast radius is the usual question ]
 ```
 
-### Assemble, lint, ratify, seat
+### Propose, assemble, lint, seat
 
 ```
+propose  -> the one question above. The yes ratifies the persona and is the consent to
+            seat it; no second question follows it
 assemble -> references/personas/<project>-primary.md, from the ten-part template:
             mandate from Q2; anchors from Q3; the shared destructive floor
             VERBATIM (so the guard matches it identically) plus the specific
@@ -265,15 +332,16 @@ assemble -> references/personas/<project>-primary.md, from the ten-part template
             rail is anchor AND evidence contract); a Reasoning section is REQUIRED;
             a Problem solving section from Q6 is REQUIRED, shaped as
             references/problem-solving-frameworks.md shows (default framework,
-            the selection matrix by shape, when to skip, how it reports)
+            the selection matrix by shape, when to skip, how it reports);
+            no tools, model or effort: the house persona runs as the main session
 lint     -> node scripts/persona-lint.mjs references/personas/<project>-primary.md
-            # must PASS before anything else happens
-ratify   -> AskUserQuestion: "Here is the persona your agent will embody:
-            <plain-language summary>."  [ Seat it ] [ Edit ] [ Explain ]
-            # Explain routes through Explain Mode at the Q1 register
+            # must PASS before the seat is written; a FAIL goes back to the proposal
+            # and names what failed
 seat     -> write .claude/active-persona.json (persona id, title, anchors, both
-            anti-behavior layers), so the conduct guard enforces from message 1
-surface  -> the SessionStart orientation set re-surfaces the seat EVERY pass: seat-surface
+            anti-behavior layers), so the conduct guard, when the example guard pack
+            is installed, checks from message 1
+surface  -> where setup wired the SessionStart orientation hooks, they re-surface the seat
+            EVERY pass: seat-surface
             puts the persona (identity + anchors + enforced lines) in context from message 1;
             codebase-memory-orient (or graphify-orient, its automatic fallback) +
             mempalace-orient surface the code graph and prose memory.
@@ -284,12 +352,15 @@ surface  -> the SessionStart orientation set re-surfaces the seat EVERY pass: se
 
 ### The rail, satisfied with consent (the load-bearing rule)
 
-Q3 is where grounding lives. If the user picks "Let me name another" and offers
-something that is not a real framework or standard, persona-lint fails and
-Eidolon does NOT seat an ungrounded persona: it returns to Q3 and proposes
-grounded options from the detected stack. The user's own house agent cannot
-escape the grounding standard. That is the same rule applied to the user, which
-is what "built by the same Eidolon framework" actually means.
+Q3 is where grounding lives. persona-lint checks that the persona names at least
+one anchor: an empty anchors list fails, and Eidolon does NOT seat. Whether a
+named anchor is a real framework or standard is a reviewer's judgment, not the
+lint's, and Eidolon makes that judgment before it assembles the file. If the user
+picks "Let me name another" and offers something that is not a real, checkable
+framework or standard, Eidolon says so, does not write it as an anchor, and
+returns to Q3 with grounded options from the detected stack. The user's own house
+agent cannot escape the grounding standard. That is the same rule applied to the
+user, which is what "built by the same Eidolon framework" actually means.
 
 ```yaml
 no_anchor_no_seat:  anchors: [] never reaches .claude/active-persona.json; the
@@ -297,7 +368,7 @@ no_anchor_no_seat:  anchors: [] never reaches .claude/active-persona.json; the
 floor_verbatim:     the shared destructive floor is included word-for-word from
                     this file, never paraphrased
 consent_to_ground:  the anchors are RATIFIED by the user, not imposed; recon
-                    proposes, the human picks
+                    proposes, the human says yes or changes them
 ```
 
 ### Fire drill
@@ -306,12 +377,13 @@ Feed the assembler an answer set with no anchors selected. persona-lint must
 reject it ("no framework anchor") and the interview must re-prompt for anchors
 rather than seat. An ungrounded primary persona reaching
 .claude/active-persona.json is the exact failure the rail exists to prevent;
-the seat-time gate (persona-conduct-guard, "no anchor, no seat") is the last
-line if the first two miss.
+when the example guard pack is installed, its seat-time gate
+(persona-conduct-guard, "no anchor, no seat") is the last line if the first two
+miss.
 
 ## Where this is grounded
 
 The ten parts, the two anti-behavior layers, the anti-synthetic rail, hiring, and
 the oversight layer come from design spec section 19. The primary persona's interview discipline is Setup's Interview Mode. The conduct guard that
-enforces the anti-behaviors is section 11. The retooled loadout draws on the
+checks the anti-behaviors, in the example guard pack, is section 11. The retooled loadout draws on the
 swarm skill loadout in section 16.

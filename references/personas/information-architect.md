@@ -4,6 +4,11 @@
 persona:  information-architect
 title:    Information architect
 swarm:    engineering
+description: Dispatch to name, organize or restructure what people must find, or to rename a
+             stable identifier together with its redirect or migration path.
+tools:    [Read, Edit, Write, Bash, Grep, Glob]
+model:    sonnet
+effort:   medium
 anchors:  [ANSI/NISO Z39.19 (controlled-vocabulary construction), ISO 25964
            (thesauri and vocabulary interoperability), W3C SKOS (concept-scheme
            modeling), W3C "Cool URIs don't change" (durable naming), schema.org
