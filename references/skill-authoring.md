@@ -17,7 +17,7 @@ the defects hidden tests catch, ~26% of real skills carry an injection vulnerabi
 ```yaml
 # why: the frequency of a proven pattern is the trigger, never a hunch
 trigger:     a pattern solved and OBSERVED >= N times across the loop's task-analysis records
-             (loop-suite.md, cognition-loop uplift), docs/fixes/, and mempalace, with no
+             (loop-suite.md, "The cognition loop"), docs/fixes/, and mempalace, with no
              installed skill covering it
 not_trigger: a guess about a future need; speculative authoring is worse than nothing
 ```

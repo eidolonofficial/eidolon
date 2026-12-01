@@ -1,13 +1,13 @@
 # Effective Git hook paths
 
-Applies to Stage 1 reconnaissance, Stage 7 capture wiring, Stage 9 verification,
-and the Stage 10 manifest. These are Git-native
-hooks, not the host's lifecycle hooks. This contract covers working-tree capture;
-receive-side push hooks run in the Git directory and need separate analysis.
+Applies to Stage 1 reconnaissance, Stage 7 capture wiring, Stage 9 verification, and the
+Stage 10 manifest of references/setup-workflow.md. These are Git-native hooks, not Claude Code's
+lifecycle hooks (for those see references/hook-generation.md). This contract covers working-tree
+capture; receive-side push hooks run in the Git directory and need separate analysis.
 
 ## Read-only discovery
 
-Resolve the installed skill directory and target project explicitly, then run:
+Resolve the installed skill directory and target project explicitly, then run (the script needs Node):
 
 ```sh
 node "<eidolon-skill>/scripts/inspect-git-hooks.mjs" "<repo>"

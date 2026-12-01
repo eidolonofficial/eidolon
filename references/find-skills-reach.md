@@ -123,7 +123,7 @@ hires an expert: it generates a persona at runtime to the construction template
 (references/persona-template.md), at the same depth as a hand-built one.
 
 ```yaml
-# why: a persona carries authority, so a hire needs a real gap, a grounded anchor, and a human yes
+# why: a persona carries authority, so a hire needs a real gap and a grounded anchor, and at high risk a human yes
 trigger:   a named gap: a domain, framework, data sensitivity, or regulatory surface no roster
            persona anchors (a PCI-DSS payments surface, a PHI clinical surface, an adversarial-ML
            surface); never a hire to look thorough
@@ -131,15 +131,15 @@ rail:      scripts/persona-lint.mjs validates the generated persona before it is
            title, swarm, at least one anchor, an evidence contract, and the two anti-behavior
            layers. No anchor and no evidence contract, no seat; a hire that fails is rejected,
            not patched in
-gate:      the hire is gated at the plan checkpoint at EVERY tier; the user approves or declines
+gate:      at high_risk the person approves the hire with the plan; at other tiers the plan names it and no stop is added
 record:    the hire goes in the coverage manifest (who, against which standard) and the decision
            log (which detection signal produced it)
 retool:    the expert's skill loadout comes from the installed registry first; reach beyond it
            with find-skills only for a named gap (the sections above)
 ```
 
-- Hire the moment recon names a gap; the rail filters, the conductor does not pre-self-censor.
-- Bound the hire from its first action: the shared destructive floor plus domain anti-behaviors, enforced by hooks/persona-conduct-guard.mjs.
+- Hire the moment recon names a gap; the rail filters, the conductor (the main session; references/glossary.md) does not pre-self-censor.
+- Bound the hire from its first action: the shared destructive floor plus domain anti-behaviors. hooks/persona-conduct-guard.mjs is the example guard that checks them when the guard pack (the opt-in hooks in hooks/) is installed; without it they still bind the hire and nothing blocks.
 - The two worked examples under `references/personas/examples/` show what a generated expert looks like.
 
 ## Where this is grounded
