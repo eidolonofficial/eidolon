@@ -88,9 +88,9 @@ verifies against.
   earlier build?
 - Does the diff carry anything the spec did not ask for, or claim anything it does
   not do?
-- Does the diff carry every changed and new file the working tree shows? (a diff
-  against the base leaves out a new file that was never added; compare the files the
-  diff names with the tree's status, then read and judge a file it leaves out, or
+- Does the diff carry every changed and new file the working tree shows? (the packet
+  script includes new files that are not ignored; where the tree is in view, compare the
+  files the diff names with its status, then read and judge a file it leaves out, or
   return the packet as incomplete)
 - Is there an item I could not check from the packet? (it is reported as not checked,
   never passed)

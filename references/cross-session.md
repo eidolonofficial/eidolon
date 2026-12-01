@@ -37,7 +37,7 @@ contract:        the verifier reads only the packet and gives back only the verd
                  no inheritance, no shared context
 ```
 
-- Mark every new file with `git add -N` before assembling; the script's diff leaves out a file git does not track yet.
+- Assemble with `scripts/verify-packet.mjs`: its diff includes new files that are not ignored, without touching the index. Run it with `--check DIR` before you trust a packet later; its `file_hashes` name any file that changed.
 - Use the pre-run commit hash as the base, and a folder under .claude/waves/ as the output (references/build-pipeline.md, section "The load-bearing rules").
 
 ## How it runs
