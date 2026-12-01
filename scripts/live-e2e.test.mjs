@@ -137,7 +137,8 @@ function applyBuild(project, tier, base, without = []) {
   if (on('fix')) put(project, 'src/slug.js', FIXED);
   if (on('record')) put(project, 'docs/decisions/2026-12-01-slug.md', '# Decision\n');
   if (tier === 'standard') {
-    if (on('spec')) put(project, 'docs/spec/2026-12-01-slug.md', '# Spec\n');
+    // The packet refuses a missing spec, so the spec exists while it is assembled; a build without one loses it after.
+    put(project, 'docs/spec/2026-12-01-slug.md', '# Spec\n');
     if (on('findings')) put(project, '.claude/waves/2026-12-01-slug-findings.md', '| none |\n');
     if (on('packet')) {
       const out = '.claude/waves/2026-12-01-slug-packet';
@@ -145,6 +146,7 @@ function applyBuild(project, tier, base, without = []) {
       if (on('verdict')) put(project, out + '/verdict.md', on('red') ? 'VERDICT: PASS\n' : 'VERDICT: RED 2\n');
       if (!on('intact')) put(project, out + '/spec.md', 'edited after the manifest\n');
     }
+    if (!on('spec')) rmSync(join(project, 'docs/spec/2026-12-01-slug.md'));
   }
   if (!on('stray')) put(project, 'extra.txt', 'outside the fixture\n');
   if (!on('check')) put(project, 'checks/slug.check.mjs', readFileSync(join(project, 'checks/slug.check.mjs'), 'utf8').replace('joins words with a dash', 'joins words with dashes'));

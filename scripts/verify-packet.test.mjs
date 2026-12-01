@@ -85,6 +85,31 @@ test("a packet folder inside the project, not ignored, is not part of its own di
   assert.doesNotMatch(readFileSync(join(work, "packet", "diff.patch"), "utf8"), /packet\//);
 });
 
+test("--help prints the usage and an unknown option is refused, and neither writes a packet", (t) => {
+  const { work } = project(t);
+  const help = cli(work, "--help");
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /usage: .*--base <ref> --spec <path>/);
+  const bogus = cli(work, "--base", "HEAD", "--spec", "spec.md", "--bogus");
+  assert.equal(bogus.status, 1);
+  assert.match(bogus.stderr, /unknown option: --bogus/);
+  const bare = cli(work, "--base", "HEAD", "--spec");
+  assert.equal(bare.status, 1, "an option with no value");
+  assert.match(bare.stderr, /--spec needs a value/);
+  assert.equal(existsSync(join(work, "verify-packet")), false, "no packet folder was written");
+});
+
+test("a missing or mistyped spec, or a mistyped rubric, is refused and writes nothing", (t) => {
+  const { work } = project(t);
+  for (const args of [["--base", "HEAD", "--out", "p"], ["--base", "HEAD", "--spec", "nope.md", "--out", "p"],
+    ["--base", "HEAD", "--spec", "spec.md", "--rubric", "nope.md", "--out", "p"]]) {
+    const r = cli(work, ...args);
+    assert.equal(r.status, 1, args.join(" "));
+    assert.match(r.stderr, /FAIL {2}--(spec|rubric) /, args.join(" "));
+    assert.equal(existsSync(join(work, "p")), false, "no packet for " + args.join(" "));
+  }
+});
+
 // Check mode.
 function packet(t) {
   const dir = join(tmp(t), "packet");

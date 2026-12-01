@@ -90,7 +90,16 @@ const DEFAULT_RUBRIC = [
 // CLI (only when this module is the entry point, never when imported).
 const invokedDirectly = process.argv[1] && process.argv[1].replace(/\\/g, "/").endsWith("verify-packet.mjs");
 if (invokedDirectly) {
-  const arg = (flag) => { const i = process.argv.indexOf(flag); return i !== -1 ? process.argv[i + 1] : undefined; };
+  const USAGE = "usage: node scripts/verify-packet.mjs --base <ref> --spec <path> [--rubric <path>] [--out <dir>]\n" +
+    "       node scripts/verify-packet.mjs --check <packet dir>";
+  const argv = process.argv.slice(2);
+  if (argv.includes("--help") || argv.includes("-h")) { console.log(USAGE); process.exit(0); }
+  // Every option takes a value; anything else is refused before a file is written.
+  for (let i = 0; i < argv.length; i += 2) {
+    if (!["--base", "--spec", "--rubric", "--out", "--check"].includes(argv[i])) { console.error("FAIL  unknown option: " + argv[i] + "\n" + USAGE); process.exit(1); }
+    if (argv[i + 1] === undefined || /^-/.test(argv[i + 1])) { console.error("FAIL  " + argv[i] + " needs a value\n" + USAGE); process.exit(1); }
+  }
+  const arg = (flag) => { const i = argv.indexOf(flag); return i !== -1 ? argv[i + 1] : undefined; };
   const checkDir = arg("--check");
   if (process.argv.includes("--check")) {
     if (!checkDir || /^-/.test(checkDir)) { console.error("FAIL  --check needs a packet folder"); process.exit(1); }
@@ -103,12 +112,14 @@ if (invokedDirectly) {
   const specPath = arg("--spec");
   const rubricPath = arg("--rubric");
   const out = arg("--out") || "verify-packet";
-  if (/^-/.test(base)) { console.error("FAIL  --base must be a git ref, not an option: " + base); process.exit(1); }
+  // A packet with no spec cannot be judged, and a mistyped path must not fall back quietly.
+  if (!specPath || !existsSync(specPath)) { console.error("FAIL  --spec needs the path of an existing spec file" + (specPath ? ": " + specPath : "") + "\n" + USAGE); process.exit(1); }
+  if (rubricPath && !existsSync(rubricPath)) { console.error("FAIL  --rubric names no file: " + rubricPath); process.exit(1); }
   try {
     const diff = diffSinceBase(base, { out });
     const baseSha = execFileSync("git", ["rev-parse", base], { encoding: "utf8" }).trim();
-    const spec = specPath && existsSync(specPath) ? readFileSync(specPath, "utf8") : "(no spec provided)";
-    const rubric = rubricPath && existsSync(rubricPath) ? readFileSync(rubricPath, "utf8") : DEFAULT_RUBRIC;
+    const spec = readFileSync(specPath, "utf8");
+    const rubric = rubricPath ? readFileSync(rubricPath, "utf8") : DEFAULT_RUBRIC;
     const files = [
       { name: "diff.patch", content: diff },
       { name: "spec.md", content: spec },
