@@ -121,3 +121,12 @@ the worker seat rule then did not see (allowed on the code at ec292ad, blocked a
 after git that is neither a global option with a separate value nor a known flag (`-p`, `--no-pager`,
 `--bare`, the `--x=value` forms and the like) now leaves the subcommand unknown, and no message is
 dropped from that command.
+
+## Addendum: a redirection glued to an option word
+
+Added on 2026-12-01, after a tenth automated security review. In `git --git-dir=x> commit checkout -m
+'*'` the shell reads `> commit` as a redirection and runs a checkout, but the scan read `x>` as the
+option's value and took `commit` for the subcommand, so it dropped the `'*'` pathspec (allowed on the
+code at 674fe3f, blocked after); `git -C x> commit` did the same through an option's separate value.
+Every word up to the subcommand is now read only when it is plain path characters (letters, digits,
+`. / : = + , - _`); any other word ends the search, and no message is dropped from that command.

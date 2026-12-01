@@ -111,7 +111,9 @@ test("lib: withoutMessage reads quotes as the shell does, and keeps the rest whe
   // the subcommand is the first word after git's global options: here it is checkout, whose -m takes no message; an
   // option the scan does not know, or one spelled with quotes (-'C' is -C), leaves it unknown
   for (const cmd of ["git -C commit checkout -m '*'", "git --namespace commit checkout -m '*'", "git -'C' commit checkout -m '*'",
-    "git --frobnicate commit checkout -m '*'"])
+    "git --frobnicate commit checkout -m '*'",
+    // a > glued to an option or its value is a redirection: the shell runs checkout, with stdout in a file named commit
+    "git --git-dir=x> commit checkout -m '*'", "git -C x> commit checkout -m '*'", "git -C x >commit checkout -m '*'"])
     assert.ok(withoutMessage(cmd).includes("'*'"), cmd);
   for (const cmd of ["git --no-pager commit -m 'git clean -fdx'", "git --git-dir=.git -p commit -m 'git clean -fdx'"])
     assert.ok(!withoutMessage(cmd).includes("clean"), cmd);
@@ -414,8 +416,8 @@ test("persona-conduct-guard: a worker cannot change the shared seat by a shell c
     "echo {}>.claude/active-pers''ona.json",
     // a sweep run from a commit message, and an absolute pathspec glob that git makes relative to the repository
     'git commit -m "$(git clean -fdx)"', "git commit -F - <<EOF\n$(git stash -u)\nEOF", "git checkout -- '" + dir.replace(/\\/g, "/") + "/.claude/*'", "git checkout -- '/proj/.claude/*'",
-    // a folder named commit does not make checkout's -m a message, however -C is spelled
-    "git -C commit checkout -m '*'", "git -'C' commit checkout -m '*'"])
+    // a folder named commit does not make checkout's -m a message, however -C is spelled, nor does a redirection
+    "git -C commit checkout -m '*'", "git -'C' commit checkout -m '*'", "git --git-dir=x> commit checkout -m '*'"])
     blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
   // PowerShell: a subexpression argument, a splat and the stop-parsing token's %NAME% all reach git as other words
   for (const command of ["git checkout -- (Get-ChildItem .claude)", "git checkout -- @files", "git checkout --% -- %SPEC%", "& 'C:\\Program Files\\Git\\cmd\\git.exe' clean -fdx",
