@@ -130,12 +130,17 @@ const PLAIN_READ = /^\s*(?:cat|type|head|tail|grep|rg|jq|gc|Get-Content|Test-Pat
 const GIT_SWEEP = /(?:^|[\s;&|(){}])git\b[^;&|\n]*?\s(?:clean\b|stash\b(?!\s+(?:list|show)\b)|reset\b[^;&|\n]*?\s--(?:h|ha|har|hard|me|mer|merg|merge|k|ke|kee|keep)(?![\w-])|(?:checkout|switch)\b[^;&|\n]*?\s(?:-[A-Za-z]*f[A-Za-z]*|--f[a-z]*|--di[\w-]*)(?![\w-])|read-tree\b[^;&|\n]*?\s-[A-Za-z]*u)/i;
 // A git pathspec is matched against the whole path, * crossing folders, and a magic one (:/, :(top)) names the top of
 // the tree whatever the folder the command runs in. So a git checkout, restore, rm, stash, reset or add whose
-// pathspec is magic, or is a glob that can match the seat file's path, reaches it, with or without --.
+// pathspec is magic, or is a glob that can match the seat file's path, reaches it, with or without --. A pathspec this
+// cannot read whole fails closed: a word with a quote inside it or at one end only, a backslash, $ or a backtick
+// (the shell would change it before git reads it), and a list of pathspecs read from a file.
 const SEAT_REL = ".claude/active-persona.json";
 function pathspecReachesSeat(command) {
   for (const m of command.matchAll(/(?:^|[\s;&|(){}])git\b[^;&|\n]*?\s(?:checkout|restore|rm|stash|reset|add)\b([^;&|\n]*)/gi)) {
     for (const token of m[1].trim().split(/\s+/)) {
-      const spec = token.replace(/^['"]|['"]$/g, "");
+      if (/^--pathspec-(?:from-file|file-nul)\b/.test(token)) return true;
+      const quoted = /^(['"]).*\1$/.test(token) && token.length > 1;
+      const spec = quoted ? token.slice(1, -1) : token;
+      if (/['"\\$`]/.test(spec)) return true;
       if (spec.startsWith(":")) return true;
       if (spec.startsWith("-") || !/[*?[]/.test(spec)) continue;
       try {

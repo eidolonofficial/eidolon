@@ -184,3 +184,15 @@ gaps, each closed with a test in the same `hooks/hooks.test.mjs` case:
 The new patterns run in under a millisecond on 100,000-character inputs. On the 140-case seat corpus,
 re-run on this code, the numbers are unchanged: 1 silent miss, 3 misses another guard asks about,
 14 false blocks, all for a worker, and the main session never hit.
+
+## Addendum: a pathspec the check cannot read fails closed
+
+Added on 2026-12-02, after a fourth automated security review of the pushed branch. The pathspec check
+split a command on whitespace and stripped quotes only at the ends of a word, so a quote inside a word
+(`*'.json'`, which the shell turns into `*.json`), an escaped glob and a variable changed the pathspec
+git would read, and `--pathspec-from-file` hid the pathspecs entirely. Instead of modelling shell
+quoting, the check now fails closed: on a git checkout, restore, rm, stash, reset or add, a word with a
+quote inside it or at one end only, a backslash, `$` or a backtick, and `--pathspec-from-file` or
+`--pathspec-file-nul`, count as reaching the seat. A word quoted whole, such as `'*.log'`, is still
+read as its content. The cases are in the same `hooks/hooks.test.mjs` test, red before and green after;
+the 140-case seat corpus numbers are unchanged.

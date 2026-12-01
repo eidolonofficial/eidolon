@@ -357,7 +357,10 @@ test("persona-conduct-guard: a worker cannot change the shared seat by a shell c
     // git takes an abbreviated long option, a forced checkout discards tracked changes, and a magic pathspec or a glob
     // that can match the seat reaches it from any folder, with or without --
     "git reset --ha", "git reset --merg HEAD", "git checkout -f", "git checkout --force main", "git switch --discard-changes main", "git read-tree -u HEAD",
-    "cd sub && git checkout :/", "git -C sub checkout ':(top)'", "git checkout '*'", "git checkout '*.json'", "git rm --cached '*persona*'"])
+    "cd sub && git checkout :/", "git -C sub checkout ':(top)'", "git checkout '*'", "git checkout '*.json'", "git rm --cached '*persona*'",
+    // a pathspec the check cannot read whole is taken as one that reaches the seat: a quote inside the word, a backslash,
+    // a variable, or a list of pathspecs in a file
+    "git checkout -- *'.json'", "git checkout -- \"*\"persona*", "git restore -- \\*.json", "git checkout -- $SPEC", "git checkout --pathspec-from-file=list.txt", "git restore --pathspec-from-file list.txt"])
     blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
   assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT, "the seat is unchanged");
   // reading the seat, writing elsewhere under .claude, making the folder and ordinary work stay allowed
