@@ -419,9 +419,9 @@ test('v0.2 CLI: an unknown option is named, and flag combinations that cannot be
   assert.equal(unknown.stderr.trim(), 'EIDOLON INSTALL: Unknown option: --foo');
   for (const [args, re] of [
     [['--project', root, '--dry-run', '--yes'], /--dry-run.*--yes/], [['--project', root, '--dry-run', '--yes', '--expect-plan', '0'.repeat(64)], /--dry-run.*--yes/],
-    [['--project', root, '--unwire', '--guards'], /--unwire .*cannot be combined with --guards, --home or --replace/],
-    [['--project', root, '--unwire', '--replace'], /--unwire .*cannot be combined with --guards, --home or --replace/],
-    [['--home', home, '--unwire'], /--unwire .*cannot be combined with --guards, --home or --replace/], [['--unwire'], /--unwire needs --project/],
+    [['--project', root, '--unwire', '--guards'], /--unwire .*cannot be combined with --guards, --home, --replace or --lock/],
+    [['--project', root, '--unwire', '--replace'], /--unwire .*cannot be combined with --guards, --home, --replace or --lock/],
+    [['--home', home, '--unwire'], /--unwire .*cannot be combined with --guards, --home, --replace or --lock/], [['--unwire'], /--unwire needs --project/],
     [['--home', home, '--guards'], /--guards.* needs --project/], [['--guards'], /--guards.* needs --project/],
   ]) {
     const out = run(...args); assert.equal(out.status, 1, args.join(' ')); assert.match(out.stderr, re, args.join(' ')); assert.equal(out.stdout, '', args.join(' '));
@@ -530,11 +530,11 @@ test('v0.2 --unwire with nothing wired says so and writes nothing, on a bare fol
   const bare = tmp(t), plan = planInstall({ project: bare, unwire: true }), run = projectCli(t);
   assert.deepEqual(pathsOf(plan), []);
   assert.equal(install({ project: bare, unwire: true, dryRun: false }).changed, 0);
-  for (const extra of [[], ['--yes', '--expect-plan', plan.digest]]) {
+  // An empty plan applies nothing, so a digest that does not match it gets the same answer as the preview.
+  for (const extra of [[], ['--yes', '--expect-plan', plan.digest], ['--yes', '--expect-plan', '0'.repeat(64)]]) {
     const out = run('--project', bare, '--unwire', ...extra); assert.equal(out.status, 0, out.stderr);
     assert.match(out.stdout, /nothing is wired/i); assert.match(out.stdout, /nothing was written/i); assert.match(out.stdout, /before 0\.2/);
   }
-  assert.equal(run('--project', bare, '--unwire', '--yes', '--expect-plan', '0'.repeat(64)).status, 1);
   assert.deepEqual(readdirSync(bare), []);
   const root = tmp(t), sources = eidolon(t);
   put(root, SETTINGS, J({ hooks: { PreToolUse: [foreignGroup], Stop: null }, permissions: { deny: ['Read(./.env)'] } }));
@@ -623,4 +623,147 @@ test('v0.2 an extra file in the installed skill also counts as different', t => 
   install({ project: root, sources, dryRun: false });
   put(root, '.claude/skills/eidolon/notes.md', 'mine');
   assert.throws(() => install({ project: root, sources, dryRun: false }), /replace/);
+});
+
+// ---- The unwire notes and the CLI edges (docs/fixes/FIX-2026-12-01-unwire-notes-and-cli-edges.md). Every name starts with "edges". ----
+const PRE02 = /This install was wired before 0\.2/;
+const escaped = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// The policy manifest as 0.1 wrote it (v0.1.0 to v0.1.3): the same keys as 0.2 and no denyBefore on the settings entry.
+const manifest01 = ({ handlers, deny }) => ({ version: 1, owner: 'Eidolon', workType: 'standard', configurations: [{ path: SETTINGS, handlers, deny }], protectedPaths: ['.claude/skills/eidolon', POLICY, STUB_FILE] });
+const writeManifest01 = root => writeFileSync(join(root, POLICY), J(manifest01(manifestAt(root).configurations[0]), null, 2) + '\n');
+
+test('edges a: --unwire on an install wired before 0.2 notes that a rule you wrote cannot be told from an identical pack rule, removes every listed rule and points at the earlier backup', t => {
+  const root = tmp(t), sources = eidolon(t), own = 'Edit(**/.claude/settings.local.json)', before = { permissions: { deny: [own, 'Read(./.env)'] } };
+  put(root, SETTINGS, J(before));
+  const wired = install({ project: root, sources, wireHooks: true, dryRun: false }), listed = manifestAt(root).configurations[0].deny;
+  writeManifest01(root);
+  assert.equal(manifestAt(root).configurations[0].denyBefore, undefined);
+  assert.equal(evalManagedState({ cwd: root }), null, 'the wired guards accept the 0.1 manifest');
+  const preview = install({ project: root, unwire: true }), note = preview.notes.find(n => PRE02.test(n));
+  assert.ok(note, J(preview.notes));
+  assert.match(note, /cannot tell a rule you wrote from an identical pack rule/);
+  assert.match(note, /every deny rule the manifest lists goes/i);
+  assert.match(note, /\.eidolon\/backups\//);
+  assert.ok(!note.includes('\n'));
+  assert.ok(!preview.notes.some(n => n.includes(own) && /stay/.test(n)), 'nothing records the rule as yours: ' + J(preview.notes));
+  const diff = preview.previews.find(p => p.path === join(root, SETTINGS)).diff;
+  for (const rule of listed) assert.match(diff, new RegExp('^-\\s+' + escaped(J(rule)) + ',?$', 'm'), 'the diff shows ' + rule + ' going');
+  install({ project: root, unwire: true, dryRun: false });
+  assert.deepEqual(settings(root), { permissions: { deny: ['Read(./.env)'] } }, 'every listed rule went, the identical one you wrote included');
+  const earlier = receiptOf(wired).changes.find(c => c.path === join(root, SETTINGS));
+  assert.deepEqual(readFileSync(earlier.backup), Buffer.from(J(before)), 'the backup of the earlier install holds the settings from before');
+});
+test('edges a: a 0.2 manifest always records denyBefore, even empty, so its --unwire prints no before-0.2 note', t => {
+  for (const before of [null, { custom: 1 }, { permissions: { deny: ['Edit(**/.claude/settings.local.json)', 'Read(./.env)'] } }]) {
+    const root = tmp(t), sources = eidolon(t), label = J(before);
+    if (before) put(root, SETTINGS, J(before));
+    install({ project: root, sources, wireHooks: true, dryRun: false });
+    assert.deepEqual(manifestAt(root).configurations[0].denyBefore, before?.permissions ? ['Edit(**/.claude/settings.local.json)'] : [], label);
+    const notes = install({ project: root, unwire: true }).notes;
+    assert.ok(!notes.some(n => PRE02.test(n)), label + ' ' + J(notes));
+    install({ project: root, unwire: true, dryRun: false });
+    assert.deepEqual(settings(root), before ?? {}, label);
+  }
+});
+test('edges a: --guards over an install wired before 0.2 keeps it marked, and a 0.1 manifest whose deny rules are gone prints no note', t => {
+  const root = tmp(t), sources = eidolon(t);
+  install({ project: root, sources, wireHooks: true, dryRun: false });
+  writeManifest01(root);
+  install({ project: root, sources, wireHooks: true, replace: true, dryRun: false });
+  assert.equal(manifestAt(root).configurations[0].denyBefore, undefined, 'wiring again learns nothing about whose rules these are');
+  assert.ok(install({ project: root, unwire: true }).notes.some(n => PRE02.test(n)), 'so the note still shows');
+  const conf = settings(root); delete conf.permissions; writeFileSync(join(root, SETTINGS), J(conf, null, 2));
+  const notes = install({ project: root, unwire: true }).notes;
+  assert.ok(!notes.some(n => PRE02.test(n)), 'no deny rule goes, so there is nothing to note: ' + J(notes));
+});
+test('edges a: the CLI preview prints the before-0.2 note, and the --help line for --unwire names the exception', t => {
+  const run = projectCli(t), root = tmp(t);
+  assert.equal(run('--project', root, '--guards', '--yes', '--expect-plan', digestIn(run('--project', root, '--guards'))).status, 0);
+  writeManifest01(root);
+  const preview = run('--project', root, '--unwire'); assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /^NOTE: This install was wired before 0\.2\b.*identical pack rule.*\.eidolon\/backups\/.*$/m);
+  const line = run('--help').stdout.split('\n').find(l => l.startsWith('--unwire'));
+  assert.match(line, /your own deny rules[^.]*except that on an install wired before 0\.2 a rule of yours identical to a listed one goes too/);
+});
+test('edges b: the note on floor rules that stay says they were in the settings when the pack was last wired, which also holds after a lost manifest', t => {
+  const root = tmp(t), sources = eidolon(t), own = 'Edit(**/.claude/settings.local.json)';
+  put(root, SETTINGS, J({ permissions: { deny: [own] } }));
+  const guards = () => install({ project: root, sources, wireHooks: true, replace: true, dryRun: false });
+  guards();
+  const first = install({ project: root, unwire: true }).notes.find(n => n.includes(own) && /stay/.test(n));
+  rmSync(join(root, POLICY)); guards();
+  const lost = install({ project: root, unwire: true }).notes.find(n => n.includes('Write(**/.eidolon/sessions/**)') && /stay/.test(n));
+  for (const note of [first, lost]) {
+    assert.ok(note, 'a note names the rules that stay');
+    assert.match(note, /already in \.claude\/settings\.json when the guard pack was last wired, so they count as yours and stay/);
+    assert.doesNotMatch(note, /before the guard pack was wired/);
+  }
+});
+test('edges c: --unwire --yes with any --expect-plan digest, when nothing is wired, prints the nothing-is-wired message, writes nothing and exits 0', t => {
+  const run = projectCli(t), bare = tmp(t), root = tmp(t);
+  install({ project: root, sources: eidolon(t), dryRun: false });
+  for (const dir of [bare, root]) {
+    const was = fingerprint(dir);
+    for (const digest of ['0'.repeat(64), 'X']) {
+      const out = run('--project', dir, '--unwire', '--yes', '--expect-plan', digest), label = dir + ' ' + digest;
+      assert.equal(out.status, 0, out.stderr); assert.equal(out.stderr, '', label);
+      assert.match(out.stdout, /^EIDOLON UNWIRE: nothing is wired in .* that --unwire removes; nothing was written\.$/m, label);
+      assert.equal(fingerprint(dir), was, label);
+    }
+    assert.equal(install({ project: dir, unwire: true, dryRun: false, expectedPlan: 'X' }).changed, 0);
+  }
+  assert.deepEqual(readdirSync(bare), []);
+});
+test('edges d: --unwire with --lock is refused before anything is written: it copies no files, so it takes no --lock', t => {
+  const run = projectCli(t), root = tmp(t);
+  for (const extra of [[], ['--yes'], ['--yes', '--expect-plan', '0'.repeat(64)]]) {
+    const out = run('--project', root, '--unwire', '--lock', 'no-such-file', ...extra), label = extra.join(' ');
+    assert.equal(out.status, 1, label); assert.equal(out.stdout, '', label);
+    assert.match(out.stderr, /^EIDOLON INSTALL: --unwire needs --project and cannot be combined with --guards, --home, --replace or --lock\b.*copies no files, so it takes no --lock/, label);
+  }
+  // The refusal is the command line's: the API ignores a lock for an unwire, so a wrapper that always passes its vendor lock
+  // (Hearth's prepareHearth does) can still unwire once it bundles this installer.
+  assert.doesNotThrow(() => planInstall({ project: root, unwire: true, lock: 'no-such-file' }));
+  assert.equal(planInstall({ project: root, unwire: true, lock: 'no-such-file' }).items.length, 0, 'nothing is wired, so nothing is planned');
+  assert.deepEqual(readdirSync(root), []);
+  assert.match(run('--help').stdout, /^--unwire .*Cannot be combined with --guards, --home, --replace or --lock\.$/m);
+});
+test('edges e: a --project or --home folder that does not exist is refused by name in the installer\'s own words, and nothing is written', t => {
+  const run = projectCli(t), base = tmp(t), missing = join(base, 'no-such-folder');
+  for (const args of [['--project', missing], ['--project', missing, '--guards'], ['--project', missing, '--unwire'], ['--project', missing, '--yes'], ['--home', missing]]) {
+    const out = run(...args), label = args.join(' ');
+    assert.equal(out.status, 1, label); assert.equal(out.stdout, '', label);
+    assert.ok(out.stderr.startsWith('EIDOLON INSTALL: ') && out.stderr.includes(missing) && /does not exist/.test(out.stderr), label + ': ' + out.stderr);
+    assert.ok(out.stderr.includes(args[0]), label + ': the message names the option');
+    assert.doesNotMatch(out.stderr, /ENOENT|realpath/, label);
+  }
+  assert.throws(() => planInstall({ project: missing }), /does not exist/);
+  assert.throws(() => planInstall({ home: missing }), /does not exist/);
+  assert.deepEqual(readdirSync(base), []);
+  // A regular file in place of the folder is refused at the preview, by name, before any digest is printed.
+  const file = join(base, 'a-file.txt'); writeFileSync(file, 'not a folder\n');
+  for (const args of [['--project', file], ['--home', file], ['--project', file, '--unwire']]) {
+    const out = run(...args), label = args.join(' ');
+    assert.equal(out.status, 1, label); assert.equal(out.stdout, '', label);
+    assert.ok(out.stderr.startsWith('EIDOLON INSTALL: ') && out.stderr.includes(file) && /is not a folder/.test(out.stderr), label + ': ' + out.stderr);
+    assert.doesNotMatch(out.stderr, /ENOTDIR|EEXIST/, label);
+  }
+  assert.deepEqual(readdirSync(base), ['a-file.txt']);
+});
+test('edges f: a digest that does not match keeps the plan-changed text and adds that the digest may be mistyped', t => {
+  const run = projectCli(t), root = tmp(t);
+  const out = run('--project', root, '--yes', '--expect-plan', '0'.repeat(64));
+  assert.equal(out.status, 1); assert.equal(out.stdout, '');
+  assert.match(out.stderr, /^EIDOLON INSTALL: Installation plan changed; review a new preview\b.*mistyped/);
+  assert.throws(() => install({ project: root, sources: eidolon(t), dryRun: false, expectedPlan: 'abc' }), /Installation plan changed; review a new preview\b.*mistyped/);
+  assert.deepEqual(readdirSync(root), []);
+});
+test('edges g: an invalid work type is named, together with the two valid ones', t => {
+  const run = projectCli(t), root = tmp(t);
+  const out = run('--project', root, '--work-type', 'bogus');
+  assert.equal(out.status, 1); assert.equal(out.stdout, '');
+  assert.match(out.stderr, /^EIDOLON INSTALL: Invalid work type\b/);
+  for (const word of ['"bogus"', 'standard', 'infrastructure']) assert.ok(out.stderr.includes(word), out.stderr);
+  assert.throws(() => planInstall({ project: root, workType: 'Standard' }), e => ['"Standard"', 'standard', 'infrastructure'].every(w => e.message.includes(w)));
+  assert.deepEqual(readdirSync(root), []);
 });

@@ -148,3 +148,27 @@ test("a subagent under any non-Expediter persona is judged by the ordinary rules
   const v = evaluateSeat(anchored, "Bash", { command: "rm -rf build" }, { isSubagent: true });
   assert.equal(v.kind, "anti-behavior", "the lock must not weaken existing enforcement for other personas");
 });
+
+// --- Whose seat it is: the lock is about a worker holding the controller seat itself ---
+// evalPersonaConduct passes ownSeat: false when a worker has no actor-scoped seat and falls back to the shared
+// .claude/active-persona.json the controller seated. That worker answers to the shared seat's declared lines as under
+// any other seat; only a seat that is the worker's own locks it (docs/fixes/FIX-2026-12-01-controller-only-seat-blocked-workers.md).
+
+test("a worker that falls back to a shared controller-only seat is judged by that seat's declared lines, not locked", () => {
+  const shared = { isSubagent: true, ownSeat: false };
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "npm test" }, shared), null);
+  assert.equal(evaluateSeat(expediterSeat, "Bash", { command: "npm test" }, shared), null, "the Expediter in the shared seat is the controller's seat, not the worker's");
+  assert.equal(evaluateSeat(bareExpediterSeat, "Bash", { command: "ls" }, shared), null, "a bare shared seat declares nothing to enforce");
+  const v = evaluateSeat(taggedSeat, "Bash", { command: "rm -rf build" }, shared);
+  assert.equal(v?.kind, "anti-behavior", "the shared seat's teeth still bind the worker");
+  assert.equal(v.behavior, "irreversible-without-safety-net");
+  assert.equal(evaluateSeat({ ...taggedSeat, anchors: [] }, "Bash", { command: "ls" }, shared)?.kind, "no-anchor", "the anchor gate still applies");
+});
+
+test("the lock holds for a worker's own controller-only seat, and for a caller that passes only isSubagent", () => {
+  for (const seat of [taggedSeat, expediterSeat, bareExpediterSeat]) {
+    assert.equal(evaluateSeat(seat, "Bash", { command: "npm test" }, { isSubagent: true, ownSeat: true })?.kind, "subagent-expediter");
+    assert.equal(evaluateSeat(seat, "Bash", { command: "npm test" }, { isSubagent: true })?.kind, "subagent-expediter", "no ownSeat means the seat is the worker's own");
+  }
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "npm test" }, { isSubagent: false, ownSeat: false }), null, "the main session is unchanged");
+});

@@ -1,0 +1,118 @@
+# FIX: a controller-only seat in the main session hard-stopped every worker
+
+Date: 2026-12-01. Found by an independent review of the 0.2 guard pack, which reproduced it with real
+hook runs. Fixed the same day in `hooks/persona-conduct-guard.mjs`.
+
+## Symptom
+
+With the guard pack wired and the main session seated as fable-conductor, whose title carries
+[CONTROLLER-ONLY], every dispatched worker was hard-stopped. A worker's Bash or Write call came back
+with exit 2 and "PERSONA CONDUCT GUARD [HARD STOP - controller state retained]: A dispatched worker
+cannot act under a controller-only persona". The documented flow, seat fable-conductor in the main
+session and then dispatch workers, could not run under the pack. A main session seated as the
+Expediter did the same to its workers in 0.1; 0.2 widened the lock to every title tagged
+[CONTROLLER-ONLY].
+
+## Cause
+
+`evalPersonaConduct` reads the actor's own seat, `persona.json` in the actor's folder under
+`.eidolon/sessions/`, and falls back to the shared `.claude/active-persona.json` when the actor has
+none. `evaluateSeat` then applied the controller-only lock to any worker whose seat was
+controller-only, without asking whose seat it was. Nothing writes a scoped seat for a worker:
+`references/conductor-standard.md` says a worker never writes a seat file, and the deny floor blocks
+`.eidolon/sessions/**`. So every worker fell back to the shared seat, was read as holding the
+controller's own persona, and was stopped on its first call.
+
+## Fix
+
+The lock is about a worker holding the controller seat itself. `evalPersonaConduct` now tells
+`evaluateSeat` whether the seat it read is the actor's own (`ctx.ownSeat`), and the hard stop for the
+Expediter or a [CONTROLLER-ONLY] title applies to a worker only when that seat is its own. A worker
+that falls back to the shared seat is judged by that seat's declared anti-behaviors exactly as a
+worker under any other shared seat is: the anchor gate and the detectors still apply, so a non-lease
+force push still asks under irreversible-without-safety-net and moving the hooks folder still blocks
+under disable-or-route-around-hook.
+
+This loosens the guard on purpose and in the open. What stays:
+
+- A worker whose own scoped seat is controller-only is hard-stopped on any call, before the
+  seat-repair carve-out, and no seat is changed.
+- A worker's Write or Edit of the shared seat file is still blocked.
+- The main session is unchanged.
+- A direct caller of `evaluateSeat` that passes only `{ isSubagent: true }` still gets the lock.
+
+One protection went with the blanket stop, and the same change puts it back for every seat. Under a
+controller-only shared seat, a worker's shell command that deleted or rewrote
+`.claude/active-persona.json` was stopped only because every call was; under any other shared seat it
+was never stopped. The worker seat-file rule now covers the shell route as well as Write and Edit, with
+or without a seat file. From the parsed command (`shellPathFacts` in `hooks/shell-operation.mjs`) it
+blocks a write, move, delete or link of the seat file, a change to the `.claude` folder other than
+making it, and a write or delete of a glob directly under that folder. A second independent review
+found 23 spellings the parser cannot place (a redirection glued to a word, a Windows name with a
+trailing dot, input piped into `Remove-Item`, a .NET call, `curl -o`, a `cd` alias), so a lexical net
+backs the parsed check: a worker's command that names the seat file and is not one plain read (`cat`,
+`grep`, `Get-Content`, `git diff` and the like, with no pipe or redirection) blocks too. The net also
+blocks a copy of the seat, a script that reads it and a commit message that names it, which a worker
+does not need, and a worker copying a file into `.claude`. A script, a variable or a pipeline that
+selects the file without naming it (`Get-ChildItem .claude | Remove-Item`) is still not seen. On the
+third review's 140-case corpus: 1 silent miss (that pipeline), 5 misses that another guard in the suite
+asks about or blocks (`tar -x`, `unzip`, `git clean -fdx`, `git stash -u`, `Expand-Archive`), 13 false
+blocks, all for a worker, and the main session never hit. The
+main session may still seat and unseat by shell.
+
+An independent review first reported a second loss: that the seat's detectors read only the Bash tool,
+so a worker's PowerShell commands went unchecked. That was wrong. `runHook` passes every event through
+`normalizeEvent` (`hooks/operation.mjs`), which turns a PowerShell call into a `Bash` call with a shell
+language before any evaluator runs, so the detectors read PowerShell commands for every actor, before
+and after this change. The real gap is a spelling: `Remove-Item -Recurse -Force build` is not in the
+irreversible pattern under either tool, for any actor. It predates this change.
+
+The block message now says the stop is for a controller-only persona seated as the worker's own.
+`references/personas/fable-conductor.md` said the guard did not recognize the persona's id or its
+mark, while the code honored the mark; it now says what the guard does. The persona-conduct section of
+`hooks/README.md` says the same.
+
+## Verification
+
+- `hooks/hooks.test.mjs`, four end-to-end cases that run the hook against real seat files under a
+  shared seat shaped like fable-conductor (the [CONTROLLER-ONLY] title, an anchor, floor
+  anti-behaviors). A worker with no scoped seat running `npm test` is allowed, and its Write to the
+  shared seat is blocked. The same worker's non-lease force push of main asks under
+  irreversible-without-safety-net, the answer the main session gets under the same seat, and its
+  `mv hooks hooks-bak` blocks. A worker whose own scoped seat is controller-only is hard-stopped and
+  both seats stay as they were, while a second worker with no seat of its own is allowed. The main
+  session is allowed. The first two cases were red before the fix with the hard stop quoted above;
+  the last two were green before and after. The old case that asserted the hard stop for a worker
+  under the shared tagged seat is rewritten to the new truth.
+- `hooks/persona-conduct-guard.test.mjs`, two unit cases on `evaluateSeat`. With `ownSeat: false` a
+  controller-only seat is judged by its lines: allowed, an anti-behavior, or no anchor. That case was
+  red before the fix. With `ownSeat: true`, or with no `ownSeat`, the lock holds for the tagged seat
+  and both Expediter seats.
+- A probe of the wired Bash dispatcher, `hooks/guard-bash.mjs`, with the full fable-conductor
+  anti-behavior lists in the shared seat and no scoped seat: a worker's `npm test` exited 2 with the
+  hard stop before the fix and exits 0 after; the main session exits 0 both times.
+- `hooks/hooks.test.mjs`, "a worker cannot change the shared seat by a shell command, under any seat
+  or none", for the shell route: a worker's `rm`, redirect, `mv`, `cp`, `sed -i`, `git checkout --`,
+  `tee`, `cd .claude && rm`, `rm -rf .claude` and `cp -r` into `.claude`, a PowerShell `Remove-Item`
+  and `Set-Content` of the seat, and the second review's spellings (a glob, a glued redirection, a
+  trailing dot, `[IO.File]::Delete`, `curl -o`, `Push-Location` then `Remove-Item`), each block with
+  the seat-file message, under the tagged seat, under an ordinary seat and with no seat file; a
+  worker's `cat`, `grep` and `git diff` of the seat, a write to another file under `.claude`,
+  `mkdir -p .claude`, `New-Item -ItemType Directory .claude`, `git checkout .` and `npm test` pass; the
+  main session may seat and unseat by shell. It was red before the rule (a worker's shell delete exited
+  0), and red again before the net (the glob and glued forms exited 0), and is green after.
+- R08 in `hooks/review-hardening.test.mjs` encoded the old stop for a worker under a shared Expediter
+  seat. It is rewritten to the new truth: that worker's write of `app.js` is allowed; its Write of the
+  seat and its shell `rm` of the seat each block with the seat-file message; a worker whose own scoped
+  seat is the Expediter is hard-stopped; both seats stay as they were.
+
+Not verified: a live session with the pack wired. This repository no longer wires the pack for its
+own sessions, so the fixed hook has not run under a host.
+
+## What would catch it earlier
+
+A guard that falls back to shared state gets an end-to-end test of the documented flow it sits in,
+here a controller seats its persona and then a worker with no state of its own acts, and not only
+tests of the one actor it is meant to stop. Every lock test passed a seat straight to `evaluateSeat`
+with `isSubagent: true`, and the one end-to-end case put the controller's seat in the shared file and
+asserted the stop, so the normal path was tested as the thing to stop.

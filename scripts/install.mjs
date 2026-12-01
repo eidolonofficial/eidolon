@@ -171,8 +171,11 @@ function checkDeny(conf, path) {
 // The stub marks a project install and names the policy manifest only while the installer has one wired. Any other content is a manifest setup wrote; it is never touched.
 const STUB = 'version: 1\n', WIRED_STUB = STUB + 'policy_manifest: ' + MANIFEST + '\n';
 const stubAt = path => existsSync(path) ? readFileSync(path, 'utf8').replaceAll('\r\n', '\n') : null;
-// What a policy manifest lists for .claude/settings.json under one key: handlers, deny, or denyBefore (the floor rules the person had before the pack was wired).
-const listed = (manifest, key) => new Set((Array.isArray(manifest?.configurations) ? manifest.configurations : []).filter(c => c?.path === '.claude/settings.json').flatMap(c => Array.isArray(c[key]) ? c[key] : []));
+// A policy manifest's entries for .claude/settings.json, and what they list under one key: handlers, deny, or denyBefore (the floor rules that were already in the settings when the pack was last wired).
+const entries = manifest => (Array.isArray(manifest?.configurations) ? manifest.configurations : []).filter(c => c?.path === '.claude/settings.json');
+const listed = (manifest, key) => new Set(entries(manifest).flatMap(c => Array.isArray(c[key]) ? c[key] : []));
+// 0.2 always writes denyBefore, empty or not, so an entry without it was written before 0.2.
+const before02 = manifest => entries(manifest).some(c => !Array.isArray(c.denyBefore));
 // --unwire: plan the removal of the wiring that --guards wrote, and nothing else. Returns the notes the preview prints.
 function unwireItems(root, textItem) {
   const notes = ['Versions before 0.2 also set effortLevel, maxEffortLevel and env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH in .claude/settings.json. --unwire cannot tell those apart from your own values, so it leaves them.'];
@@ -187,11 +190,12 @@ function unwireItems(root, textItem) {
     mergeGroups(conf, Object.fromEntries(events.map(event => [event, []])), ours);
     if (events.length && !Object.keys(conf.hooks).length) delete conf.hooks;
   }
-  // shortcut: a manifest written before 0.2 has no denyBefore, so there a rule the person wrote that equals a listed one goes with the rest (the preview diff shows it, the backup keeps it); nothing on disk tells the two apart.
+  // shortcut: a manifest written before 0.2 has no denyBefore, so there a rule the person wrote that equals a listed one goes with the rest and the preview notes it (the diff shows each rule, the backups keep the settings); nothing on disk tells the two apart, so this stands until no install wired before 0.2 is left.
   const rules = conf.permissions?.deny, rest = rules?.filter(rule => !deny.has(rule) || yours.has(rule));
   const stay = rules?.filter(rule => deny.has(rule) && yours.has(rule)) ?? [];
-  if (stay.length) notes.push(stay.length + ' permission deny rule(s) were in .claude/settings.json before the guard pack was wired, so they stay: ' + stay.join(', ') + '. Remove them by hand if you do not want them.');
+  if (stay.length) notes.push(stay.length + ' permission deny rule(s) were already in .claude/settings.json when the guard pack was last wired, so they count as yours and stay: ' + stay.join(', ') + '. Remove them by hand if you do not want them.');
   if (rules && rest.length < rules.length) {
+    if (before02(manifest)) notes.push('This install was wired before 0.2: its policy manifest does not record which deny rules were yours, so the installer cannot tell a rule you wrote from an identical pack rule. Every deny rule the manifest lists goes, and the diff shows each one. If .claude/settings.json existed before that install, its backup under .eidolon/backups/ (the receipt.json there names the file) holds the settings from before, unless that folder was cleared; copy back any rule you want to keep.');
     if (rest.length) conf.permissions.deny = rest; else delete conf.permissions.deny;
     if (!Object.keys(conf.permissions).length) delete conf.permissions;
   }
@@ -240,11 +244,19 @@ function markedText(path, block, [begin, end]) {
 
 export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], project, home = homedir(), wireHooks = false, unwire = false, workType = 'standard', replace = false, lock, afterLockCheck } = {}) {
   if (Number(process.versions.node.split('.')[0]) < 22) throw Error('Node.js 22 or newer is required; nothing was installed');
-  if (!['standard','infrastructure'].includes(workType)) throw Error('Invalid work type');
-  if (unwire && (!project || wireHooks || replace)) throw Error('--unwire needs --project and cannot be combined with --guards, --home or --replace');
-  // Unwiring installs nothing, so it reads no bundle and no lock.
+  if (!['standard','infrastructure'].includes(workType)) throw Error('Invalid work type ' + JSON.stringify(workType) + ': use standard or infrastructure');
+  if (unwire && (!project || wireHooks || replace)) throw Error('--unwire needs --project and cannot be combined with --guards, --home, --replace or --lock');
+  // Unwiring installs nothing, so it reads no bundle and no lock. The command line refuses --lock with --unwire; the API
+  // ignores it, so a wrapper that always passes its vendor lock (Hearth's prepareHearth does) can still unwire.
   if (unwire) { sources = []; lock = undefined; }
-  const root = realpathSync.native(resolve(project || home));
+  let root;
+  const given = (project ? '--project' : '--home');
+  try { root = realpathSync.native(resolve(project || home)); }
+  catch (e) {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') throw Error('The folder given to ' + given + ' does not exist: ' + resolve(project || home) + '; create it or choose another, then retry');
+    throw e;
+  }
+  if (!statSync(root).isDirectory()) throw Error('The path given to ' + given + ' is not a folder: ' + root + '; choose the folder itself, then retry');
   if (project) {
     // Hooks wired at the home directory, one of its parents or a filesystem root would apply to every project on the machine.
     if (dirname(root) === root) throw Error('Refusing to install into a filesystem root; choose a project directory');
@@ -296,12 +308,13 @@ export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], p
     const floor = [...gitRules.flatMap(r => ['Bash(' + r + ')', 'PowerShell(' + r + ')']), 'Write(**/.claude/settings.local.json)', 'Edit(**/.claude/settings.local.json)'];
     for (const tool of ['Write','Edit']) for (const target of ['**/.claude/skills/eidolon/**','**/.eidolon/policy-manifest.json','**/.eidolon/sessions/**','**/.claude/eidolon-manifest.yaml']) floor.push(tool+'('+target+')');
     // A floor rule that is already there and that no earlier wiring added is the person's own. The manifest lists it under deny all the same,
-    // so the guards require it while wired, and names it under denyBefore, so --unwire leaves it.
+    // so the guards require it while wired, and names it under denyBefore, so --unwire leaves it. denyBefore is written even when empty,
+    // which marks the manifest as 0.2; over an install wired before 0.2 an empty one is left out, so it stays marked as not knowing.
     const previous = readJson(join(root, MANIFEST)), ours = listed(previous, 'deny'), yours = listed(previous, 'denyBefore');
     const denyBefore = [...new Set(floor)].filter(rule => conf.permissions?.deny?.includes(rule) && (yours.has(rule) || !ours.has(rule)));
     conf.permissions ??= {}; conf.permissions.deny = [...new Set([...(conf.permissions.deny || []), ...floor])];
     textItem(path, json(conf));
-    configurations.push({path:'.claude/settings.json',handlers:[...handlerKeys({hooks:groups})],deny:[...new Set(floor)],...(denyBefore.length&&{denyBefore})});
+    configurations.push({path:'.claude/settings.json',handlers:[...handlerKeys({hooks:groups})],deny:[...new Set(floor)],...(denyBefore.length||!before02(previous)?{denyBefore}:{})});
     const keep=Array.isArray(previous.configurations)?previous.configurations.filter(c=>!configurations.some(n=>n.path===c.path)):[];
     textItem(join(root,MANIFEST),json({version:1,owner:'Eidolon',workType,configurations:[...keep,...configurations],protectedPaths:['.claude/skills/eidolon',MANIFEST,'.claude/eidolon-manifest.yaml']}));
   }
@@ -484,7 +497,10 @@ function previewsOf(plan) {
 }
 export function install(options = {}) {
   if(options.dryRun===false&&!options.expectedPlan)throw Error('install() with dryRun false needs expectedPlan: preview first, then pass the previewed plan digest as expectedPlan');
-  const plan=planInstall(options); if(options.expectedPlan&&options.expectedPlan!==plan.digest)throw Error('Installation plan changed; review a new preview'); return applyPlan(plan, options); }
+  const plan=planInstall(options);
+  // An unwire that finds nothing to remove applies nothing, so no digest is wrong for it: --yes gets the answer the preview gives.
+  if(options.expectedPlan&&options.expectedPlan!==plan.digest&&(plan.items.length||!options.unwire))throw Error('Installation plan changed; review a new preview. The digest may also have been mistyped: pass exactly the one the preview printed.');
+  return applyPlan(plan, options); }
 
 const HELP = [
   'node scripts/install.mjs [--project PATH [--guards | --unwire] | --home PATH] [--dry-run | --yes --expect-plan DIGEST] [--replace] [--lock FILE] [--work-type standard|infrastructure]',
@@ -492,7 +508,7 @@ const HELP = [
   '--project PATH   install the skill for one project: the skill files, a block in CLAUDE.md, a block in .gitignore and a stub .claude/eidolon-manifest.yaml. No hooks are wired and .claude/settings.json is not touched. Refused: the home directory, a parent of it, an alias of either (8.3 short name, UNC share) and a filesystem root.',
   '--home PATH      install the skill only.',
   '--guards         with --project: also wire the example guard pack. Six hook handlers and a permission deny floor go into .claude/settings.json, and .eidolon/policy-manifest.json records them. Refused when .claude/settings.json or .claude/settings.local.json sets disableAllHooks, or when the bundle lacks a hook file.',
-  '--unwire         with --project: take that wiring out of an existing install, with the same preview, digest and backup. It removes the handlers and deny rules the policy manifest lists and nothing else; other handlers, your own deny rules, the skill and the two blocks stay. Without a policy manifest it removes the handlers at the Eidolon hook paths, leaves deny rules alone and says so. When nothing is wired it says so and writes nothing. Cannot be combined with --guards, --home or --replace.',
+  '--unwire         with --project: take that wiring out of an existing install, with the same preview, digest and backup. It removes the handlers and deny rules the policy manifest lists and nothing else; other handlers, your own deny rules, the skill and the two blocks stay, except that on an install wired before 0.2 a rule of yours identical to a listed one goes too, and the preview says so. Without a policy manifest it removes the handlers at the Eidolon hook paths, leaves deny rules alone and says so. When nothing is wired it says so and writes nothing. Cannot be combined with --guards, --home, --replace or --lock.',
   '--yes --expect-plan DIGEST   apply exactly the previewed plan. Run the preview first and pass the digest it prints. --yes without --expect-plan is refused and prints no digest.',
   '--replace        allow replacing an existing skill that differs from the bundle; the old one is kept under .eidolon/backups. An identical installed skill is left as it is and needs no --replace.',
   '--lock FILE      verify every bundled file against a vendor lock; a git source must be at the pinned commit (a pin of 7 or more characters may be abbreviated).',
@@ -517,6 +533,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       else { const value = args[++i]; if (!value || value.startsWith('--')) throw Error('Missing option value'); options[flag==='--work-type'?'workType':flag==='--expect-plan'?'expectedPlan':flag.slice(2)] = value; }
     }
     if (args.includes('--dry-run') && !options.dryRun) throw Error('--dry-run is the preview and cannot be combined with --yes');
+    if (options.unwire && options.lock) throw Error('--unwire needs --project and cannot be combined with --guards, --home, --replace or --lock; it copies no files, so it takes no --lock');
     if (options.project && options.home) throw Error('Choose project or home, not both');
     const applyLine = digest => 'To apply exactly this plan: --yes --expect-plan ' + digest;
     if (!options.dryRun && !options.expectedPlan) {

@@ -45,7 +45,18 @@ test('R06 installed runtime cannot rewrite itself through a structured file tool
 });
 test('R08 explicit workers cannot remove inherited controller state or another worker seat',t=>{
  const root=fixture(t),seat=JSON.stringify({persona:'expediter',anchors:['test'],anti_behaviors:{floor:[],specific:[]}});put(root,'.claude/active-persona.json',seat);
- const result=hook(root,'guard-write.mjs',{agent_id:'worker-a',session_id:'same',...write('app.js','export {};')});assert.equal(result.status,2);assert.equal(readFileSync(join(root,'.claude/active-persona.json'),'utf8'),seat);
+ const event={agent_id:'worker-a',session_id:'same',...write('app.js','export {};')};
+ // a worker that inherits the shared controller seat is judged by its declared lines, not stopped (docs/fixes/FIX-2026-12-01-controller-only-seat-blocked-workers.md)
+ const inherited=hook(root,'guard-write.mjs',event);assert.equal(inherited.status,0,inherited.stderr);assert.equal(readFileSync(join(root,'.claude/active-persona.json'),'utf8'),seat);
+ // it still cannot remove the inherited controller state, by a file tool or by a shell command
+ for(const [script,e] of [['guard-write.mjs',write('.claude/active-persona.json','{}')],['guard-bash.mjs',shell('rm .claude/active-persona.json')]]){
+  const removal=hook(root,script,{agent_id:'worker-a',session_id:'same',...e});assert.equal(removal.status,2,script);assert.match(removal.stderr,/cannot edit or clear the shared controller seat/,script);
+ }
+ assert.equal(readFileSync(join(root,'.claude/active-persona.json'),'utf8'),seat);
+ // a worker whose own scoped seat is the Expediter is hard-stopped, and no seat is removed
+ const own=actorPath({cwd:root,...event},'persona.json');mkdirSync(dirname(own),{recursive:true});writeFileSync(own,seat);
+ const held=hook(root,'guard-write.mjs',event);assert.equal(held.status,2);assert.match(held.stderr,/controller-only persona/);
+ assert.equal(readFileSync(own,'utf8'),seat);assert.equal(readFileSync(join(root,'.claude/active-persona.json'),'utf8'),seat);
 });
 test('R09 malformed policy state is a sanitized block, never an unstructured exit-one failure',t=>{
  const root=fixture(t);put(root,'.claude/active-persona.json',JSON.stringify({persona:'worker',anchors:['test'],anti_behaviors:{floor:{privateExample:'invalid'}}}));

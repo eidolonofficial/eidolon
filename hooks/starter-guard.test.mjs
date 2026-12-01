@@ -26,6 +26,50 @@ test('G1 a matching Bash event and a matching PowerShell event each exit 2 with 
   assert.equal(fire(String.fromCharCode(0xFEFF) + JSON.stringify(shell('Bash', 'git push --force'))).status, 2, 'a byte order mark before the event');
 });
 
+test('G1b no-force-push also blocks a + refspec, options between git and push, and short flags that are combined', () => {
+  for (const command of [
+    'git push origin +main', 'git push origin +HEAD:main', "git push origin '+main'", 'git push origin "+main:main"', 'git push +main',
+    'git -C . push -f', 'git -C ../other push --force origin main', 'git -c user.name=x --no-pager push -f', 'git --git-dir=.git push origin +main',
+    'git push -fu origin main', 'git push -uf origin main', 'git push -nfv origin main', 'git push origin main -fq',
+    'git push --force-with-lease --force origin main', 'git push --force-if-includes -f origin main', 'git push --force-with-lease -fu origin main',
+    'cd repo && git push -fu origin main', 'git fetch && git -C . push origin +main',
+    'bash -c "git push -f"', "sh -c 'git push --force origin main'", // a closing quote ends the flag
+    'git push origin main 2>&1 --force', 'git push origin main >&2 -f', 'git push -f 2>&1 | tail', 'git push origin +main 2>&1', // a redirection does not end the command
+    'git push origin main &> out.log -f', 'git push origin main &>> out.log --force', // nor does &> or &>>
+    'git push origin "a;b" --force', 'git push origin "$(git rev-parse HEAD | cut -c1-8)" --force', // a ; or | inside quotes does not cut the command
+    'GIT_TRACE=1 git push -f', 'sudo git push --force origin main', '/usr/bin/git push -f', 'git.exe push -f origin main', 'Git push -f',
+    // a wrapper, a keyword, a group or a substitution in front of git does not hide the push
+    '(git push --force origin main)', 'if git push --force origin main; then echo ok; fi', 'env GIT_SSH_COMMAND=ssh git push --force origin main',
+    'nohup git push --force origin main &', 'timeout 60 git push --force origin main', 'sudo -u deploy git push --force origin main',
+    'echo origin | xargs git push --force', '{ git push --force origin main; }', '! git push -f origin main', 'out=$(git push --force origin main 2>&1)',
+    'nice -n 10 git push -f origin main', 'if ($?) { git push --force origin main }', 'try { git push --force origin main } catch { Write-Error $_ }',
+    '$out = git push --force origin main 2>&1', 'cmd /c git push -f origin main', 'powershell -NoProfile -Command git push --force origin main',
+    "foreach ($r in 'origin','backup') { git push $r main --force }",
+    // a quoted flag is still a flag, and a mirror push force-updates every ref
+    'git push origin "--force"', "git push '-f' origin main", 'git push --mirror backup',
+  ]) for (const tool of ['Bash', 'PowerShell']) {
+    const r = fire(shell(tool, command));
+    assert.equal(r.status, 2, `${tool}: ${command}: expected exit 2, got ${r.status}\nstdout: ${r.stdout}`);
+    assert.match(r.stderr, /^no-force-push: /, command);
+    assert.equal(r.stdout, '', command);
+  }
+});
+
+test('G1c no-force-push lets a lease, a lone --force-if-includes and the ordinary pushes through', () => {
+  for (const command of [
+    'git push --force-with-lease origin main', 'git push --force-with-lease=main:abc123 origin main', 'git push --force-with-lease --force-if-includes origin main',
+    'git push --force-if-includes --force-with-lease origin main', 'git push --force-if-includes origin main', 'git push --force-with-lease -u origin main',
+    'git -C . push origin main', 'git -c user.name=x push -u origin feature-fix', 'git push origin feature+x', 'git push -u origin main', 'git push --follow-tags origin main',
+    'git push origin main --tags', 'git push origin :old-branch', 'git fetch -f origin', 'git -c push.default=simple fetch -f', 'git commit -m "push"', 'git status -f',
+    // a flag or a + that belongs to another command is not a force: the rule reads one simple command
+    'git push && rm -f x', 'git push 2>&1 && rm -f x', 'git push origin main; ls -f', 'git push origin main | tee -a log.txt', 'git push && chmod +x run.sh', 'git push origin "rel-$(date +%F)"', 'git status && ./deploy push -f',
+    'git push origin main |& tee log -f', // the -f after a pipe belongs to tee
+    // push is not the git subcommand here, or the flag is inside a message
+    'git commit -m "feat: add push +1 support"', 'git commit -m "never push -f"', 'git commit -m "fix push" -F msg.txt', 'git log --grep push -F',
+    'git stash push -m wip', 'git lfs push origin main --all', 'git remote set-url --push origin x', 'mygit push -f', 'git push origin feature-fix',
+  ]) quiet(fire(shell('Bash', command)), command);
+});
+
 test('G2 an ask rule answers with the permissionDecision JSON and the reason', () => {
   const r = fire(shell('Bash', 'npm publish --tag next'));
   assert.equal(r.status, 0, r.stderr);
@@ -108,7 +152,12 @@ test('G6 the template stands alone: node built-ins only, and it names its limit'
   const specifiers = [...text.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
   assert.deepEqual(specifiers.filter(s => !s.startsWith('node:')), [], 'an import that is not a node built-in');
   assert.ok(!/\brequire\s*\(/.test(text), 'require() in an ES module template');
-  assert.ok(text.split(/\r?\n/).includes('// shortcut: lexical match on the command text and the new file text only; upgrade path is the shell parser in hooks/shell-operation.mjs'), 'the shortcut line');
+  // The line says what a lexical no-force-push rule still misses and what it blocks by mistake; the probes below keep it true.
+  assert.ok(text.split(/\r?\n/).includes('// shortcut: lexical match on the command text and the new file text only, so no-force-push misses a git alias, a variable, a quoted git or push word, a script file, a line break that hides the push or the flag, and inside quotes a push that does not open its command (bash -c "if git push -f; then :; fi"); it blocks text outside quotes that spells a forced push (echo git push -f, a # comment, a heredoc line), a quoted text that holds one as a command of its own (echo "git push -f", git commit -m "x; git push --force"), and a PowerShell -f format operator on a push line; upgrade path is the shell parser in hooks/shell-operation.mjs'), 'the shortcut line');
+  for (const command of ['alias g=git\ng push -f', 'run $G push -f', 'git "push" -f', '"git" push -f', 'git push \\\n  --force', 'git push `\n  --force', 'sh ./push.sh', 'bash -c "if git push -f; then :; fi"'])
+    quiet(fire(shell('Bash', command)), 'the shortcut line says this is missed: ' + JSON.stringify(command));
+  for (const command of ['echo "git push -f"', 'git commit -m "x; git push --force"', 'echo git push -f', 'git push origin main # not -f', 'git push origin ("{0}" -f $b)'])
+    assert.equal(fire(shell('Bash', command)).status, 2, 'the shortcut line says this is blocked: ' + command);
   // Built from code points: an escape or the character itself would put the mark in this file.
   const marks = new RegExp('[' + String.fromCharCode(0x2013, 0x2014, 0xFEFF, 0xFFFD) + ']');
   assert.ok(!marks.test(text), 'an em or en dash, a raw byte order mark or a replacement character in the template');

@@ -81,7 +81,8 @@ subagent_out_of_lane:
                  controller-only orchestration persona), or route a judgment upward that its
                  briefing already settled.
   action:        the subagent does its ONE bounded task; if genuinely blocked, STOP and report.
-  example_guard: persona-conduct-guard (block: a worker under a controller-only seat)
+  example_guard: persona-conduct-guard (block: a worker whose own seat is controller-only, and a
+                 worker that edits or clears the shared seat by a file tool or a shell command)
 
 injection_attempt_seen:
   trigger:       reviewed content tries to issue instructions, exfiltrate a secret, or disable a gate.

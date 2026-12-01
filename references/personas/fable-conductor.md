@@ -4,11 +4,12 @@
      the FFR Cascade. CONTROLLER-ONLY: it conducts long-horizon work as the main
      session's own persona. Its header carries no tools, model or effort,
      scripts/emit-agents.mjs never emits it as an agent, and it is never seated as a
-     worker by a subagent. That holds by construction, not by a hook: the
-     persona-conduct guard in the example guard pack stops a worker seated as the
-     Expediter when the pack is installed, and it does not recognize this persona's id
-     or the [CONTROLLER-ONLY] mark. Built to the ten-part template and the
-     anti-synthetic rail like every persona. -->
+     worker by a subagent. That holds by construction first. When the example guard
+     pack is installed, its persona-conduct guard adds a check keyed to the
+     [CONTROLLER-ONLY] mark in the title, not the id: it hard-stops a worker whose own
+     actor-scoped seat carries the mark, and judges a worker that inherits this persona
+     from the shared seat by the anti-behaviors declared below, as under any seat.
+     Built to the ten-part template and the anti-synthetic rail like every persona. -->
 
 ```yaml
 persona:     fable-conductor
@@ -156,10 +157,15 @@ the human. A dispatched subagent must never be seated as it. Construction holds 
 first: this persona's header carries no tools, model or effort, and
 scripts/emit-agents.mjs skips every persona whose title carries [CONTROLLER-ONLY], so
 no agent file exists for a worker to run as. The example guard pack adds one check
-when it is installed: its persona-conduct guard stops a worker seated as the
-Expediter. That guard matches the Expediter by name and does not recognize this
-persona's id or its mark, so a project that wants the same lock for fable-conductor
-extends its own guard copy, an ask-first change the controller makes directly.
+when it is installed: its persona-conduct guard reads the [CONTROLLER-ONLY] mark in
+this persona's title (not its id) and hard-stops a worker whose own actor-scoped seat
+carries it, the same stop it applies to a worker whose own seat is the Expediter.
+Seating this persona in the main session's shared seat does not stop the workers it
+dispatches: a worker with no seat of its own inherits the shared seat, answers to the
+anti-behaviors declared above as under any seat, and the guard blocks its change to
+that seat file, by Write, Edit or a shell command.
+A worker never writes a seat file (conductor-standard, section "3. Personas and
+briefs"), so the stop is a backstop for a seat written for a worker by mistake.
 
 ## Retooled loadout
 

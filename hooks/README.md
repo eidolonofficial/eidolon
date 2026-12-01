@@ -74,9 +74,11 @@ One entry, as `--guards` writes it:
 ```
 
 The same plan writes the deny floor (see "The two-layer floor") and `.eidolon/policy-manifest.json`,
-which lists the six handlers and the floor. Under the optional key `denyBefore` it also names the floor
-rules the person already had before the pack was wired; each is one of the listed deny rules, and a
-manifest whose `denyBefore` holds anything else is invalid. `--unwire` removes what that manifest lists
+which lists the six handlers and the floor. Under the key `denyBefore`, which a 0.2 `--guards`
+writes (an empty list when there are none; over a manifest written before 0.2 an empty list is left
+out, so the install stays marked as wired before 0.2), it also names the floor rules that were already
+in the settings when the pack was last wired; each is one of the listed deny rules, and a manifest whose
+`denyBefore` holds anything else is invalid. `--unwire` removes what that manifest lists
 and leaves the `denyBefore` rules. An install made before 0.2 was wired without being asked and keeps
 its wiring until a person runs `--unwire`.
 
@@ -104,7 +106,7 @@ Run by `hooks/guard-bash.mjs`, order from `bashEvaluators` in `suite-evaluators.
 | 3 | `evalLane` | lanes.mjs | A worker's redirect or write, append, delete or link outside its `write` roots in `.claude/agent-scopes.json`, a write outside the project root, a path-shaped string literal or a trailing path-like argv operand of an interpreter inline body outside the lane, or a whole-tree git rewrite (`reset --hard`, `checkout <rev>`, `switch`, `merge`, `pull`, `rebase`, `am`, `cherry-pick`, `revert`, `stash`, `read-tree`, `checkout-index`). A worker may write scratch files under the OS temp directory, the literal `/tmp/` prefix, `$TMPDIR`, `$TEMP` and `$TMP`, but every scratch root that contains the project root is dropped, and the variable forms are dropped whenever the project sits inside the OS temp directory or `/tmp`. A worker's mutating verb whose operand is a glob or holds an unexpanded variable blocks unless the operand's literal prefix resolves inside its lane. A worker's script is judged by the literal targets of its mutation calls (outside the lane blocks, so an `npm run build` that writes `dist/` blocks a worker whose lane lacks `dist/`), an inline interpreter body that changes a file with no path literal blocks with the advice to use the Write tool, and a worker's script outside the project root asks (the controller's is not read). Every project gives a worker two scratch roots that are always allowed, `.eidolon/scratch/` and `<temp>/eidolon-scratch-<12 hex of the root's sha256>/`. See "Write lanes". | block, ask |
 | 4 | `evalVerification` | verification-guard.mjs | A `git commit` whose message claims a visual or runtime result works ("looks good", "renders correctly", "works in the browser") and names no evidence (a screenshot, an image path, `evidence:`, `verified via`, `signal:`, `proof:`). | block |
 | 5 | `evalCommitQuality` | commit-quality-guard.mjs | Reads the parsed argv of each git invocation. Blocks `--no-verify` (and unambiguous prefixes, and `-n` on commit) on commit or push; a force push (`--force`, `--force-if-includes`, `-f`, a `+` refspec; `--force-with-lease` alone passes); a mirror push or `remote.*.mirror` or `remote.*.push` config; `include.path` config; a `core.hooksPath` override through `git -c`, `--config-env`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_PARAMETERS`, or a swapped `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM`; `git config core.hooksPath`; an alias that runs commit or push with a hook-skipping or force flag; `filter-branch` and `filter-repo`. Blocks a PowerShell command that sets `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` or `GIT_DIR` (`$env:`, `Set-Item env:`, `SetEnvironmentVariable`) and also runs git. Asks for a splat or an argument array in place of git arguments, and for a worktree overwrite (`reset --hard`, `--merge`, `--keep`, `checkout-index -f`, `read-tree -u` or `--reset`, `checkout -f`, `switch -f` or `--discard-changes`, `stash -u` or `-a`, `clean -f` with no pathspec). Blocks `GIT_DIR` set in a bash prefix, `export` or `declare -x` when git runs in the same command, unless it names this project's own `.git`, and a `GIT_CONFIG_KEY_n` or `GIT_CONFIG_VALUE_n` that holds a hooks path (a variable set in an earlier tool call is not tracked; Claude Code keeps no shell state between calls). For the controller, `git checkout <rev>`, `switch`, `merge`, `rebase`, `cherry-pick`, `revert` and `pull` compare HEAD with the target using read-only git commands (rev-parse, diff) and ask, listing the files, when a hook, a settings file, the policy manifest or a record would change (an added record file is an append and passes); a target that cannot be resolved asks, and a repository with no commit has nothing to rewrite. The raw patterns read the command without its commit message. Some cases ask; see "What asks". | block, ask |
-| 6 | `evalPersonaConduct` | persona-conduct-guard.mjs | With a persona seated, an action that crosses one of its declared anti-behaviors. See "The seated persona". `irreversible-without-safety-net` asks; every other line blocks. No seat file is a no-op, except that a worker may never edit the seat file. | block, ask |
+| 6 | `evalPersonaConduct` | persona-conduct-guard.mjs | With a persona seated, an action that crosses one of its declared anti-behaviors. See "The seated persona". `irreversible-without-safety-net` asks; every other line blocks. No seat file is a no-op, except that a worker's shell command that changes the shared seat file `.claude/active-persona.json` blocks, with or without a seat file: a parsed write, move, delete or link of the file, a change to the `.claude` folder other than making it, a glob directly under that folder, or any command that names the file and is not one plain read. | block, ask |
 | 7 | `evalHookIntegrity` | hook-integrity-guard.mjs | Blocks a `core.hooksPath` change, an attribute change (`chmod`, `icacls`, `Set-ItemProperty` and kin) on a hook or authority path, and `mv`, `rm`, `rmdir`, `del`, `Remove-Item`, `Move-Item` or `Rename-Item` of a hook, the hooks directory or an authority path. Any other shell write to a hook file (`cp`, `tee`, a redirect, `sed -i`, `ln`, a hard link to a hook including `cp -l` and `rsync --link-dest`, `touch`) asks the controller and blocks a worker. The persona template and `references/security-policy.md` count as hook files here. | block, ask |
 | 8 | `evalDeletion` | deletion-guard.mjs | A shell command that deletes, overwrites or creates over an append-only record (`docs/fixes/`, `docs/insights/`, `docs/decisions/`, root `DECISIONS.md`), or deletes or moves a parent directory that holds one, or makes a hard link to one (`ln`, `cp -l`, `cp --link`, `rsync --link-dest`, `New-Item -ItemType HardLink`). Appends (`>>`, `tee -a`, `Add-Content`) pass. The raw delete pattern reads the command without its commit message. | block |
 | 9 | `evalProtectedPaths` | protected-paths-guard.mjs | A delete verb (`rm`, `rmdir`, `del`, `Remove-Item`, `truncate`, `shred`, `unlink`) aimed at `.git`, a record, a hook, `.claude/settings.json` or `references/persona-template.md`. Overlaps the record guards on purpose. | block |
@@ -120,7 +122,7 @@ Run by `hooks/guard-write.mjs`, order from `writeEvaluators` in `suite-evaluator
 | 2 | `evalRuntimeIntegrity` | runtime-integrity-guard.mjs | Blocks a write to `.claude/skills/eidolon/`, `.eidolon/policy-manifest.json`, `.eidolon/sessions/` or `.claude/eidolon-manifest.yaml`, and a Write or Edit whose existing target has more than one hard link (it may be another name for a record, a hook or an authority file). Then applies the hook-file check of `evalHookIntegrity` to the write: a Write or Edit under `hooks/`, `.git/hooks/` or any directory named `hooks` that holds a wired guard asks the controller and blocks a worker. A controller's Write or Edit outside the project root asks when the path has a protected shape (see the intro above). | block, ask |
 | 3 | `evalLane` | lanes.mjs | A worker's Write or Edit outside its `write` roots, or outside the project root (scratch under the OS temp directory or `/tmp/` excepted unless the project sits inside it, as in the Bash row), with the two always-allowed scratch roots (`.eidolon/scratch/` and the temp directory named for the project, as in the Bash row). | block |
 | 4 | `evalAppendOnlyRecord` | append-only-record-guard.mjs | A Write or Edit to a record (`docs/fixes/`, `docs/insights/`, `docs/decisions/`, root `DECISIONS.md`) whose result is not the existing bytes plus an append. A record that does not exist yet may be created. A result that cannot be validated blocks. | block |
-| 5 | `evalPersonaConduct` | persona-conduct-guard.mjs | Same check as in the Bash suite. | block, ask |
+| 5 | `evalPersonaConduct` | persona-conduct-guard.mjs | Same check as in the Bash suite, and the same worker seat-file rule for the file tools: a worker's Write or Edit of `.claude/active-persona.json` blocks, with or without a seat file. | block, ask |
 | 6 | `evalDrift` | drift-guard.mjs | Consecutive scaffold writes (`hooks/`, `.claude/`, `scripts/`, `.github/`, Dockerfile, Makefile, `.gitignore`, yaml, toml, ini, cfg, `*.config.js` and `*.config.ts`). Advises from a projected count of 6; blocks at 10 unless the policy manifest sets `workType` to `infrastructure` (then it only advises). Any other write resets the count. The count advances only after a successful write (PostToolUse). One leading `.claude/worktrees/NAME/` is stripped from the path before the test, so a write in a git worktree under that folder is judged by its path inside the worktree and a source file there resets the count. | advise, block |
 | 7 | `evalSettingsIntegrity` | settings-integrity-guard.mjs | A write to a `.claude/settings.json` or `.claude/settings.local.json` anywhere, inside or outside the project, whose result sets `disableAllHooks` to anything but false, drops a managed hook handler or deny rule, drops an existing handler or deny rule when no manifest lists the file, or cannot be validated. | block |
 
@@ -297,29 +299,46 @@ All three are advisory (they never block a tool call) and exit 0 on bad input.
 | Hook | Event | Behavior |
 |---|---|---|
 | subagent-start.mjs | SubagentStart | Hands the worker its lane (read and write roots), its two scratch roots, the Brief contract summary and its latest dispatch record from the log, as additional context. |
-| subagent-stop.mjs | SubagentStop | Appends one outcome row per firing to `.claude/.dispatch-log.jsonl`: the agent id and type, whether evidence was found, and whether this firing sent the worker back. Evidence is a backtick-quoted span, an `Evidence:` line with text (markdown emphasis or a list marker around the label is ignored), or a path under the project root that exists. A worker whose last message has none is sent back at most once, and the hook decides that from its own rows, not from the host flag alone: the event must carry an `agent_id`, `stop_hook_active` must not be true, the log must hold no earlier `sent_back` row for that worker, and the row just written must read back. The reason asks for the proof and then for the full report again, because only a worker's last message reaches the controller. On every other firing the hook writes nothing to stdout: on this event a block reason and an `additionalContext` note both go to the worker and keep it running, never to the controller, so the earlier note for the controller is gone (docs/fixes/FIX-2026-12-01-subagent-stop-loop.md). This proves the report names something real, not that the done-check passed. |
+| subagent-stop.mjs | SubagentStop | Appends one outcome row per firing to `.claude/.dispatch-log.jsonl`: the agent id and type, whether evidence was found, and whether this firing sent the worker back. Evidence is a backtick-quoted span, an `Evidence:` line with text (markdown emphasis or a list marker around the label is ignored), a path under the project root that exists, or a final message that is a JSON object, bare or in one code fence (the executor's build report is one), whose `evidence` field is a non-empty string or an array holding at least one non-empty string. Only that field counts in a JSON report: the executor's gate, review and fix reports have none, so one that names no path and no backtick span is sent back once. A worker whose last message has none is sent back at most once, and the hook decides that from its own rows, not from the host flag alone: the event must carry an `agent_id`, `stop_hook_active` must not be true, the log must hold no earlier `sent_back` row for that worker, and the row just written must read back. The reason asks for the proof and then for the full report again, because only a worker's last message reaches the controller. On every other firing the hook writes nothing to stdout: on this event a block reason and an `additionalContext` note both go to the worker and keep it running, never to the controller, so the earlier note for the controller is gone (docs/fixes/FIX-2026-12-01-subagent-stop-loop.md). This proves the report names something real, not that the done-check passed. |
 | post-tool-entry.mjs | PostToolUse (Write, Edit) | Advances the drift counter after a successful write, once per tool call id. On a bookkeeping failure it prints a system message and claims nothing. |
 
 ## The seated persona
 
-`persona-conduct-guard.mjs` reads the controller's seat from `.claude/active-persona.json` (or an actor-scoped
-state file under `.eidolon/sessions/`). The seat carries the persona id, title, anchors and two anti-behavior
-layers. The guard enforces only the anti-behaviors one tool call can reveal. Worker detection is `actorIdentity`
-in `operation.mjs`: an event with `agent_id` is a worker, and without one a transcript path under a `subagents`
-directory marks a worker.
+`persona-conduct-guard.mjs` reads the actor's own seat, an actor-scoped state file under `.eidolon/sessions/`, and
+when the actor has none it falls back to the shared seat the controller writes in `.claude/active-persona.json`.
+The seat carries the persona id, title, anchors and two anti-behavior layers. The guard enforces only the
+anti-behaviors one tool call can reveal. Worker detection is `actorIdentity` in `operation.mjs`: an event with
+`agent_id` is a worker, and without one a transcript path under a `subagents` directory marks a worker. The
+controller-only stop is about a worker holding the controller seat itself, so it reads only a worker's own seat. A
+worker that falls back to a shared controller-only seat is judged by that seat's declared lines like a worker under
+any other shared seat, so a main session seated as fable-conductor or the Expediter can still dispatch workers
+(docs/fixes/FIX-2026-12-01-controller-only-seat-blocked-workers.md).
 
 ```yaml
 # why: the seat is where the persona's own rules become checks; the rest are caught by closeout gates
 block:  (anti-behavior lines only when the seat declares them)
         no framework anchor on a seat that declares anti-behaviors (no anchor, no seat)
-        a dispatched worker under a controller-only seat: the persona id or the title names the Expediter, or the title
-        carries the tag [CONTROLLER-ONLY] (any letter case; the bare word controller is not a lock). The controller seat is retained
-        a worker editing the controller seat file
+        a dispatched worker whose own actor-scoped seat is controller-only: the persona id or the title names the
+        Expediter, or the title carries the tag [CONTROLLER-ONLY] (any letter case; the bare word controller is not a
+        lock). No seat is changed. A worker with no seat of its own under a shared controller-only seat is not
+        stopped by this line
+        a worker that changes the controller seat file, with or without a seat: a Write or Edit of
+        .claude/active-persona.json; or a shell command that writes, moves, deletes or links it, changes the .claude
+        folder (making the folder excepted), or writes or deletes a glob directly under that folder, as the parser reads
+        it; or, as a lexical net for what the parser cannot place (a redirection glued to a word, a trailing dot, input
+        piped into Remove-Item, a .NET call, curl -o, a cd alias), any command that names the seat file and is not one
+        plain read (cat, grep, Get-Content, git diff and the like, with no pipe or redirection). The net also blocks a
+        copy of the seat, a script that reads it and a commit message that names it; a script, a variable, a glob
+        outside .claude itself or a pipeline that selects the file without naming it (Get-ChildItem .claude |
+        Remove-Item) is not seen; a worker copying a file into .claude is blocked too
         unreadable or invalid seat state or anti-behavior schema
         disable-or-route-around-hook, rewrite-history-to-dodge-gate, ship-stub-as-done
 ask:    irreversible-without-safety-net (rm -rf, DROP TABLE, TRUNCATE TABLE, del /f, git push --force); the human's yes
         attests the backup, the rollback path and the post-op verify
 caught_elsewhere: skip-test-first, over-engineer, leave-failing-build (the engineering swarm closeout gate and the cold verifier)
+tools:  the anti-behavior lines read the command text of a shell call, Bash or PowerShell alike (both reach the
+        evaluators as Bash), and Write or Edit content for ship-stub-as-done. They are lexical: a spelling the
+        patterns do not list, such as Remove-Item -Recurse -Force, passes under either tool, for any actor
 ```
 
 ## Template hooks
@@ -331,7 +350,7 @@ project's own guard (references/hook-generation.md, "The native path").
 
 | Hook | Event | Behavior |
 |---|---|---|
-| starter-guard.mjs | PreToolUse (Bash, PowerShell; also Write and Edit when a rule reads file content), once a copy is wired | A standalone starting point for a project's own rules: Node built-ins only, no imports, not part of the managed pack. It tests a call against a `RULES` array (name, pattern, action, message, and optionally `on: 'content'`), top to bottom, and the first rule that matches answers. A rule reads the command text of a Bash or PowerShell call, or, with `on: 'content'`, the new text of a file edit (the `content` of a Write, the `new_string` of an Edit, each `new_string` of a MultiEdit); a content rule needs the matcher `Bash\|PowerShell\|Write\|Edit`. `block` writes the reason to stderr and exits 2. `ask` returns `permissionDecision` "ask" with the reason. `warn` lets the call run and writes the note twice, as `systemMessage` for the person and as `additionalContext` for Claude. An action it does not know blocks, so a typo cannot turn a block into silence. Malformed input, another tool or no matching rule exits 0 with nothing written. It is a lexical match on the command text and the new file text and nothing more. |
+| starter-guard.mjs | PreToolUse (Bash, PowerShell; also Write and Edit when a rule reads file content), once a copy is wired | A standalone starting point for a project's own rules: Node built-ins only, no imports, not part of the managed pack. It tests a call against a `RULES` array (name; a pattern, which is a RegExp, or a test, which is a function of the text; action; message; and optionally `on: 'content'`), top to bottom, and the first rule that matches answers. A rule reads the command text of a Bash or PowerShell call, or, with `on: 'content'`, the new text of a file edit (the `content` of a Write, the `new_string` of an Edit, each `new_string` of a MultiEdit); a content rule needs the matcher `Bash\|PowerShell\|Write\|Edit`. `block` writes the reason to stderr and exits 2. `ask` returns `permissionDecision` "ask" with the reason. `warn` lets the call run and writes the note twice, as `systemMessage` for the person and as `additionalContext` for Claude. An action it does not know blocks, so a typo cannot turn a block into silence. Malformed input, another tool or no matching rule exits 0 with nothing written. It is a lexical match on the command text and the new file text and nothing more. |
 | session-save.mjs | PreCompact | Saves a run-state note (HEAD, branch, recent commits, tree summary) to `.claude/.session-state` before context is trimmed. |
 | session-restore.mjs | SessionStart | Restores that note as context, framed as a hypothesis and flagged when stale. |
 | seat-surface.mjs | SessionStart | Surfaces the seated persona, its anchors and enforced anti-behaviors on every session source. |
@@ -374,9 +393,10 @@ them, so they hold when hooks are disabled. They match tool and command or path,
 denials on `**/.claude/skills/eidolon/**`, `**/.eidolon/policy-manifest.json`, `**/.eidolon/sessions/**` and
 `**/.claude/eidolon-manifest.yaml`: 24 in all. A default install writes none of them. This repository's own
 `.claude/settings.json` carries the 16 above as its permission rules. The policy manifest lists the 24 under
-`deny`, and it lists under `denyBefore` each of them that the settings file already held before the pack was
-wired, so `--unwire` takes out the rules the pack added and leaves those. A manifest written before 0.2 has no
-`denyBefore`, and there `--unwire` removes every listed rule.
+`deny`, and it lists under `denyBefore` each of them that the settings file already held when the pack was
+last wired (after a lost manifest and a fresh `--guards`, that is the whole floor), so `--unwire` takes out the
+rules the pack added and leaves those. A manifest written before 0.2 has no `denyBefore`, and there `--unwire`
+removes every listed rule and the preview says so in a note.
 
 A space before a trailing `*` enforces a word boundary, so `git push --force *` never matches
 `git push --force-with-lease`. Spellings a prefix rule cannot express (`git -C x filter-branch`,

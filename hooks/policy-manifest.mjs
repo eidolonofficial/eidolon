@@ -8,7 +8,7 @@ export const MANIFEST = '.eidolon/policy-manifest.json';
 const NO_MANIFEST = 'Managed installation has no policy manifest';
 // Shown with the no-manifest block only. The agent cannot run it (this block stops every shell call) and does not unwire its own guards.
 // The --replace hint: a managed install already holds the skill, and the installer refuses to write over it without that flag.
-const RECOVERY = ' This installation has no policy manifest. Recovery is a step for a person, in a terminal at the project root: run "node .claude/skills/eidolon/scripts/install.mjs --project . --guards" to wire it again (add "--replace" when the installer says the skill already exists), or the same command with "--unwire" in place of "--guards" to remove the wiring.';
+const RECOVERY = ' This installation has no policy manifest. Recovery is a step for a person, in a terminal at the project root: run "node .claude/skills/eidolon/scripts/install.mjs --project . --guards" to wire it again (add "--replace" when the installer says the skill already exists), or the same command with "--unwire" in place of "--guards" to remove the wiring. Wiring it again with --guards counts the deny rules already in .claude/settings.json as the person\'s own, so a later --unwire leaves them; --unwire without a policy manifest removes the hook handlers and leaves the deny rules alone.';
 export function stable(value) {
   if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
   if (value && typeof value === 'object') return '{' + Object.keys(value).filter(k=>value[k]!==undefined).sort().map(k => JSON.stringify(k)+':'+stable(value[k])).join(',') + '}';
@@ -26,7 +26,7 @@ export function manifestAt(root) {
   const seen=new Set();
   for(const entry of value.configurations){
     if(!entry||entry.path!=='.claude/settings.json'||seen.has(entry.path)||!Array.isArray(entry.handlers)||!entry.handlers.length||entry.handlers.length>128||!Array.isArray(entry.deny)||entry.deny.some(x=>typeof x!=='string'))throw Error('Invalid managed configuration');
-    // denyBefore (optional, written by scripts/install.mjs --guards): the floor rules the person had before the pack was wired, which --unwire leaves. Each one is a deny rule of this entry.
+    // denyBefore (written by scripts/install.mjs --guards since 0.2, even when empty; a manifest from before 0.2 has none): the floor rules already in the settings when the pack was last wired, which --unwire leaves. Each one is a deny rule of this entry.
     if(entry.denyBefore!==undefined&&(!Array.isArray(entry.denyBefore)||entry.denyBefore.some(x=>typeof x!=='string'||!entry.deny.includes(x))))throw Error('Invalid managed configuration');
     seen.add(entry.path);
     for(const key of entry.handlers){

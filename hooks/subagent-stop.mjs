@@ -11,11 +11,22 @@ import {policyRoot} from './operation.mjs';
 import {appendLog, readLog} from './dispatch-evaluators.mjs';
 
 // Evidence is a backtick-quoted command, an "Evidence:" line with text (markdown emphasis and list markers around the
-// label are ignored, so "**Evidence:** x" and "- Evidence: x" count), or a path that exists under the project root.
+// label are ignored, so "**Evidence:** x" and "- Evidence: x" count), a path that exists under the project root, or a
+// JSON object report with text in its evidence field.
 // ponytail: it proves the report names something real, not that the done-check passed; upgrade path is re-running the named command.
 const NAMED = /`[^`\n]+`|^[ \t]*(?:[-*>][ \t]+)?evidence[ \t]*:[ \t]*\S/im;
 const PATH = /[\w.-]+(?:[\/\\][\w.-]+)+/g;
-const hasEvidence = (message, root) => NAMED.test(message.replace(/[*_]+/g, '')) || (message.match(PATH) ?? []).some(p => {
+// A structured report (the executor's build report is one) is a final message that is a JSON object: its evidence field
+// counts when it is a non-empty string or an array holding one, since command output names no file and no backtick span.
+const text = v => typeof v === 'string' && v.trim() !== '';
+const jsonEvidence = message => {
+  try {
+    const report = JSON.parse(message.trim().replace(/^```[\w-]*[ \t]*\r?\n([^]*?)\r?\n?```$/, '$1')); // a report in one code fence counts too
+    const evidence = report !== null && typeof report === 'object' && !Array.isArray(report) ? report.evidence : undefined;
+    return text(evidence) || (Array.isArray(evidence) && evidence.some(text));
+  } catch { return false; }
+};
+const hasEvidence = (message, root) => jsonEvidence(message) || NAMED.test(message.replace(/[*_]+/g, '')) || (message.match(PATH) ?? []).some(p => {
   const file = resolve(root, p.replace(/[.-]+$/, '').replace(/\\/g, '/')), rel = relative(root, file);
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && existsSync(file);
 });

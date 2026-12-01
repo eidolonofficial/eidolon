@@ -268,5 +268,5 @@ test('R2 --help and the README state the installer guarantees', t => {
     ['aliases', /alias/i], ['whole marker lines', /whole (marker )?lines?/i], ['journal and receipt', /journal\.json/], ['no digest on refusal', /no digest/i], ['preview only', /preview only|nothing is written/i],
     ['the default wires no hooks', /no hooks/i], ['guards are opt-in', /--guards/], ['unwire', /--unwire/], ['dry run', /--dry-run/],
   ]) { assert.match(help, re, 'help: ' + label); assert.match(readme, re, 'README: ' + label); }
-  assert.match(readme, /Unverified: the Node 22 check runs before any syntax that an older Node would reject; settle by running the installer under Node 20\./);
+  assert.match(readme, /Known limit: the installer has not been tested on Node 20\./);
 });

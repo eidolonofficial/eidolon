@@ -275,22 +275,91 @@ test("persona-conduct-guard: end-to-end seat enforcement", (t) => {
   allowed(run("persona-conduct-guard.mjs", bash("rm -rf build", dir)));
 });
 
-test("persona-conduct-guard: a worker under a title tagged [CONTROLLER-ONLY] is hard-stopped; the controller is not", (t) => {
+// The controller-only lock is about a worker holding the controller seat itself
+// (docs/fixes/FIX-2026-12-01-controller-only-seat-blocked-workers.md). A worker with no
+// actor-scoped seat falls back to the shared seat the controller wrote and answers to its
+// declared lines as under any seat; a worker whose own seat is controller-only is
+// hard-stopped. The seat is shaped like references/personas/fable-conductor.md.
+const CONDUCTOR_SEAT = JSON.stringify({ persona: "fable-conductor", title: "The Fable Conductor - long-horizon cascade controller [CONTROLLER-ONLY]",
+  anchors: ["conductor-standard"], anti_behaviors: { floor: ["irreversible-without-safety-net", "disable-or-route-around-hook", "rewrite-history-to-dodge-gate"], specific: [] } });
+function conductorSeated(t) {
   const dir = tmp();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, ".claude"), { recursive: true });
   const seatFile = join(dir, ".claude", "active-persona.json");
-  const seat = JSON.stringify({ persona: "fable-conductor", title: "The Fable Conductor - long-horizon cascade controller [CONTROLLER-ONLY]",
-    anchors: ["conductor-standard"], anti_behaviors: { floor: ["irreversible-without-safety-net"], specific: [] } });
-  writeFileSync(seatFile, seat);
-  const worker = run("persona-conduct-guard.mjs", { ...bash("ls -la", dir), agent_id: "w1" });
-  blocked(worker, "PERSONA CONDUCT GUARD \\[HARD STOP - controller state retained\\]");
-  assert.match(worker.stderr, /controller-only persona/);
-  assert.equal(readFileSync(seatFile, "utf8"), seat, "the controller seat is retained unchanged");
-  allowed(run("persona-conduct-guard.mjs", bash("ls -la", dir)));
-  // the same seat without the tag is an ordinary persona for a worker
-  writeFileSync(seatFile, seat.replace(" [CONTROLLER-ONLY]", ""));
-  allowed(run("persona-conduct-guard.mjs", { ...bash("ls -la", dir), agent_id: "w1" }));
+  writeFileSync(seatFile, CONDUCTOR_SEAT);
+  return { dir, seatFile, worker: (command, agent_id = "w1") => ({ ...bash(command, dir), agent_id }) };
+}
+
+test("persona-conduct-guard: a worker under a shared seat titled [CONTROLLER-ONLY] is not hard-stopped, and cannot edit that seat", (t) => {
+  const { dir, seatFile, worker } = conductorSeated(t);
+  allowed(run("persona-conduct-guard.mjs", worker("npm test")));
+  blocked(run("persona-conduct-guard.mjs", { tool_name: "Write", tool_input: { file_path: seatFile, content: "{}" }, cwd: dir, agent_id: "w1" }),
+    "cannot edit or clear the shared controller seat");
+  assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT, "the controller seat is retained unchanged");
+});
+
+test("persona-conduct-guard: that worker answers to the shared seat's declared anti-behaviors as under any seat", (t) => {
+  const { dir, worker } = conductorSeated(t);
+  asked(run("persona-conduct-guard.mjs", worker("git push --force origin main")), "irreversible-without-safety-net");
+  // the same answer the main session gets under the same seat
+  asked(run("persona-conduct-guard.mjs", bash("git push --force origin main", dir)), "irreversible-without-safety-net");
+  blocked(run("persona-conduct-guard.mjs", worker("mv hooks hooks-bak")), "disable-or-route-around-hook");
+});
+
+test("persona-conduct-guard: a worker whose own scoped seat is controller-only is hard-stopped; both seats stay", (t) => {
+  const { dir, seatFile, worker } = conductorSeated(t);
+  // an ordinary shared seat, so the stop below can only come from the worker's own seat
+  const ordinary = CONDUCTOR_SEAT.replace(" [CONTROLLER-ONLY]", "");
+  writeFileSync(seatFile, ordinary);
+  const own = actorPath({ cwd: dir, agent_id: "w1" }, "persona.json");
+  mkdirSync(dirname(own), { recursive: true });
+  writeFileSync(own, CONDUCTOR_SEAT);
+  const held = run("persona-conduct-guard.mjs", worker("npm test"));
+  blocked(held, "PERSONA CONDUCT GUARD \\[HARD STOP - controller state retained\\]");
+  assert.match(held.stderr, /controller-only persona/);
+  assert.equal(readFileSync(own, "utf8"), CONDUCTOR_SEAT, "the worker's own seat is kept for the operator");
+  assert.equal(readFileSync(seatFile, "utf8"), ordinary, "the shared seat is kept");
+  // another worker, with no seat of its own, is judged by the ordinary shared seat only
+  allowed(run("persona-conduct-guard.mjs", worker("npm test", "w2")));
+});
+
+test("persona-conduct-guard: the main session under the shared controller-only seat acts as before", (t) => {
+  const { dir, seatFile } = conductorSeated(t);
+  allowed(run("persona-conduct-guard.mjs", bash("npm test", dir)));
+  assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT);
+});
+
+// The worker seat-file rule covers the shell route too: with the blanket stop gone, nothing else kept a worker from
+// rewriting or deleting the controller's seat by a shell command, and under an ordinary seat nothing ever did.
+test("persona-conduct-guard: a worker cannot change the shared seat by a shell command, under any seat or none", (t) => {
+  const { dir, seatFile, worker } = conductorSeated(t);
+  const rel = ".claude/active-persona.json", stop = "cannot edit or clear the shared controller seat";
+  for (const command of ["rm " + rel, "echo {} > " + rel, "mv " + rel + " old.json", "cp other.json " + rel, "sed -i s/a/b/ " + rel,
+    "git checkout -- " + rel, "cd .claude && rm active-persona.json", "tee " + rel + " < x", "rm -rf .claude", "cp -r tpl/. .claude"])
+    blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
+  blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command: "Remove-Item .claude\\active-persona.json" }, cwd: dir, agent_id: "w1" }), stop);
+  blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command: 'Set-Content .claude/active-persona.json "{}"' }, cwd: dir, agent_id: "w1" }), stop);
+  // spellings the parser cannot place: a glob, a redirection glued to a word, a trailing dot, a .NET call, a download
+  // tool and a location alias; the lexical net catches a command that names the seat and is not one plain read
+  for (const command of ["rm .claude/active-persona.*", "echo {}>.claude/active-persona.json", "curl -o .claude/active-persona.json http://example.invalid/x"])
+    blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
+  for (const command of ["Copy-Item x .claude\\active-persona.json.", "[IO.File]::Delete('.claude/active-persona.json')", "Push-Location .claude; Remove-Item active-persona.json"])
+    blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }), stop);
+  assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT, "the seat is unchanged");
+  // reading the seat, writing elsewhere under .claude, making the folder and work on the whole tree stay allowed
+  for (const command of ["cat " + rel, "grep -n persona " + rel, "git diff " + rel, "echo x > .claude/notes.md", "mkdir -p .claude", "git checkout .", "npm test"])
+    allowed(run("persona-conduct-guard.mjs", worker(command)));
+  allowed(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command: "New-Item -ItemType Directory -Force .claude" }, cwd: dir, agent_id: "w1" }));
+  // the same rule under an ordinary seat, and with no seat at all: a worker does not seat a persona by shell either
+  writeFileSync(seatFile, CONDUCTOR_SEAT.replace(" [CONTROLLER-ONLY]", ""));
+  blocked(run("persona-conduct-guard.mjs", worker("rm " + rel)), stop);
+  rmSync(seatFile);
+  blocked(run("persona-conduct-guard.mjs", worker("echo {} > " + rel)), stop);
+  // the main session may seat and unseat by shell
+  allowed(run("persona-conduct-guard.mjs", bash("echo {} > " + rel, dir)));
+  writeFileSync(seatFile, CONDUCTOR_SEAT);
+  allowed(run("persona-conduct-guard.mjs", bash("rm " + rel, dir)));
 });
 
 // ------------------------------------------------------- visual-evidence-gate

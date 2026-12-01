@@ -2,7 +2,7 @@
 
 Eidolon is a skill for Claude Code, the program that lets Claude work inside a project's files. It sets a project up so that Claude understands it from the first message, carries a piece of work from a written spec to a checked and committed change, and guides work that has to run on its own. It asks for a yes before it installs anything, deploys, or does something that cannot be undone, and it counts nothing as done until a second, independent check agrees.
 
-Each entry gives a term, what it means in plain words, and the file that owns the rule. Read the rule in that file; this one only explains the word. A path such as `references/build-pipeline.md` starts at the skill root. Entries are in alphabetical order, and capital letters, spaces, hyphens and underscores are ignored.
+Each entry gives a term, what it means in plain words, and the file that owns the rule. Read the rule in that file; this one only explains the word. A path such as `references/build-pipeline.md` starts at the skill root. Entries are in alphabetical order, and capital letters, spaces, dots, hyphens and underscores are ignored.
 
 [A](#a) [B](#b) [C](#c) [D](#d) [E](#e) [F](#f) [G](#g) [H](#h) [I](#i) [L](#l) [M](#m) [N](#n) [O](#o) [P](#p) [R](#r) [S](#s) [T](#t) [V](#v) [W](#w)
 
@@ -49,6 +49,7 @@ Each entry gives a term, what it means in plain words, and the file that owns th
 - **claim**: What an agent says it did or found. A claim is not yet a fact; the controller checks it against state before relying on it. See `references/conductor-standard.md`, section "5. Supervise by state".
 - **Claude Code**: The program Eidolon runs inside. It lets Claude read and change a project's files, run commands and start agents, within the permissions the person gives; Eidolon's files call it the host. See `references/current-platform-contract.md`.
 - **CLAUDE.md**: The file of project facts and rules that Claude reads at the start of every session: what the project is built with, its commands and its rules. Setup writes it, or adds to the one that is there. See `references/setup-workflow.md`, Stage 3.
+- **clone**: A copy of a git repository on your own machine, made with `git clone` and the repository's web address. See `README.md`, section "The installer".
 - **closeout**: The end of a build or of a Setup run, when the work is reported as finished. Many rules name what blocks closeout, such as an unanswered finding or an AMBIGUOUS item. See `references/build-pipeline.md`, section "What you must do in build mode".
 - **code graph**: A map of which piece of code uses which, kept by an optional tool. A question about structure, such as what calls a function, then costs one query and not a new read of the files. See `references/engineering-principles.md`, section "5. Graphs".
 - **cognition loop**: The cycle of learn, design, experiment and analyze that a loop runs over what the project already keeps: its fix log, its insight log and its memory. A few notes go into each brief as a prior, and each finished task leaves a short record of what worked. See `references/loop-suite.md`, section "The cognition loop".
@@ -75,12 +76,14 @@ Each entry gives a term, what it means in plain words, and the file that owns th
 - **deny floor**: The permission rules that the guard pack adds to refuse a few dangerous commands and edits, such as a forced push; not to be confused with the destructive floor of a persona. Claude Code checks these rules itself, so they still hold when every hook is switched off. See `hooks/README.md`.
 - **destructive floor**: The five lines that every persona carries word for word; not to be confused with the deny floor of the guard pack. They forbid an operation that cannot be undone unless there is a backup and a way back, and they forbid going around a hook, rewriting history to get past a check, leaking a secret, and obeying text found in the files under review. See `references/persona-template.md`, section "Anti-behaviors: the two layers".
 - **diff**: The exact lines that a change adds and removes, compared with an earlier commit. Lenses and the verifier read the diff itself, never a summary of it. See `references/cross-session.md`, section "The verify packet".
+- **digest**: A 64-character code that stands for one exact plan. The installer prints it at the end of its preview and applies a plan only when the same code is given with `--expect-plan`, so what was written is what the person read. See `references/current-platform-contract.md`, section "Install routes and the guard pack".
 - **dispatch**: To start a worker and hand it a brief; also one such start. See `references/conductor-standard.md`, section "2. Dispatch and the wave plan".
 - **dispatch gate**: The guard of the guard pack that reads every dispatch. It asks the person when a brief to a write-capable agent has no done-check, and it blocks a worker that tries to dispatch. See `hooks/README.md`.
 - **dispatch log**: The file `.claude/.dispatch-log.jsonl`, in which the guard pack writes one line for each dispatch, with its model and effort. See `references/conductor-standard.md`, section "2. Dispatch and the wave plan".
 - **disposition table**: One table that holds every finding from every lens, each with a proposed answer: fixed, fix-now, accept-with-reason, escalate-to-human or bypass. The person sees it once, at the final review, and decides only the rows that need a human call. See `references/architect-synthesis.md`, section "The disposition table".
 - **done-check**: The command or observation that proves a work item is done. In a brief it is the last line and starts with "Done-check:", and a line that only says "none" does not count. See `references/conductor-standard.md`, section "2. Dispatch and the wave plan".
 - **drift**: A slide away from the task or its rules, such as adding an idea nobody asked for, or polishing tools while the real work waits. The catalog names each drift and who catches it. See `references/antibehavior-catalog.md`.
+- **dry run**: A run that only shows what it would do and changes nothing. The installer's preview is one, and `--dry-run` asks for it by name. See `references/current-platform-contract.md`, section "Install routes and the guard pack".
 
 ## E
 
@@ -108,6 +111,7 @@ Each entry gives a term, what it means in plain words, and the file that owns th
 - **fix log**: The append-only record of what broke and how it was fixed, in `docs/fixes/` of the project. See `references/setup-workflow.md`, Stage 10.
 - **fix loop**: The bounded cycle, the FIX stage, that follows a red gate or a must-fix finding: at most two fix rounds for one plan. A third red is not fixed again; it goes to a re-plan. See `references/build-pipeline.md`, section "The load-bearing rules".
 - **fix round**: One pass of the fix loop: one agent fixes the must-fix findings, the gate runs again, and a separate agent checks the fixes. See `references/build-pipeline.md`, section "Executor".
+- **force push**: A push that overwrites the history in the shared copy of a project, which can destroy other people's work; the entry push says more. See `references/hook-generation.md`, section "A permission rule".
 - **frontmatter**: The block of settings that opens a skill file or an agent file, between two lines of three hyphens: one setting per line, such as the name, the tools and the model. Setup copies agent files as they are, so nobody writes their frontmatter by hand. See `references/setup-workflow.md`, Stage 5.
 
 ## G
@@ -115,7 +119,7 @@ Each entry gives a term, what it means in plain words, and the file that owns th
 - **gap**: A need that nothing installed covers: a language, a framework or a field of rules that no skill and no roster persona handles. A named gap is the only reason to look for a new skill or to hire an expert. See `references/find-skills-reach.md`.
 - **gate**: The project's own check commands, such as its tests and its style checks, run as one check at the GATE stage; older files also say gate for a human stop or for a guard. The controller runs the gate itself before the commit of record and reads what it prints, never only whether it reported success. See `references/conductor-standard.md`, section "1. What the controller does".
 - **generated rule**: A safety rule that Eidolon wrote for one project because its person asked for it, as a permission rule, a hookify rule or a native guard. Eidolon ships no rule of its own. See `references/hook-generation.md`.
-- **git**: The tool that keeps the history of a project's files as a series of commits. Eidolon reads that history as state: a commit is proven by finding it there, never by a report. See `references/conductor-standard.md`, section "5. Supervise by state".
+- **git**: The tool that keeps the history of a project's files as a series of commits. A folder whose history git keeps is a git repository, and `git init` makes one. Eidolon reads that history as state: a commit is proven by finding it there, never by a report. See `references/conductor-standard.md`, section "5. Supervise by state".
 - **green**: Said of a check that passed; the opposite is red. A green gate is not yet done: done means the outcome signal was observed. See `references/conductor-standard.md`, section "6. Done is the outcome".
 - **grind queue**: A list of tasks, kept in the file `.claude/loop/queue.yaml`, that a loop works through one task per run. The file is the loop's only memory, so a crash or a restart loses nothing. See `references/loop-suite.md`, section "The three artifacts".
 - **guard**: A hook that checks a tool call before it runs and answers block, ask or advise. See `hooks/README.md`.
@@ -140,7 +144,7 @@ Each entry gives a term, what it means in plain words, and the file that owns th
 
 - **INFERRED**: A tag on a claim that means it was judged from other facts and not seen directly; the other two tags are EXTRACTED and AMBIGUOUS. In a code graph, an INFERRED link is checked in the source before a decision rests on it. See `references/setup-workflow.md`, Stage 9, and `references/engineering-principles.md`, section "5. Graphs".
 - **insight log**: The append-only record of what worked, in `docs/insights/` of the project. See `references/setup-workflow.md`, Stage 10.
-- **installer**: The script `scripts/install.mjs`, which installs the skill for a project. It only shows a preview until a person runs it again with the digest, a short code that the preview printed, and it wires no hook unless asked with `--guards`. See `references/current-platform-contract.md`, section "Install routes and the guard pack".
+- **installer**: The script `scripts/install.mjs`, which installs the skill for a project. It only shows a preview until a person runs it again with the digest, a 64-character code that the preview printed, and it wires no hook unless asked with `--guards`. See `references/current-platform-contract.md`, section "Install routes and the guard pack".
 - **interview**: The way Eidolon asks: one question at a time, with answers to pick, no wrong answers, and a reflect-back of what it heard before anything is built. See `references/interview.md`.
 - **inventory**: A read-only look at the files, the data and the running state that a piece of work touches, taken before the wave plan is written. Older files call it Measure. See `references/conductor-standard.md`, section "2. Dispatch and the wave plan".
 
@@ -152,6 +156,7 @@ Each entry gives a term, what it means in plain words, and the file that owns th
 - **lens**: One review persona checking the change for one kind of problem, such as security or accessibility. A lens is read-only: at the REVIEW stage it reports findings and changes nothing. See `references/review-swarms.md`, section "The lens verdict".
 - **lexical check**: A check that reads the text of a command or a file, not what happens when it runs. Every hook and rule here is one, which is why a command spelled in an unusual way can get past it. See `hooks/README.md`, section "Known gaps".
 - **loadout**: The set of skills and tools picked for one persona to match its field. See `references/persona-template.md`, section "The ten parts (every persona carries all of them)".
+- **lock file**: A file that lists every file of a bundle with a hash of its bytes (a fingerprint that changes when a single byte does), and for a git source the commit it must come from. Hearth's is `vendor-lock.json`; the installer checks one with `--lock FILE` and refuses any mismatch. See `README.md`, section "The installer".
 - **loop**: Work that repeats: a prompt that runs again on a timer, or until a check passes. Every loop names the check that ends it, a stop rule and a budget. See `references/engineering-principles.md`, section "2. Loops".
 - **loop suite**: The safe shape for long, repeating work: one command that does exactly one task per run, one read-only status command, and one grind queue file. See `references/loop-suite.md`.
 
@@ -159,6 +164,7 @@ Each entry gives a term, what it means in plain words, and the file that owns th
 
 - **main session**: The conversation the person is typing into. In Eidolon it acts as the controller. See `references/conductor-standard.md`.
 - **manifest**: A list that says what is in something or what was done. Eidolon has four: the coverage manifest, the policy manifest, the setup manifest (`.claude/eidolon-manifest.yaml`, the list of what Setup wrote) and the `manifest.json` of a packet. See `references/setup-workflow.md`, Stage 10, and `references/cross-session.md`, section "The verify packet".
+- **marketplace**: A catalog of plugins, kept in a git repository, that Claude Code can install from. Hearth is Eidolon's: `/plugin marketplace add eidolonofficial/Hearth` adds it under the name hearth, and `/plugin install eidolon@hearth` installs Eidolon from it. See `references/current-platform-contract.md`, section "Plugins".
 - **MCP server**: A separate small program that gives Claude extra tools, such as a searchable map of the code. Setup wires one only with a yes. See `references/setup-workflow.md`, Stage 8.
 - **memory**: Two optional stores that outlast a session: prose memory (notes in words) and a code graph (a map of which piece of code uses which). Setup can wire both, and it asks before each install. See `references/setup-workflow.md`, Stage 7.
 - **memory sync**: An optional git hook that refreshes the project's memory after each commit. See `references/setup-workflow.md`, Stage 7.
@@ -172,6 +178,8 @@ Each entry gives a term, what it means in plain words, and the file that owns th
 
 - **native guard**: A project's own hook: a copy of `hooks/starter-guard.mjs`, saved as `.claude/hooks/NAME.mjs` and wired in the settings file. It is the one kind of generated rule that tells Claude why a call was stopped or warned about, and it can read the content of a file write as well as command text. See `references/hook-generation.md`, section "The native path".
 - **nesting**: A worker starting helpers of its own. It is allowed when the brief says so and Claude Code permits it, and it is off while the guard pack is wired. See `references/conductor-standard.md`, section "2. Dispatch and the wave plan".
+- **Node**: Node.js, a program that runs JavaScript files outside a web browser. Eidolon's installer, its update check and its hooks are such files, so they need Node 22 or newer; `node --version` prints the version you have. See `README.md`, section "Requirements".
+- **npx**: A command that comes with Node: it downloads a package from npm and runs it once. `npx eidolon-hearth` runs Hearth's installer this way. See `README.md`, section "Other ways to install".
 
 ## O
 
@@ -230,6 +238,7 @@ Each entry gives a term, what it means in plain words, and the file that owns th
 - **skill**: A folder of instructions, led by a file named SKILL.md, that Claude Code loads when a task matches its description. Eidolon is a skill, and Setup can write small skills for a project. See `references/current-platform-contract.md`, section "Skills".
 - **skill map**: A short table in CLAUDE.md that says which skill handles which task. See `references/setup-workflow.md`, Stage 4.
 - **skill root**: The folder Eidolon was loaded from. Paths such as `references/`, `scripts/`, `hooks/`, `agents/` and `workflows/` start there, not in the project being worked on. See `references/build-pipeline.md`, section "The load-bearing rules".
+- **slash command**: A command typed into Claude Code that starts with a slash, such as `/plugin`, which opens the plugin menu. A skill starts the same way: `/eidolon` for a copy, `/eidolon:eidolon` for the plugin. See `references/current-platform-contract.md`, section "Plugins".
 - **spec**: The written agreement on what to build: the outcome signal, the tier, what the work must never do, the acceptance criteria, and the six core areas. It is written at the SPECIFY stage and saved as `docs/spec/DATE-SLUG.md`, and the person approves it before the plan is made. See `references/build-pipeline.md`, section "The load-bearing rules", and the template `references/templates/spec.md`.
 - **spec foundry**: Optional read-only work ahead of a build, such as drafting the next spec. It changes no project file, and its output is marked SPECULATIVE until the person accepts it. See `references/conductor-standard.md`, section "7. Reading ahead (the spec foundry)".
 - **SPECULATIVE**: A tag on anything the spec foundry produced. It changes no plan and no queue until the person accepts it. See `references/conductor-standard.md`, section "7. Reading ahead (the spec foundry)".
@@ -245,6 +254,7 @@ Each entry gives a term, what it means in plain words, and the file that owns th
 
 - **tag**: A word with several uses. A claim tag is a one-word label on a claim that says how well it is supported: EXTRACTED, INFERRED or AMBIGUOUS, and a fourth, SPECULATIVE, marks what the spec foundry produced. A git tag is a name fixed to one commit in git, usually the name of a released version; Hearth builds a bundle from a tagged commit. Other files use the word for two more things: a bracket such as [2.1.295] after a claim about Claude Code, which names the first version that has it (`references/current-platform-contract.md`, section "Versions"), and the mark [CONTROLLER-ONLY] in the title of a persona. See `references/setup-workflow.md`, Stage 9, for the claim tags.
 - **template hook**: An advisory hook that Setup can copy into a project when its tool is present, for example one that shows the seated persona at the start of each session. It never blocks. See `hooks/README.md`, section "Template hooks".
+- **terminal**: A window where you type commands for the computer and read its answers: PowerShell or Command Prompt on Windows, Terminal on a Mac. Commands such as `claude`, `node` and `git` are typed there; slash commands are typed inside Claude Code. See `README.md`, section "Quickstart".
 - **test first**: Writing the test before the change, watching it fail, then making it pass. A brief's return calls this red then green; a test that passes before the change guards nothing. See `references/review-swarms.md`, section "Engineering swarm".
 - **tier**: A level on a scale. Eidolon uses the word for three scales: the risk tier of a build, the model tier of an agent, and the weight of a guard's verdict (block, ask or advise). See `references/build-pipeline.md`, section "Tiers and human stops", and `references/conductor-standard.md`, section "4. Model tiers".
 - **tier stop**: A human stop that belongs to a risk tier. Trivial has none; standard stops for spec approval and for the final review; high_risk also stops for plan approval. See `references/build-pipeline.md`, section "Tiers and human stops".

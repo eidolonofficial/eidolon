@@ -91,8 +91,8 @@ export function runHook(fn, {enforcement = true} = {}) {
 }
 
 // Hard block: the reason goes to stderr, exit 2. Claude sees it and retries.
-// The tag is the bracketed disposition; persona-conduct's Expediter lock uses
-// "HARD STOP - seat cleared", everything else the default.
+// The tag is the bracketed disposition; persona-conduct's controller-only lock uses
+// "HARD STOP - controller state retained", everything else the default.
 export function block(label, why, tag = "BLOCKED - fix and retry") {
   process.stderr.write(label + " [" + tag + "]: " + why + "\n");
   process.exit(2);

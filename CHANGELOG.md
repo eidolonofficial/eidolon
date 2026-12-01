@@ -34,11 +34,38 @@ before launch, human stops only at the edges, findings in one table, no fixed le
 model-version premises. `references/current-platform-contract.md` carries a minimum version
 per claim.
 
-Fixed (each with a record in `docs/fixes/`): the SubagentStop hook kept finished workers
-running without end; the drift guard counted every write in a git worktree as scaffold; the
-update check compared two different version streams. Also: the model-tier check advises
-instead of asking, eight ordinary words left the sensitive-dispatch list, and a
-`[CONTROLLER-ONLY]` title is a controller-only seat.
+Fixed (each with a record in `docs/fixes/`):
+- the SubagentStop hook kept finished workers running without end; it also counts a JSON
+  report, bare or in one code fence, with text in its `evidence` field as evidence;
+- the drift guard counted every write in a git worktree as scaffold;
+- the update check compared two different version streams;
+- the controller-only lock stopped every worker of a main session seated as fable-conductor
+  or the Expediter. A `[CONTROLLER-ONLY]` title is a controller-only seat, and the lock now
+  stops a worker only when that seat is the worker's own: a worker that inherits the shared
+  seat answers to its declared anti-behaviors, and its change to the shared seat file blocks
+  whether it comes by Write, Edit or a shell command. For a worker under a shared Expediter
+  seat this loosens 0.1, which stopped it; the decision record's addendum lists it;
+- `--unwire` on an install wired before 0.2 now says that a deny rule of yours identical to a
+  pack rule goes too, and its note after a lost manifest no longer claims the rules were yours
+  before the pack; `--lock` with `--unwire` is refused, a missing project folder is named, a
+  nothing-wired `--unwire --yes` writes nothing and exits 0, and the digest and work-type
+  messages say more;
+- `scripts/verify-packet.mjs` wrote a packet for `--help` and for a missing spec;
+- the executor's fix checker kept a run red on a note or a should-fix, and a lens whose text
+  said "authored" got the security effort;
+- the starter guard's force-push rule reads each simple command and the text inside quotes,
+  so it catches `&>` redirections, quoted separators and flags, `--mirror`, and a push behind a
+  wrapper, a keyword, a group or a PowerShell block, and no longer blocks a commit message that
+  mentions push;
+- a fix-now finding that added behavior without a spec change, and an install line that gave
+  a terminal-only flag as a slash command.
+Also: the model-tier check advises instead of asking, and eight ordinary words left the
+sensitive-dispatch list.
+
+The README is rewritten for a first-time reader: what to install first and how to check it,
+how to open the project in a terminal, what Eidolon installs today against what this
+repository describes, where the installer lives and the full apply command, update and
+uninstall steps, and where the self-tests run.
 
 Gates: the hooks README check reads the installer's `--guards` plan and lists every test
 skip; selfcheck also checks the agent roster and dash-checks the root documents, every

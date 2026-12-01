@@ -24,11 +24,11 @@
 // block via stderr + exit 2.
 
 import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
-import {confinedPath} from './confined-path.mjs';
+import { join, resolve } from "node:path";
+import {confinedPath, canonicalPath} from './confined-path.mjs';
 import {actorIdentity, actorPath, policyRoot, boundedRead} from "./operation.mjs";
 import { runHook, touchesHookSuite, emitVerdict, withoutMessage } from "./lib.mjs";
-import { tolerant } from "./shell-operation.mjs";
+import { tolerant, shellPathFacts } from "./shell-operation.mjs";
 
 const CODE = /\.(mjs|cjs|js|jsx|ts|tsx|py|go|rs|java|rb|php|c|cc|cpp|h|hpp|cs|kt|swift)$/i;
 
@@ -92,9 +92,10 @@ export function hasAnchor(seat) {
 
 // The Expediter is the CONTROLLER'S persona: the orchestrating session that defines
 // done-criteria, measures before dispatch, and holds sole authority over hooks and
-// loops. It is locked to the main session by design. A dispatched subagent that seats
-// or claims the Expediter has stepped outside its mandate (a worker conducting the
-// orchestra), so the guard hard-stops the action without changing another actor's seat.
+// loops. It is locked to the main session by design. A dispatched worker whose own
+// seat is the Expediter has stepped outside its mandate (a worker conducting the
+// orchestra), so the guard hard-stops the action without changing any actor's seat.
+// A worker that only inherits the shared seat the controller holds is not that worker.
 // True when the seated persona identifies as the Expediter under any plain spelling, or when its title carries the
 // [CONTROLLER-ONLY] tag a controller persona declares itself with (references/personas/fable-conductor.md). Only the
 // bracketed tag counts: the bare word "controller" in a title is not a lock.
@@ -115,20 +116,43 @@ function isSeatRepair(toolName, toolInput) {
   return SEAT_PATH.test(tgt);
 }
 
+// The shell route to the same file: a command that writes, moves, deletes or links the shared seat file, changes the
+// .claude folder that holds it (making the folder excepted), or deletes or writes a glob directly under it. A PowerShell
+// call reaches the evaluators as Bash with a shell language. Windows drops a trailing dot or space from a name.
+const PLAIN_READ = /^\s*(?:cat|type|head|tail|grep|rg|jq|gc|Get-Content|Test-Path|Select-String|git\s+(?:diff|log|show|status|blame))\s[^;&|<>`$()\n]*$/i;
+function shellChangesSeat(j, root) {
+  if (j.tool_name !== "Bash") return false;
+  const fold = (p) => (process.platform === "win32" ? p.toLowerCase().replace(/[. ]+$/, "") : p);
+  const command = String(j.tool_input?.command ?? "");
+  const seat = fold(canonicalPath(resolve(root, ".claude/active-persona.json"))), claude = fold(canonicalPath(resolve(root, ".claude")));
+  const facts = tolerant((e) => shellPathFacts(command, e.cwd || root, root, e.shell_language, true))(j) || [];
+  if (facts.some((f) => f.op && (
+    (f.path && (fold(f.path) === seat || (fold(f.path) === claude && !/^(?:mkdir|md|new-item|ni)$/i.test(f.verb || "")))) ||
+    (f.kind === "glob" && f.prefix && fold(f.prefix) === claude)))) return true;
+  // shortcut: a lexical net for what the parser cannot place (a > glued to a word, input piped into Remove-Item, a .NET
+  // call, curl -o, a cd alias): a worker's command that names the seat file and is not one plain read. It also blocks a
+  // copy of the seat, a script that reads it and a message that names it; upgrade path is the parser in shell-operation.mjs
+  return /active-persona/i.test(command) && !PLAIN_READ.test(command);
+}
+
 // Decide what to do for a seated persona and a proposed action.
 //   null              -> allow (exit 0)
-//   { kind: "subagent-expediter" }              -> block: a subagent is seated as a controller-only persona (the Expediter, or a [CONTROLLER-ONLY] title)
+//   { kind: "subagent-expediter" }              -> block: a worker's own seat is a controller-only persona (the Expediter, or a [CONTROLLER-ONLY] title)
 //   { kind: "no-anchor" }                       -> block: seat has teeth but no anchor
 //   { kind: "anti-behavior", behavior, hit }    -> block: action crosses a declared anti-behavior
-// The Expediter lock runs FIRST and unconditionally: it does not require declared
-// anti-behaviors (a bare expediter seat is still a violation in a subagent), and it is
-// deliberately checked BEFORE the seat-repair carve-out, so a subagent cannot use the
-// repair allowance to keep operating under the seat it is forbidden to hold.
+// The controller-only lock is about a worker holding the controller seat itself, so it
+// applies to a worker (ctx.isSubagent) whose OWN seat it is. ctx.ownSeat false says the
+// seat is the shared one the controller wrote, which a worker with no actor-scoped seat
+// falls back to: that worker is judged by the seat's declared lines below, as under any
+// other seat. A caller that passes only { isSubagent: true } gets the lock. When the lock
+// applies it runs FIRST: it does not require declared anti-behaviors (a bare expediter
+// seat is still a violation), and it is checked BEFORE the seat-repair carve-out, so a
+// worker cannot use the repair allowance to keep operating under a seat it may not hold.
 // After that, the guard acts only when a persona with teeth is seated. The anchor gate
 // runs before the detectors: an ungrounded persona does not get to act at all,
 // regardless of the specific action (no anchor, no seat).
 export function evaluateSeat(seat, toolName, toolInput, ctx = {}) {
-  if (ctx.isSubagent && isExpediterSeat(seat)) return { kind: "subagent-expediter" };
+  if (ctx.isSubagent && ctx.ownSeat !== false && isExpediterSeat(seat)) return { kind: "subagent-expediter" };
   const ab = (seat && seat.anti_behaviors) || {};
   if (!seat || Array.isArray(seat) || typeof seat !== 'object' ||
       !ab || Array.isArray(ab) || typeof ab !== 'object' ||
@@ -153,9 +177,10 @@ export function evaluateSeat(seat, toolName, toolInput, ctx = {}) {
 // hooks/guard-write.mjs) and the standalone entry share one behavior.
 export function evalPersonaConduct(j) {
   const cwd = policyRoot(j), identity = actorIdentity(j);
-  if(identity.worker && isSeatRepair(j.tool_name,j.tool_input||{}))return {kind:'block',label:'PERSONA CONDUCT GUARD',why:'A worker cannot edit or clear the shared controller seat. Return the repair to the controller; no state was changed.'};
+  if(identity.worker && (isSeatRepair(j.tool_name,j.tool_input||{}) || shellChangesSeat(j,cwd)))return {kind:'block',label:'PERSONA CONDUCT GUARD',why:'A worker cannot edit or clear the shared controller seat. Return the repair to the controller; no state was changed.'};
   const scoped = actorPath(j, 'persona.json');
-  const seatFile = existsSync(scoped) ? scoped : confinedPath(cwd,cwd,'.claude/active-persona.json');
+  const ownSeat = existsSync(scoped); // false: no seat of this actor's own, so the shared seat applies
+  const seatFile = ownSeat ? scoped : confinedPath(cwd,cwd,'.claude/active-persona.json');
   if (!existsSync(seatFile)) return null;
   let seat;
   try { seat = JSON.parse(boundedRead(seatFile, 65536).toString('utf8')); }
@@ -171,13 +196,13 @@ export function evalPersonaConduct(j) {
   // harness that omits the field never bricks normal work.
   const isSubagent = identity.worker;
 
-  const verdict = evaluateSeat(seat, name, ti, { isSubagent, event: j });
+  const verdict = evaluateSeat(seat, name, ti, { isSubagent, ownSeat, event: j });
   if (!verdict) return null;
 
   if (verdict.kind === 'invalid-state') return {kind:'block',label:'PERSONA CONDUCT GUARD',why:'Persona anti-behavior schema is invalid; operation blocked. No state was changed.'};
   if (verdict.kind === 'subagent-expediter') {
     return {kind:'block',label:'PERSONA CONDUCT GUARD',tag:'HARD STOP - controller state retained',why:
-      'A dispatched worker cannot act under a controller-only persona (the Expediter, or a title tagged [CONTROLLER-ONLY]). The shared controller seat was retained unchanged. Use a separately scoped, grounded worker persona through the reviewed dispatch pipeline.'};
+      'A dispatched worker cannot act under a controller-only persona (the Expediter, or a title tagged [CONTROLLER-ONLY]) seated as its own. No seat was changed. Use a separately scoped, grounded worker persona through the reviewed dispatch pipeline.'};
   }
 
   if (verdict.kind === "no-anchor") {

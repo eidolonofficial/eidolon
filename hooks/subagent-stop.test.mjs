@@ -95,3 +95,39 @@ test('S8 a log line that is valid JSON but not an object is skipped, so the hook
   silent(stop(root, 'Done.', {agent_id: 'w9'}), 'the second firing');
   assert.deepEqual(outcomes(root).map(l => l.sent_back), [true, false]);
 });
+
+// A structured report is a final message that is one JSON object, as the executor's build report is. Its evidence field
+// carries command output, which names no existing file and holds no backtick span, so the text tests never see it.
+const report = (evidence, extra = {}) => JSON.stringify({summary: 'parser fixed', files_changed: ['src/parse.js'], tests_written: [], red_then_green: true, evidence, not_done: [], central_claim: 'the last row is kept', ...extra});
+
+test('S9 a JSON report whose evidence field holds text is evidence, compact or pretty-printed, and is not sent back', t => {
+  const root = project(t);
+  const pretty = JSON.stringify(JSON.parse(report('x')), null, 2).replace('"x"', '"npm test: 12 pass"');
+  // a model often hands JSON back inside one code fence; that is the same report
+  const fenced = ['```json\n' + report('npm test: 12 pass') + '\n```', '```\n' + pretty + '\n```'];
+  for (const message of [report('npm test: 12 pass'), pretty, '  ' + report('exit 0') + '\n', ...fenced]) silent(stop(root, message, {agent_id: 'w1', stop_hook_active: false}), message);
+  assert.deepEqual(outcomes(root).map(l => [l.evidence, l.sent_back]), [[true, false], [true, false], [true, false], [true, false], [true, false]]);
+});
+
+test('S10 a JSON report whose evidence field is an array with at least one non-empty string is evidence', t => {
+  const root = project(t);
+  for (const evidence of [['npm test: 12 pass'], ['', 'node --test: 9 pass', '  '], ['a', 'b']]) silent(stop(root, report(evidence), {agent_id: 'w1', stop_hook_active: false}), JSON.stringify(evidence));
+  assert.deepEqual(outcomes(root).map(l => l.evidence), [true, true, true]);
+});
+
+test('S11 a JSON report with no usable evidence field, and text that is not a JSON object, is sent back once and then left alone', t => {
+  const missing = JSON.parse(report('x')); delete missing.evidence;
+  const messages = [
+    report(''), report('   '), report([]), report(['', '  ']), report([1, null, {}]), report(7), report(null), report(true), report({command: 'npm test'}),
+    JSON.stringify(missing), '{}', '[]', '"npm test: 12 pass"', '3', 'null',
+    JSON.stringify([JSON.parse(report('npm test: 12 pass'))]), // an object inside a list is not the report
+    report('npm test: 12 pass').slice(0, -1), // cut off before the closing brace
+    '```json\n' + report('') + '\n```', // a fenced report with no evidence is still sent back
+  ];
+  for (const message of messages) {
+    const root = project(t);
+    sentBack(stop(root, message, {agent_id: 'w1', stop_hook_active: false}), message);
+    silent(stop(root, message, {agent_id: 'w1', stop_hook_active: false}), 'the second firing: ' + message);
+    assert.deepEqual(outcomes(root).map(l => [l.evidence, l.sent_back]), [[false, true], [false, false]], message);
+  }
+});

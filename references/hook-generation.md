@@ -163,9 +163,11 @@ events:      the plugin registers PreToolUse, PostToolUse, Stop and UserPromptSu
 # why: the starter guard is the one mechanism that tells Claude why a call was stopped, and it needs only Node
 copy:    hooks/starter-guard.mjs from the skill root to .claude/hooks/NAME.mjs in the project, byte for byte;
          one copy holds every native rule of the project
-edit:    the RULES array, nothing else. A rule has a name, a pattern (a RegExp on the command text, or on file
-         content with on: 'content'; no g flag), an action and a message. The first rule that matches answers, so
-         list the blocks first. Delete the example rules the person did not choose
+edit:    the RULES array, and the helper a rule's test calls (forcePush and GIT_PUSH for no-force-push). A rule
+         has a name, a pattern (a RegExp on the command text, or on file content with on: 'content'; no g flag)
+         or a test (a function of that text that returns true on a match; the shipped no-force-push rule is
+         one), an action and a message. The first rule that matches answers, so list the blocks first. Delete
+         the example rules the person did not choose, and a helper that no rule calls any more
 actions: block: the call does not run, and Claude reads the reason (stderr, exit code 2)
          ask:   the person confirms the call
          warn:  the call runs, and the note reaches the person (systemMessage) and Claude (additionalContext)

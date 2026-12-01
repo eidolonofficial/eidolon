@@ -175,6 +175,34 @@ test('c: a fix that resolves in round 1 ends GREEN after one round', async () =>
   assert.equal(result.mustFixCount, 1);
 });
 
+test('c: a checker that returns only notes or should-fix findings resolves the round, and they stay visible', async () => {
+  const note = finding('note', 'rename a variable');
+  const soft = finding('should-fix', 'name the magic number');
+  const { result, labels, logs } = await run(baseArgs(), (c) => {
+    if (c.kind === 'review') return { verdict: 'blocked', findings: [finding('must-fix')] };
+    if (c.kind === 'verify') return { verdict: 'resolved, with remarks', findings: [note, soft] };
+  });
+  assert.equal(result.status, 'GREEN', 'only a must-fix finding keeps a round open');
+  assert.deepEqual(labels.slice(BEFORE_FIX), ['fix:round-1', 'gate:after-fix-1', 'verify:round-1'], 'no second round for a note');
+  assert.deepEqual(result.fixRounds.map((r) => [r.round, r.gatePass, r.stillOpen.length]), [[1, true, 0]]);
+  assert.deepEqual(result.unresolved, []);
+  assert.deepEqual(result.fixRounds[0].otherFindings, [{ ...note, lens: 'verify' }, { ...soft, lens: 'verify' }], 'recorded on the round, under the lens that raised them');
+  for (const f of [note, soft]) assert.ok(logs.some((l) => l.includes(f.title) && l.includes(f.severity)), `${f.severity} finding "${f.title}" is logged`);
+});
+
+test('c: a checker that returns a note beside a must-fix keeps only the must-fix open, and only it goes to the next fixer', async () => {
+  const note = finding('note', 'rename a variable');
+  const { result, calls } = await run(baseArgs(), (c) => {
+    if (c.kind === 'gate') return { ...RED };
+    if (c.kind === 'review') return { verdict: 'blocked', findings: [finding('must-fix')] };
+    if (c.kind === 'verify') return { verdict: 'still open', findings: [note, finding('must-fix')] };
+  });
+  assert.equal(result.status, 'RED-SURFACE-TO-CONTROLLER');
+  assert.deepEqual(result.fixRounds.map((r) => [r.stillOpen.map((f) => f.severity), r.otherFindings.length]), [[['must-fix'], 1], [['must-fix'], 1]]);
+  assert.doesNotMatch(calls.find((c) => c.label === 'fix:round-2').prompt, /rename a variable/, 'a note is not handed to the fixer as must-fix');
+  assert.deepEqual(result.unresolved.map((u) => u.title).sort(), ['full gate red after fix round 2', 'parser drops the last row']);
+});
+
 test('c: a red gate with no review finding is fixed and judged by the gate alone', async () => {
   const { result, labels } = await run(baseArgs(), (c) => (c.label === 'gate:full' ? { ...RED } : undefined));
   assert.equal(result.status, 'GREEN');
@@ -363,6 +391,24 @@ test('model, effort and agentType pass through only when given; a security lens 
     for (const c of calls.filter((x) => ['gate', 'fix', 'verify'].includes(x.kind))) assert.equal(key in c.opts, false, `${c.label} inherits ${key} from the session`);
   }
   assert.equal(has('review:security', 'model'), false, 'the security rule sets effort only');
+});
+
+test('a lens gets effort high for every auth word, and not for authored, author or authorship', async () => {
+  // An underscore is part of a word to a regex, but a lens about auth_token or user_auth is still about auth; so is a
+  // camelCase name, OAuth, authorize and unauthorized.
+  const yes = ['auth', 'Auth', 'the auth flow', 'auth-flow', 'login/auth', 'authn', 'authz', 'authentication', 'authorization', 'Authorization header',
+    'auth_token', 'user_auth', 'auth_check', 'authz_policy', 'authentication_flow', '(auth)',
+    'OAuth flow', 'authenticate users', 'authorize the request', 'authorized', 'unauthorized access', 'authorisation', 'userAuth middleware',
+    'AuthToken', 'auth0', 'authorizations'];
+  const no = ['authored', 'who authored this', 'author', 'the author notes', 'coauthored', 'authors', 'authorship', 'authored_by', 'the wording'];
+  const lenses = [...yes, ...no].map((focus, i) => ({ key: 'lens' + i, focus }));
+  const { calls } = await run(baseArgs({ lenses }));
+  const effortOf = (focus) => calls.find((c) => c.label === 'review:lens' + [...yes, ...no].indexOf(focus)).opts.effort;
+  for (const focus of yes) assert.equal(effortOf(focus), 'high', `"${focus}" is a security lens`);
+  for (const focus of no) assert.equal(effortOf(focus), undefined, `"${focus}" is not a security lens`);
+  const keyed = await run(baseArgs({ lenses: [{ key: 'authz-check', focus: 'the wording' }, { key: 'authored-by', focus: 'the wording' }] }));
+  assert.equal(keyed.calls.find((c) => c.label === 'review:authz-check').opts.effort, 'high', 'matched on the key too');
+  assert.equal('effort' in keyed.calls.find((c) => c.label === 'review:authored-by').opts, false);
 });
 
 // The gate, the lenses and the fixer run in the caller's tree, so a build agent isolated in its

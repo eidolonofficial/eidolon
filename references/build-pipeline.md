@@ -126,13 +126,16 @@ one_tree: the script has no worktree option: every agent it starts works in the 
 no_pause: a run cannot stop for a person; a consent moment that falls inside it is asked before it starts
 returns:  { build, finalGate, reviews, mustFixCount, fixRounds, unresolved, errors, status }, where status is
           GREEN or RED-SURFACE-TO-CONTROLLER; a lens that returned no report is missing from reviews, and
-          errors names an agent that threw
+          errors names an agent that threw. Each fixRounds entry holds the round's stillOpen, only the
+          must-fix findings the checker kept open, and otherFindings, the should-fix and note findings
+          it returned, which are logged and do not hold the run RED
 after:    the script stops after the fix loop; the controller dispatches SYNTHESIZE (the architect) and
           VERIFY (the verifier) itself
 ```
 
 - Treat the return as a claim: read the tree and the diff against the plan's write roots, and run the gate yourself, before trusting GREEN.
 - Compare reviews with the lenses you passed; run a missing lens again, or say that it did not review the change.
+- Read each fixRounds entry's otherFindings: a should-fix or note the fix checker left goes into the disposition table like any lens finding.
 - On RED-SURFACE-TO-CONTROLLER, check each unresolved item by state. Run a stopped chain or a gate with no report again; what two fix rounds left open is the third red, so re-plan it.
 - Run a fix round that falls after the script has returned (a fix-now row, a red VERIFY) by direct dispatch, as on Path B.
 - After either path: SYNTHESIZE, run the cold-context VERIFY, hold the final review, then CLOSE.

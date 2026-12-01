@@ -50,6 +50,17 @@ test('P1 a managed install with no policy manifest keeps blocking, and the messa
   }
 });
 
+test('edges b: the no-manifest recovery says that wiring again counts the deny rules already there as the person\'s own, and that --unwire without a manifest leaves deny rules alone', t => {
+  const {root, runtime} = managed(t);
+  for (const [script, event] of EVENTS) {
+    const what = script + ' ' + event.tool_name, r = run(root, runtime, script, event);
+    blockedByPolicy(r, what);
+    assert.ok(r.stderr.includes('node .claude/skills/eidolon/scripts/install.mjs --project . --guards'), `${what}: ${r.stderr}`);
+    assert.match(r.stderr, /--guards counts the deny rules already in \.claude\/settings\.json as the person's own, so a later --unwire leaves them/, what);
+    assert.match(r.stderr, /--unwire without a policy manifest removes the hook handlers and leaves the deny rules alone/, what);
+  }
+});
+
 test('P2 a manifest whose wiring is gone keeps the plain block: the recovery commands belong to the no-manifest case', t => {
   const {root, runtime, put} = managed(t);
   const handler = stable({event: 'PreToolUse', matcher: 'Bash', handler: {type: 'command', command: 'node', args: ['guard.mjs']}});

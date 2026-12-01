@@ -34,6 +34,9 @@ export const meta = {
 // status is GREEN or RED-SURFACE-TO-CONTROLLER. GREEN means every chain finished, every lens
 // reported, the last gate passed and no must-fix finding is open. An agent that returned nothing
 // or threw is logged by its label; a thrown error is also kept in errors, and the run goes on.
+// A fixRounds entry is { round, fix, gatePass, stillOpen, otherFindings }. Only a must-fix finding
+// the checker kept open is in stillOpen and holds the run RED; a should-fix or a note from the
+// checker is logged and kept in otherFindings.
 // The return value is a claim. The controller checks it by state (the tree, the gate output)
 // before it trusts the status.
 
@@ -41,8 +44,10 @@ const MAX_FIX_ROUNDS = 2
 const KNOWN_KEYS = ['buildChains', 'gatePrompt', 'reviewContext', 'lenses', 'fixFence', 'maxFixRounds', 'seats']
 const SEAT_NAMES = ['gate', 'fixer', 'checker']
 const SEAT_KEYS = ['agentType', 'model', 'effort', 'persona']
-// A lens about security gets effort high unless the lens sets its own.
-const SECURITY_LENS = /secur|trust|safety|auth|crypto|inject|secret|\bpii\b/i
+// A lens about security gets effort high unless the lens sets its own. auth counts wherever it stands (OAuth,
+// userAuth, auth_token, authenticate, unauthorized) except where it goes on as author and not as authoriz or
+// authoris, so "authored", "author" and "authorship" do not raise a docs lens.
+const SECURITY_LENS = /secur|trust|safety|auth(?!or(?!i[sz]))|crypto|inject|secret|\bpii\b/i
 
 // args may arrive as an object or as a JSON string.
 let cfg = args
@@ -247,15 +252,21 @@ while (fixRounds.length < maxFix && (open.length > 0 || (gate && !passed(gate)))
   // The gate run decides the gate. The checker decides the review findings, and when it returns
   // no report they all stay open.
   let stillOpen = []
+  let otherFindings = []
   if (open.length > 0) {
     const check = await run(
       `${personaOf('checker')}${cfg.reviewContext}\n\nLENS: verification of fixes. For each finding in the JSON below, read the current code, run a cheap check where one exists, and decide whether it is resolved. Return only the findings that are still unresolved, in the same shape. Return an empty findings list when all are resolved.\n\nFindings:\n${JSON.stringify(open, null, 2)}`,
       { label: `verify:round-${round}`, phase: 'Fix', schema: REVIEW_REPORT, ...seat('checker') }
     )
     if (!check) log(`verify:round-${round} returned no report; its ${open.length} finding(s) stay open`)
-    stillOpen = check ? (check.findings || []).map((f) => ({ ...f, lens: f.lens || 'verify' })) : open
+    // Only a must-fix finding keeps a round open. A should-fix or a note from the checker is logged and kept on
+    // the round for the controller to read, so a note cannot hold the run RED.
+    const checked = check ? (check.findings || []).map((f) => ({ ...f, lens: f.lens || 'verify' })) : open
+    stillOpen = checked.filter((f) => f.severity === 'must-fix')
+    otherFindings = checked.filter((f) => f.severity !== 'must-fix')
+    for (const f of otherFindings) log(`verify:round-${round} left a ${f.severity} finding for the controller: ${f.title}`)
   }
-  fixRounds.push({ round, fix, gatePass: passed(gate), stillOpen })
+  fixRounds.push({ round, fix, gatePass: passed(gate), stillOpen, otherFindings })
   open = stillOpen
 }
 
