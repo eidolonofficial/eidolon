@@ -120,10 +120,13 @@ function isSeatRepair(toolName, toolInput) {
 // .claude folder that holds it (making the folder excepted), or deletes or writes a glob directly under it. A PowerShell
 // call reaches the evaluators as Bash with a shell language. Windows drops a trailing dot or space from a name.
 // A plain read takes operands only: a flag can turn one into a write (git diff --output=FILE) or a run (rg --pre CMD).
-// A bare -- only ends the options, so it is allowed.
-const PLAIN_READ = /^\s*(?:cat|type|head|tail|grep|rg|jq|gc|Get-Content|Test-Path|Select-String|git\s+(?:diff|log|show|status|blame))(?:\s+(?:--(?=\s|$)|[^\s\-;&|<>`$()\n][^\s;&|<>`$()\n]*))*\s*$/i;
-// A sweep of the whole tree reaches an untracked seat file: git clean, and a stash that takes untracked files.
-const GIT_SWEEP = /(?:^|[\s;&|(){}])git\b[^;&|\n]*?\s(?:clean\b|stash\b[^;&|\n]*?\s(?:-u|--include-untracked|-a|--all)(?![\w-]))/i;
+// An operand starts with a letter, a digit or one of ._/:@%+=,~ and holds no quote, backslash, brace, glob character,
+// $ or backtick, since the shell removes or expands those before the program reads its flags ("--output=x", \--x,
+// {--x,y}). A bare -- only ends the options, so it is allowed.
+const PLAIN_READ = /^\s*(?:cat|type|head|tail|grep|rg|jq|gc|Get-Content|Test-Path|Select-String|git\s+(?:diff|log|show|status|blame))(?:\s+(?:--(?=\s|$)|[A-Za-z0-9._\/:@%+=,~][^\s;&|<>`$()\n"'\\{}*?[\]]*))*\s*$/i;
+// A sweep of the whole tree reaches the seat file: git clean, any git stash but list and show (git add -A then a stash
+// takes an untracked file too), and a hard, merge or keep reset (git add -A then reset --hard deletes it).
+const GIT_SWEEP = /(?:^|[\s;&|(){}])git\b[^;&|\n]*?\s(?:clean\b|stash\b(?!\s+(?:list|show)\b)|reset\b[^;&|\n]*?\s--(?:hard|merge|keep)(?![\w-]))/i;
 function shellChangesSeat(j, root) {
   if (j.tool_name !== "Bash") return false;
   const fold = (p) => (process.platform === "win32" ? p.toLowerCase().replace(/[. ]+$/, "") : p);
@@ -131,17 +134,20 @@ function shellChangesSeat(j, root) {
   const seat = fold(canonicalPath(resolve(root, ".claude/active-persona.json"))), claude = fold(canonicalPath(resolve(root, ".claude")));
   const top = fold(canonicalPath(resolve(root)));
   const facts = tolerant((e) => shellPathFacts(command, e.cwd || root, root, e.shell_language, true))(j) || [];
-  // The seat itself, the .claude folder (making it excepted), a glob directly under it, and a delete of the project
-  // root (git checkout . and git restore . discard every change under it).
+  // The seat itself, the .claude folder (making it excepted), a glob directly under it, a delete of the project root
+  // (git checkout . and git restore . and the :/ pathspec discard every change under it), and a git pathspec glob at
+  // the root, which matches across folders ('*', '*.json'); a shell glob at the root (rm *.tmp) does not.
   if (facts.some((f) => f.op && (
     (f.path && (fold(f.path) === seat || (fold(f.path) === claude && !/^(?:mkdir|md|new-item|ni)$/i.test(f.verb || "")) ||
       (f.op === "delete" && fold(f.path) === top))) ||
-    (f.kind === "glob" && f.prefix && fold(f.prefix) === claude)))) return true;
+    (f.kind === "glob" && f.prefix && (fold(f.prefix) === claude || (f.verb === "git" && f.op === "delete" && fold(f.prefix) === top)))))) return true;
   if (GIT_SWEEP.test(withoutMessage(command))) return true;
   // shortcut: a lexical net for what the parser cannot place (a > glued to a word, input piped into Remove-Item, a .NET
   // call, curl -o, a cd alias): a worker's command that names the seat file and is not one plain read. It also blocks a
   // copy of the seat, a script that reads it and a message that names it; upgrade path is the parser in shell-operation.mjs
-  return /active-persona/i.test(command) && !PLAIN_READ.test(command);
+  // In PowerShell a backslash separates path parts and escapes nothing (its escape is the backtick, refused above).
+  const read = j.shell_language === "powershell" ? command.replace(/\\/g, "/") : command;
+  return /active-persona/i.test(command) && !PLAIN_READ.test(read);
 }
 
 // Decide what to do for a seated persona and a proposed action.

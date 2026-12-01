@@ -140,3 +140,26 @@ On the third review's 140-case corpus, re-run on this code: 1 silent miss (a pip
 file without naming it), 3 misses that another guard asks about or blocks (`tar -x`, `unzip`,
 `Expand-Archive`), 15 false blocks, all for a worker (a discard of the whole tree among them, by
 design), and the main session never hit.
+
+## Addendum: quoted flags, more sweeps, pathspecs
+
+Added later on 2026-12-01, after a second automated security review of the pushed branch. Three more
+gaps, each closed with a test in the same `hooks/hooks.test.mjs` case:
+
+- A quote, a backslash or a brace in front of a flag is removed or expanded by the shell before the
+  program reads it, so `git diff "--output=.claude/active-persona.json"`, `\--output=...` and
+  `{--output=...,x}` passed the no-flag plain read. A plain-read operand now starts with a letter, a
+  digit or one of `._/:@%+=,~` and holds no quote, backslash, brace, glob character, `$` or backtick.
+  In PowerShell a backslash is read as a path separator, so `Get-Content .claude\active-persona.json`
+  is still a plain read.
+- `git add -A` followed by a plain `git stash` or `git reset --hard` takes an untracked seat file too,
+  and bundled options such as `-ku` hid the `-u`. Any `git stash` but `list` and `show`, and a hard,
+  merge or keep reset, now count as a sweep.
+- A git pathspec glob at the root (`'*'`, `'*.json'`) matches across folders, and `:/` names the whole
+  tree. A git glob delete at the root, and the `:/` pathspec (a delete of the root), now count as a
+  sweep; a shell glob at the root (`rm *.tmp`) does not, since it neither crosses folders nor matches
+  a dot folder.
+
+On the 140-case seat corpus, re-run on this code: 1 silent miss, 3 misses another guard asks about,
+14 false blocks, all for a worker, and the main session never hit. Each review of this rule has found
+more spellings; it is a lexical net in front of the parser, and the pack says so (`hooks/README.md`).

@@ -347,16 +347,21 @@ test("persona-conduct-guard: a worker cannot change the shared seat by a shell c
   for (const command of ["Copy-Item x .claude\\active-persona.json.", "[IO.File]::Delete('.claude/active-persona.json')", "Push-Location .claude; Remove-Item active-persona.json"])
     blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }), stop);
   // a read command with a flag is no plain read: git diff --output writes a file and rg --pre runs one
-  for (const command of ["git diff --output=" + rel, "git log --output " + rel, "rg --pre rm x " + rel, "grep -r --include=x persona " + rel])
+  for (const command of ["git diff --output=" + rel, "git log --output " + rel, "rg --pre rm x " + rel, "grep -r --include=x persona " + rel,
+    // a quote, a backslash or a brace in front of a flag is removed by the shell before git reads it
+    'git diff "--output=' + rel + '"', "git diff '--output=" + rel + "'", "git diff \\--output=" + rel, "git diff {--output=" + rel + ",x}"])
     blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
-  // a sweep of the whole tree reaches the seat too: a discard of every change, a clean, a stash of untracked files
-  for (const command of ["git checkout .", "git restore .", "git clean -fdx", "git stash -u", "git stash push --include-untracked", "cd sub && git clean -fd"])
+  // a sweep of the whole tree reaches the seat too: a discard of every change, a clean, a stash, a hard reset, a pathspec
+  for (const command of ["git checkout .", "git restore .", "git clean -fdx", "git stash -u", "git stash push --include-untracked", "cd sub && git clean -fd",
+    "git stash", "git stash push -ku", "git stash pop", "git add -A && git reset --hard", "git reset --merge HEAD", "git checkout -- '*'", "git restore -- '*.json'", "git checkout -- :/"])
     blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
   assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT, "the seat is unchanged");
   // reading the seat, writing elsewhere under .claude, making the folder and ordinary work stay allowed
-  for (const command of ["cat " + rel, "grep persona " + rel, "git diff " + rel, "git diff -- " + rel, "echo x > .claude/notes.md", "mkdir -p .claude", "git status", "git stash list", "git checkout -- src/a.js", "rm *.tmp", "npm test"])
+  for (const command of ["cat " + rel, "grep persona " + rel, "git diff " + rel, "git diff -- " + rel, "echo x > .claude/notes.md", "mkdir -p .claude", "git status", "git stash list", "git stash show", "git checkout -- src/a.js", "git checkout -- src/*.js", "git reset HEAD src/a.js", "rm *.tmp", "npm test"])
     allowed(run("persona-conduct-guard.mjs", worker(command)));
-  allowed(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command: "New-Item -ItemType Directory -Force .claude" }, cwd: dir, agent_id: "w1" }));
+  for (const command of ["New-Item -ItemType Directory -Force .claude", "Get-Content .claude\\active-persona.json", "Test-Path .claude\\active-persona.json"])
+    allowed(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }));
+  blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command: "git diff '--output=.claude/active-persona.json'" }, cwd: dir, agent_id: "w1" }), stop);
   // the same rule under an ordinary seat, and with no seat at all: a worker does not seat a persona by shell either
   writeFileSync(seatFile, CONDUCTOR_SEAT.replace(" [CONTROLLER-ONLY]", ""));
   blocked(run("persona-conduct-guard.mjs", worker("rm " + rel)), stop);
