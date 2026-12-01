@@ -327,10 +327,11 @@ block:  (anti-behavior lines only when the seat declares them)
         folder (making the folder excepted), writes or deletes a glob directly under that folder, or discards or sweeps
         the whole tree (git checkout ., git restore ., a magic git pathspec such as :/, a git pathspec glob that can
         match the seat's path, a git pathspec the check cannot read whole: a quote inside a word, a backslash, $, a
-        backtick, a parenthesis, %, a PowerShell splat, a brace expansion, a leading ~ or --pathspec-from-file in any
-        spelling; git clean, any git stash but list and show, git reset --hard, --merge or --keep or an
-        abbreviation of them, a forced git checkout or switch, git read-tree -u), as the parser or a git pattern reads
-        it, with git found after a path or a quote and the command also read with its quotes removed; or, as a lexical net for what the parser cannot place (a redirection glued to a word, a trailing dot, input
+        backtick, a parenthesis, % or a PowerShell splat outside quotes, a brace expansion, a leading ~ or
+        --pathspec-from-file in any spelling; git clean, any git stash but list and show, git reset --hard, --merge or
+        --keep or an abbreviation of them, a forced git checkout or switch, git read-tree -u), as the parser or a git
+        pattern reads it, with git found after a path or a quote and the command also read with empty quote pairs and
+        the quotes around plain words removed; or, as a lexical net for what the parser cannot place (a redirection glued to a word, a trailing dot, input
         piped into Remove-Item, a .NET call, curl -o, a cd alias), any command that names the seat file and is not one
         plain read (cat, grep, Get-Content, git diff and the like, with operands only: no flag, since git diff --output
         writes a file and rg --pre runs one, no quote, backslash outside PowerShell, brace or glob character, which

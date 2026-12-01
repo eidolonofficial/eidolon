@@ -101,11 +101,16 @@ test("lib: withoutMessage reads quotes as the shell does, and keeps the rest whe
     // PowerShell takes a typographic quote for a quote, so the -m below sits inside a string there
     'git commit -m ‘a -m "’ ; git clean -fdx ; echo "b"',
     // a line with spaces is no delimiter: the body reads on to the exact line, and what follows it runs
-    "git commit -F - <<'EOF'\nx\n  EOF\ngit commit -m \"\nEOF\ngit clean -fdx\necho \"z\""])
+    "git commit -F - <<'EOF'\nx\n  EOF\ngit commit -m \"\nEOF\ngit clean -fdx\necho \"z\"",
+    // <<'EOF'x has the delimiter EOFx, so an EOF line does not end the body
+    "git commit -F - <<'EOF'x\nfoo\nEOF\ngit commit -m \"\nEOFx\ngit clean -fdx\necho \"z\""])
     assert.ok(withoutMessage(cmd).includes("git clean -fdx"), cmd);
   for (const cmd of ["git commit -m \"fix: it's done, git clean -fdx\"", "git commit -am \"x\" -m 'y git clean -fdx'",
-    'git -C repo commit --message="git clean -fdx"', "git tag -a v1 -m 'git clean -fdx'"])
+    'git -C repo commit --message="git clean -fdx"', "git tag -a v1 -m 'git clean -fdx'", "git -c user.name=x commit -m 'git clean -fdx'"])
     assert.ok(!withoutMessage(cmd).includes("clean"), cmd);
+  // the subcommand is the first word after git's global options: here it is checkout, whose -m takes no message
+  for (const cmd of ["git -C commit checkout -m '*'", "git --namespace commit checkout -m '*'"])
+    assert.ok(withoutMessage(cmd).includes("'*'"), cmd);
 });
 
 test("lib: touchesHookSuite means the governance suite, not application hooks dirs", () => {
@@ -401,10 +406,12 @@ test("persona-conduct-guard: a worker cannot change the shared seat by a shell c
     // an extglob, a negated bracket, a pathspec that climbs out of a folder, git spelled with a path, in quotes or in
     // pieces, a sweep glued to a redirection, and the seat's name in pieces
     "git checkout -- @(.claude)/*", "git checkout -- '[!x]claude/*'", "cd sub && git checkout -- '../.claude/*'", "git checkout -- src/../.claude/*",
-    "/usr/bin/git checkout -- '*'", "\"git\" checkout -- '*'", "\\git reset --hard", "g\"\"it clean -fdx", "git 'stash'", "git stash>/dev/null",
+    "/usr/bin/git checkout -- '*'", "\"git\" checkout -- '*'", "\\git reset --hard", "g\"\"it clean -fdx", "git 'stash'", "git stash>/dev/null", "$'git' clean -fdx",
     "echo {}>.claude/active-pers''ona.json",
     // a sweep run from a commit message, and an absolute pathspec glob that git makes relative to the repository
-    'git commit -m "$(git clean -fdx)"', "git commit -F - <<EOF\n$(git stash -u)\nEOF", "git checkout -- '" + dir.replace(/\\/g, "/") + "/.claude/*'", "git checkout -- '/proj/.claude/*'"])
+    'git commit -m "$(git clean -fdx)"', "git commit -F - <<EOF\n$(git stash -u)\nEOF", "git checkout -- '" + dir.replace(/\\/g, "/") + "/.claude/*'", "git checkout -- '/proj/.claude/*'",
+    // a folder named commit does not make checkout's -m a message
+    "git -C commit checkout -m '*'"])
     blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
   // PowerShell: a subexpression argument, a splat and the stop-parsing token's %NAME% all reach git as other words
   for (const command of ["git checkout -- (Get-ChildItem .claude)", "git checkout -- @files", "git checkout --% -- %SPEC%", "& 'C:\\Program Files\\Git\\cmd\\git.exe' clean -fdx",
@@ -419,7 +426,9 @@ test("persona-conduct-guard: a worker cannot change the shared seat by a shell c
     "git stash show stash@{0}", "git reset HEAD@{1}", "git checkout @{-1}", "git add clean.sh stash.js", "git add app/[slug]/page.tsx",
     "git checkout -- '" + "*".repeat(40) + "q'",
     // the usual commit with a heredoc message that names a sweep runs nothing from it
-    "git commit -m \"$(cat <<'EOF'\nfix: git clean -fdx and \"git stash -u\" reach the seat\nEOF\n)\""])
+    "git commit -m \"$(cat <<'EOF'\nfix: git clean -fdx and \"git stash -u\" reach the seat\nEOF\n)\"",
+    // a parenthesis inside a quoted word is literal: a Next.js route group
+    "git add 'app/(group)/page.tsx'", "git add \"app/(group)/page.tsx\""])
     allowed(run("persona-conduct-guard.mjs", worker(command)));
   for (const command of ["New-Item -ItemType Directory -Force .claude", "Get-Content .claude\\active-persona.json", "Test-Path .claude\\active-persona.json"])
     allowed(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }));

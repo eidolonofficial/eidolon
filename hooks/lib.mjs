@@ -57,8 +57,12 @@ export function commitMessageOf(cmd, cwd) {
 // and keeps the rest as written: a -m inside another string, or after a comment, is never read as a message.
 const MESSAGE_OPEN = /(?:--message=?|-[a-zA-Z]*m)[ \t]*(['"])/y;
 const WORD_GIT = /(?:\S*\/)?git(?:\.exe)?(?=[\s;&|(){}]|$)/y;
+// git's subcommand is the first word after git that is not a global option or an option's value (git -C commit
+// checkout is a checkout in a folder named commit)
+const GIT_OPTION_WITH_VALUE = /(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source)(?=[\s;&|(){}]|$)/y;
 const WORD_SUB = /(?:commit|tag|merge|notes|stash)(?=[\s;&|(){}]|$)/y;
-const QUOTED_HEREDOC = /<<(-?)[ \t]*(['"])(\w+)\2/y;
+// the delimiter word must end at its closing quote: <<'EOF'x has the delimiter EOFx
+const QUOTED_HEREDOC = /<<(-?)[ \t]*(['"])(\w+)\2(?=[\s;&|()<>]|$)/y;
 const WRAPPER = /"\$\(\s*cat[ \t]*<<(-?)[ \t]*(['"])(\w+)\2[ \t]*\n/y;
 // The index of the end of the first line at or after `from` that is exactly the delimiter (tabs dropped first for
 // <<-), as the shell ends a heredoc body; -1 when no line ends it.
@@ -89,7 +93,7 @@ export function withoutMessage(cmd) {
   // PowerShell reads the typographic quotes U+2018 to U+201E as quotes and bash does not, so a command holding one
   // keeps its messages.
   if (/[‘-„]/.test(s)) return s;
-  let out = "", i = 0, sawGit = false, gitMessage = false, gitCommit = false, pending = null;
+  let out = "", i = 0, sawGit = false, expectSub = false, skipValue = false, gitMessage = false, gitCommit = false, pending = null;
   const keepRest = () => out + s.slice(i);
   while (i < s.length) {
     const c = s[i], next = s[i + 1] ?? "";
@@ -98,14 +102,19 @@ export function withoutMessage(cmd) {
       if (end < 0) return keepRest();
       out += "\n"; i = end; pending = null; continue;
     }
-    if (/[;&|\n(){}]/.test(c)) { out += c; i++; sawGit = gitMessage = gitCommit = false; continue; }
-    if (i === 0 || /[\s;&|(){}]/.test(s[i - 1])) {
+    if (/[;&|\n(){}]/.test(c)) { out += c; i++; sawGit = expectSub = skipValue = gitMessage = gitCommit = false; continue; }
+    if ((i === 0 || /[\s;&|(){}]/.test(s[i - 1])) && !/\s/.test(c)) {
       WORD_GIT.lastIndex = i;
-      if (WORD_GIT.test(s)) sawGit = true;
-      else if (sawGit) {
-        WORD_SUB.lastIndex = i;
-        const w = WORD_SUB.exec(s);
-        if (w) { gitMessage = true; gitCommit ||= w[0] === "commit"; }
+      if (!sawGit && WORD_GIT.test(s)) sawGit = expectSub = true;
+      else if (expectSub) {
+        if (skipValue) skipValue = false;
+        else if (c === "-") { GIT_OPTION_WITH_VALUE.lastIndex = i; skipValue = GIT_OPTION_WITH_VALUE.test(s); }
+        else {
+          expectSub = false;
+          WORD_SUB.lastIndex = i;
+          const w = WORD_SUB.exec(s);
+          if (w) { gitMessage = true; gitCommit = w[0] === "commit"; }
+        }
       }
       MESSAGE_OPEN.lastIndex = i;
       const m = c === "-" && gitMessage && MESSAGE_OPEN.exec(s);

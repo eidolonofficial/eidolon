@@ -95,3 +95,19 @@ reads quotes as the shell does, and keeps the rest where it cannot" in `hooks/ho
 What this costs: a message in a command that is not git, or after any of those constructs, or with a
 `$` or a backslash in double quotes, is read by the nets, and can block or ask where it did not. On
 100,000-character inputs built to make it slow, the scan takes at most 13 ms.
+
+## Addendum: a delimiter glued to more text, and git's subcommand position
+
+Added on 2026-12-01, from a review of the scan above before the ninth automated round. Two more
+spans the scan dropped though the shell runs a command from them, each hidden on the code at 387697e
+and kept after, with a case in the same tests:
+
+- `<<'EOF'x` has the delimiter `EOFx`: the shell joins the quoted part and the rest of the word. The
+  scan took `EOF`, ended the body at an `EOF` line, and then read the rest of the body as commands, so
+  a `-m "` there opened a span over a command the shell runs after the real delimiter line. A quoted
+  delimiter now counts only when the word ends at its closing quote; any other heredoc ends the scan.
+- A message flag counted in any git command where `commit`, `tag`, `merge`, `notes` or `stash`
+  appeared as a later word, so `git -C commit checkout -m '*'`, a checkout in a folder named commit,
+  lost its `'*'` pathspec. The subcommand is now the first word after git that is not a global option
+  or the value of one (`-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`, `--super-prefix`,
+  `--config-env`, `--attr-source`).

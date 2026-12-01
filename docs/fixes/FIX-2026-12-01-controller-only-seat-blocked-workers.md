@@ -256,3 +256,15 @@ The review also named a pathspec that starts with `-` after `--`; such a word ca
 path, which starts with `.` or `a`, so it stays skipped, with a comment that says why. It named the
 shell parser dropping `git checkout` operands before `--`; this check reads every word after the verb,
 with or without `--`, so it does not depend on the parser there.
+
+## Addendum: a quoted parenthesis, and a narrower second reading
+
+Added on 2026-12-01. A pathspec with a parenthesis failed closed even inside quotes, so a worker's
+`git add 'app/(group)/page.tsx'`, a Next.js route group, was blocked; and because the second reading
+of the command removed every quote, the same word was read there as unquoted. Inside a word quoted
+whole, a parenthesis, `%` or `@` is literal in bash and PowerShell, so it no longer fails closed, and
+the second reading now removes only empty quote pairs and the quotes around a plain run (letters,
+digits, `. / - _`), with `$'...'` read as `'...'`: `g""it`, `'stash'` and `active-pers''ona` are still
+seen, while `'*'` and `'app/(group)/page.tsx'` keep their quotes. That reading only adds blocks.
+`git -C commit checkout -m '*'`, allowed on the code at 387697e because the message scan took its
+`'*'` for a message, now blocks; its cause is recorded in `FIX-2026-12-01-message-span-hid-a-command.md`.

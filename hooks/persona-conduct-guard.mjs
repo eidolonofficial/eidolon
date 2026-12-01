@@ -158,7 +158,8 @@ function pathspecReachesSeat(command) {
       const spec = quoted ? token.slice(1, -1) : token;
       // --pathspec-from-file and --pathspec-file-nul, quoted or abbreviated as git allows (--pat is enough)
       if (/^--pat/.test(spec)) return true;
-      if (/['"\\$`()%]/.test(spec) || /^@\w/.test(spec)) return true;
+      // inside a word quoted whole, a parenthesis, % or @ is literal in both shells (a Next.js app/(group)/page.tsx)
+      if ((quoted ? /['"\\$`]/ : /['"\\$`()%]/).test(spec) || (!quoted && /^@\w/.test(spec))) return true;
       // a brace expands only with a comma or .. inside it (stash@{0} is a revision), and ~ only at the start of a word
       // (HEAD~1 is a revision); includes() keeps this linear on a long word
       if (spec.includes("{") && spec.includes("}") && (spec.includes(",") || spec.includes(".."))) return true;
@@ -192,9 +193,12 @@ function shellChangesSeat(j, root) {
       (f.op === "delete" && fold(f.path) === top))) ||
     (f.kind === "glob" && f.prefix && fold(f.prefix) === claude)))) return true;
   // The shell drops quotes, and in bash a backslash or in PowerShell a backtick, before it runs a word, so g""it,
-  // 'stash' and active-pers''ona are checked as written and with those removed. In PowerShell a backslash separates
-  // path parts (C:\Git\cmd\git.exe), so it is read as a slash.
-  const unquote = (s) => (j.shell_language === "powershell" ? s.replace(/\\/g, "/").replace(/`/g, "") : s.replace(/\\/g, "")).replace(/['"]/g, "");
+  // 'stash', $'git' and active-pers''ona are checked as written and again with empty quote pairs and the quotes around
+  // a plain run (letters, digits, . / - _) removed. A quoted word holding anything else, such as '*' or
+  // 'app/(group)/page.tsx', keeps its quotes, so the pathspec check still knows it was quoted. This second reading
+  // only adds blocks. In PowerShell a backslash separates path parts (C:\Git\cmd\git.exe), so it is read as a slash.
+  const unquote = (s) => (j.shell_language === "powershell" ? s.replace(/\\/g, "/").replace(/`/g, "") : s.replace(/\\/g, ""))
+    .replace(/\$(?=['"])/g, "").replace(/(['"])([\w.\/-]*)\1/g, "$2");
   const bare = withoutMessage(command); // a commit message may name these words
   if ([bare, unquote(bare)].some((c) => GIT_SWEEP.test(c) || pathspecReachesSeat(c))) return true;
   // shortcut: a lexical net for what the parser cannot place (a > glued to a word, input piped into Remove-Item, a .NET
