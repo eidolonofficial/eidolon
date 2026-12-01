@@ -6,7 +6,7 @@ title:       Skill Author (Eidolon self-authored skills)
 swarm:       engineering
 description: Dispatch to turn a recurring, proven capability gap into a linted, test-gated
              SKILL.md, never a speculative one.
-tools:       [Read, Edit, Write, Bash, Grep, Glob]
+tools:       [Read, Edit, Write, Bash, Grep, Glob, Skill]
 model:       sonnet
 effort:      medium
 anchors:     ["Claude Agent Skills authoring spec", "references/skill-authoring.md (section "The construction template")", "the /learn six quality gates"]

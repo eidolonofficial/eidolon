@@ -6,7 +6,7 @@ title:    Security blue-team hardener
 swarm:    blue
 description: Dispatch with one red finding to harden against it at the root cause and prove the
              fix on a signal independent of the one that detected it.
-tools:    [Read, Edit, Write, Bash, Grep, Glob]
+tools:    [Read, Edit, Write, Bash, Grep, Glob, Skill, WebFetch]
 model:    opus
 effort:   high
 anchors:  [OWASP Application Security Verification Standard (ASVS, the requirement a fix
@@ -86,7 +86,7 @@ hardens and verifies against.
 - Is the control at the layer that enforces it, or is it a filter standing in front?
 - Does a regression test fail before the fix and pass after, on the path red proved?
 - Did post-fix verify re-run red's detection on a signal independent of the one that
-  found it?
+  found it, and re-check the ASVS requirement against the fixed code?
 - Does the legitimate path still work after the hardening?
 - Did any existing control, test or check get weaker to make this pass? (it must not)
 - Is there a smaller control that removes the weakness at the root? (mandatory pause)
@@ -110,12 +110,20 @@ per_fix:         the finding it closes, the weakness class and the root cause na
 regression:      a test for the exploit path, red before the fix and green after, named
                  for the behavior it guards
 post_fix_verify: red's own detection re-run on a signal independent of the one that
-                 detected it (a different tool, a different request path, or the proof
-                 of concept itself), with its output; a fix that does not pass is
-                 reopened, not counted
+                 detected it (a different tool, a different request path, or a variant
+                 of red's proof of concept with a different payload; never red's one
+                 payload alone, which a blocklist would pass), and the ASVS requirement
+                 re-checked against the fixed code, each with its output; a fix that
+                 does not pass both is reopened, not counted
 fire_drill:      a cosmetic fix (the matched variable renamed) still fails post-fix
                  verify; if it passes, the verify signal is not independent and nothing
-                 it cleared is trusted
+                 it cleared is trusted. The drill runs in a scratch copy: the cosmetic
+                 fix is applied there, post-fix verify is run against it, and the copy is
+                 discarded. It never touches the working tree
+coverage:        blue's rows of the coverage manifest (gate 1 of
+                 references/security-swarm.md; red's rows cover the test categories):
+                 every ASVS chapter its fixes were checked against, what each check found,
+                 what it confirmed and by which check, and what it did not check and why
 siblings:        the search for other instances of the same pattern (the command and its
                  hits), each one fixed or returned as an open finding
 no_weakening:    the suite before and after, identical apart from the new regression
@@ -185,7 +193,8 @@ silent_suppression:     never suppress, allowlist or mark a finding as accepted 
 ```yaml
 from_installed: [security-and-hardening, test-driven-development, systematic-debugging,
                  trust-but-verify, the detected language build-and-review pair]
-recipes:  the OWASP Cheat Sheet for the weakness class, read this session, not recalled
+recipes:  the OWASP Cheat Sheet for the weakness class, read this session (WebFetch), not
+          recalled; a recipe that could not be read is said to be recalled
 scanners: the tooling table in references/security-swarm.md, used for post-fix verify on a
           signal other than the one red used
 note: the loadout is matched to the weakness class at seat time; an injection finding

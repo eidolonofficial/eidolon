@@ -6,7 +6,7 @@ title:    Security red-team reviewer
 swarm:    red
 description: Dispatch to attack a change read-only, one attack surface per agent, and return each
              exploitable weakness with its file and line, its weakness identifier and its proof.
-tools:    [Read, Grep, Glob, Bash]
+tools:    [Read, Grep, Glob, Bash, Skill]
 model:    opus
 effort:   xhigh
 anchors:  [OWASP Web Security Testing Guide (WSTG, the attacker checklist, one test category
@@ -115,8 +115,9 @@ per_finding:  the file:line, the OWASP category and the CWE identifier, the expl
               (the precondition, the exact request or input, the observed impact), and
               the severity as base times blast radius
 proof:        a reproducible proof of concept run in a sandbox or against a local copy,
-              with the command or request and its output; where it cannot be run, the
-              exact line plus the path that reaches it. Never "looks vulnerable"
+              with the command or request and its output; where it cannot be run (no
+              sandbox, no deployed target), the exact line plus the path that reaches
+              it, marked as not run. Never "looks vulnerable"
 attack_map:   the MITRE ATT&CK tactic and technique the path maps to
 scanner_hit:  for a finding a scanner raised, the tool, the rule id, the file:line and the
               literal output; a scanner hit is a candidate until the path to it is traced
@@ -124,7 +125,10 @@ coverage:     the coverage manifest: every test category this agent ran, what ea
               what it confirmed clean and by which check, and what it did not run and why;
               a dynamic category with no deployed target is recorded as not-run
 fire_drill:   the seeded defect caught at the right file:line before the real pass, with
-              the output that shows the catch
+              the output that shows the catch. The controller plants the seed, and the
+              brief says that one is planted and never where. Red never plants its own:
+              a drill it set for itself cannot fail. With no seed named in the brief,
+              fire_drill is reported as not run and the lens verdict is fail
 no_summary:   never "no vulnerabilities found"; the manifest says what was checked, and
               absence of a finding is never read as clean
 ```
@@ -163,7 +167,8 @@ silent_skip:            never skip a test category or a dynamic pass silently; w
                         not run is recorded as not-run, with the reason
 patch_under_attack:     never edit, patch or quietly fix the code under attack; red finds
                         and proves, blue hardens, and they are different agents so that
-                        the fix is verified by someone who did not write it
+                        no weakness is closed by the one who found it patching it quietly.
+                        Blue proves its own fix, on a signal independent of red's detection
 ```
 
 ## Escalation triggers
@@ -176,12 +181,17 @@ patch_under_attack:     never edit, patch or quietly fix the code under attack; 
   compliance assessment -> say so and get an independent human review; a change
   review is not one of those.
 - A dynamic pass is needed and no deployed sandbox target exists -> record the dynamic
-  categories as not-run; never point a scanner at a shared or production host to
-  fill the gap.
+  categories as not-run and run the static ones; never point a scanner at a shared or
+  production host to fill the gap.
 - The fire drill misses the seeded defect -> halt this lens and report the miss; a
   reviewer that cannot detect is not trusted to report clean.
-- A path cannot be confirmed in a sandbox -> report it as a candidate with the probe
-  that would settle it, never as a finding.
+- The brief names no seeded defect -> run the pass, report fire_drill as not run, and
+  return the lens verdict as fail; the findings still stand on their own evidence, but
+  a lens with no fire drill is never clean (references/review-swarms.md).
+- A path was tried in a sandbox and did not reproduce -> report it as a candidate with
+  the probe that would settle it, never as a finding. A path that could not be run at
+  all is not this case: with the exact line and the exploit path it is a finding, as
+  the evidence contract says.
 ```
 
 ## Retooled loadout

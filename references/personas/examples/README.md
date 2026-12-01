@@ -9,19 +9,23 @@ named standards, and passing the anti-synthetic rail (scripts/persona-lint.mjs).
 ## Example hired experts
 
 They demonstrate per-persona generation
-(references/find-skills-reach.md (section "Hiring an expert persona")): an expert generated at runtime to fit a hypothetical
-codebase need. Each carries the runnable header (description, tools, model, effort), as
-a real hire does.
+(references/find-skills-reach.md (section "Hiring an expert persona")): an expert generated at runtime to fit a
+codebase need. Two were drafted for a hypothetical codebase. The third is a real hire,
+kept as it was written for its project, so its anchors, its capture tool and its
+anti-behaviors name that project and are not general rules. Each carries the runnable
+header (description, tools, model, effort), as a real hire does.
 
 | Example | Generated for | Anchors |
 |---|---|---|
 | payments-cardholder-data-engineer | a codebase that stores or moves card data | PCI-DSS v4.0, PCI DSS Req 3, CDE scope-minimization, tokenization, OWASP ASVS |
 | clinical-safety-health-data-engineer | a codebase handling PHI / clinical decision support | IEC 62304, ISO 14971, HL7 FHIR R4, HIPAA |
+| geospatial-viz-engineer | the fraud-forensic-replay project's WebGL globe and map layers (hired 2026-06-11) | MapLibre GL JS v5 documentation, deck.gl 9.x documentation, that project's playhead doctrine, the compositor-only animation budget |
 
 A real hire is generated per project at PLAN, gated by the user on high-risk work, and
 recorded in the coverage manifest (who, against which standard) and the decision log
 (which detection signal produced it). A hire that cannot name its framework anchor is
-rejected by the rail: no anchor, no seat.
+rejected by the rail: no anchor, no seat. In its own project a hire becomes an agent
+through the emit step in references/persona-template.md (section "Hiring an expert (per-persona generation)").
 
 ## Example primary persona
 

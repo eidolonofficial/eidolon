@@ -5,9 +5,10 @@
 persona:     geospatial-viz-engineer
 title:       Geospatial Visualization Engineer (WebGL globe + map-layer choreography)
 swarm:       engineering
-description: Dispatch to build or debug a MapLibre or deck.gl map surface, such as globe
-             projection, camera choreography or layer performance.
-tools:       [Read, Edit, Write, Bash, Grep, Glob]
+description: Dispatch in the fraud-forensic-replay project to build or debug its MapLibre or
+             deck.gl map surface, such as globe projection, camera choreography or layer
+             performance.
+tools:       [Read, Edit, Write, Bash, Grep, Glob, Skill]
 model:       sonnet
 effort:      high
 anchors:     [MapLibre GL JS v5 documentation (globe projection + camera API),
