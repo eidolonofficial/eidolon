@@ -80,8 +80,15 @@ test("lib: withoutMessage keeps a message span the shell would run a command fro
     assert.ok(!withoutMessage(cmd).includes("clean"), cmd);
   // a command substitution in double quotes, after the heredoc inside $(...), or in an unquoted heredoc runs
   for (const cmd of ['git commit -m "$(git clean -fdx)"', 'git commit -m "`git clean -fdx`"', "git commit -m \"$(cat <<'EOF'\nx\nEOF\ngit clean -fdx\n)\"",
-    "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)$(git clean -fdx)\"", "git commit -F - <<EOF\n$(git clean -fdx)\nEOF"])
+    "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)$(git clean -fdx)\"", "git commit -F - <<EOF\n$(git clean -fdx)\nEOF",
+    // a command after the delimiter on its opening line, a body the shell ends at the first delimiter line, and a
+    // line that opens two heredocs, whose first body the shell expands
+    "git commit -m \"$(cat <<'EOF' ; git clean -fdx\nx\nEOF\n)\"", "git commit -m \"$(cat <<'EOF'\nx\nEOF\ngit clean -fdx\nEOF\n)\"",
+    "git commit -F - <<A <<'B'\n$(git clean -fdx)\nA\nb\nB"])
     assert.ok(withoutMessage(cmd).includes("git clean -fdx"), cmd);
+  // two usual messages in one command both go, and the text between them stays
+  const two = withoutMessage("git commit -m \"$(cat <<'EOF'\none\nEOF\n)\" && git clean -fdx && git commit -m \"$(cat <<'X'\ntwo\nX\n)\"");
+  assert.ok(two.includes("git clean -fdx") && !two.includes("one") && !two.includes("two"), two);
 });
 
 test("lib: touchesHookSuite means the governance suite, not application hooks dirs", () => {

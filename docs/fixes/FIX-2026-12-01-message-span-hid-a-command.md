@@ -50,3 +50,22 @@ direction this record accepts.
 
 A test that feeds each net a command whose dangerous part sits inside a message span, in each quoting
 the shell treats differently, next to the test that a plain message naming the same words passes.
+
+## Addendum: the wrapper's opening line and end, and two heredocs on one line
+
+Added on 2026-12-01, after a seventh automated security review of the pushed branch. On the code at
+a31fbce, `withoutMessage` still dropped three spans the shell runs a command from; each is now kept,
+with a case in "lib: withoutMessage keeps a message span the shell would run a command from":
+
+- `-m "$(cat <<'EOF' ; git clean -fdx` with a body: text after the delimiter on the opening line runs.
+  The wrapper now goes only when that line holds nothing after the delimiter.
+- A body with a second delimiter line: the shell ends the body at the first one and runs what
+  follows it. The wrapper now goes only when `)"` follows the first delimiter line directly, found by
+  a walk over the command instead of one lazy pattern that could reach a later delimiter line.
+- `git commit -F - <<A <<'B'`: the shell reads both bodies in turn and expands the first, while the
+  pattern looked only at the last, quoted, delimiter. A commit heredoc body now goes only when its line
+  opens one heredoc.
+
+A delimiter line with spaces around it ends a body here though the shell would read on; that only
+leaves more text for the nets to read. On the 100,000-character inputs above, `withoutMessage` now
+takes at most 201 ms.

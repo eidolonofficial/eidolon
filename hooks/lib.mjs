@@ -55,13 +55,33 @@ export function commitMessageOf(cmd, cwd) {
 // A span goes only when the shell runs nothing inside it: single quotes, double quotes with no $ or backtick, the
 // usual -m "$(cat <<'EOF' ... EOF)" (a quoted delimiter keeps the body literal), or a heredoc with a quoted
 // delimiter. -m "$(git clean -fdx)" or an unquoted heredoc holding $(...) stays, so the nets read what it runs.
-const MESSAGE_HEREDOC = /(?:^|\s)(?:--message=?|-[a-zA-Z]*m)\s*"\$\(\s*cat\s*<<-?[ \t]*(['"])(\w+)\1[^\n]*\n[^]*?\n[ \t]*\2[ \t]*\n?\s*\)"/g;
+// A heredoc body ends at the FIRST line that is its delimiter, as in the shell; a line with spaces around the
+// delimiter also ends it here, which only leaves more text to read.
+const MESSAGE_HEREDOC = /(?:^|\s)(?:--message=?|-[a-zA-Z]*m)\s*"\$\(\s*cat\s*<<-?[ \t]*(['"])(\w+)\1[ \t]*\n/g;
 const COMMIT_HEREDOC = /(git\b[^\n]*\bcommit\b[^\n]*<<-?[ \t]*(['"]?)(\w+)\2[^\n]*)\n[^]*?\n[ \t]*\3[ \t]*(?=\n|$)/g;
+// The -m "$(cat <<'EOF' span goes only when its opening line holds nothing after the delimiter and )" follows the
+// first delimiter line directly; otherwise the shell can run something in it, and the whole span stays.
+function withoutMessageHeredoc(cmd) {
+  let out = "", from = 0;
+  for (const m of cmd.matchAll(MESSAGE_HEREDOC)) {
+    if (m.index < from) continue;
+    const end = new RegExp(`\\n[ \\t]*${m[2]}[ \\t]*(?=\\n|$)`, "g");
+    end.lastIndex = m.index + m[0].length - 1;
+    const stop = end.exec(cmd);
+    if (!stop) continue;
+    const close = /\s*\)"/y;
+    close.lastIndex = stop.index + stop[0].length;
+    if (!close.test(cmd)) continue;
+    out += cmd.slice(from, m.index) + " ";
+    from = close.lastIndex;
+  }
+  return out + cmd.slice(from);
+}
 export function withoutMessage(cmd) {
-  return String(cmd)
-    .replace(MESSAGE_HEREDOC, " ")
+  return withoutMessageHeredoc(String(cmd))
     .replace(MESSAGE_FLAG, (span, quote, body) => (quote === "'" || !/[$`]/.test(body) ? " " : span))
-    .replace(COMMIT_HEREDOC, (all, head, quote) => (quote || !/[$`]/.test(all.slice(head.length)) ? head : all));
+    // a body goes only when its line opens one heredoc: with two, the shell reads both bodies in turn
+    .replace(COMMIT_HEREDOC, (all, head, quote) => ((quote || !/[$`]/.test(all.slice(head.length))) && head.match(/<</g).length === 1 ? head : all));
 }
 
 // True when the command references the governance hook suite: the hooks dir as
