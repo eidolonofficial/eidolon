@@ -25,12 +25,10 @@ language.
 
 ## Quickstart
 
-**Versions.** This README describes the code in this repository; [CHANGELOG.md](CHANGELOG.md) shows
-what is released. Until 0.2 is released, the zip, npm and a clone at the newest tag install 0.1.3,
-which has no `agents/`, no `workflows/`, no glossary and no `--guards` or `--unwire`, and whose
-project install wires hooks. The plugin route in step 3 works once Hearth publishes its plugin
-(see [Hearth's README](https://github.com/eidolonofficial/Hearth)); until a Hearth release bundles
-0.2, it installs 0.1.3 too.
+**Versions.** This README describes the code in this repository, and [CHANGELOG.md](CHANGELOG.md)
+what each release changed. The plugin, the zip, npm and a clone at the newest tag install the
+newest release (0.2.0 or later; see [Hearth's README](https://github.com/eidolonofficial/Hearth)).
+A project install made with 0.1.3 or earlier wired hooks; "Uninstall" below says how to take them out.
 
 1. Install [Claude Code](https://code.claude.com/docs/en/overview), Node 22 or newer
    ([nodejs.org](https://nodejs.org); the first run needs it) and [Git](https://git-scm.com). In a

@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.2.0 (unreleased)
+## v0.2.0 (2026-12-01)
 
 The guard pack becomes an opt-in example, Eidolon generates a project's own safety rules,
 and the build pipeline gets an executor and a runnable agent roster. The decision record is
@@ -53,6 +53,9 @@ Fixed (each with a record in `docs/fixes/`):
   nothing-wired `--unwire --yes` writes nothing and exits 0, and the digest and work-type
   messages say more;
 - `scripts/verify-packet.mjs` wrote a packet for `--help` and for a missing spec;
+- on Windows `scripts/inspect-git-hooks.mjs --check` passed any post-commit file, though Git for
+  Windows runs a hook only when it starts with `#!` or ends in `.exe`; it now judges as Git does, and
+  its test runs on Windows instead of being skipped;
 - the executor's fix checker kept a run red on a note or a should-fix, and a lens whose text
   said "authored" got the security effort;
 - the starter guard's force-push rule reads each simple command and the text inside quotes,

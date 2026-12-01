@@ -93,8 +93,8 @@ test('a README with no "What asks" heading fails', () => {
 
 // The table of conditional skips is counted against the test files: one row per place where a test can be skipped.
 test("a test that can be skipped and has no row in the table of conditional skips fails, and names the file", () => {
-  const problems = checkReadme(root, dropLine(readme, "| `scripts/inspect-git-hooks.test.mjs` |"));
-  assert.ok(problems.some((p) => p.startsWith("skips: scripts/inspect-git-hooks.test.mjs has 1") && p.includes("lists 0")), problems.join("\n"));
+  const problems = checkReadme(root, dropLine(readme, "| `hooks/pipeline-2026-10-13.test.mjs` |"));
+  assert.ok(problems.some((p) => p.startsWith("skips: hooks/pipeline-2026-10-13.test.mjs has 1") && p.includes("lists 0")), problems.join("\n"));
 });
 
 test("a row in the table of conditional skips for a file that skips nothing, or that is not a test file, fails", () => {

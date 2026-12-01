@@ -111,3 +111,13 @@ and kept after, with a case in the same tests:
   lost its `'*'` pathspec. The subcommand is now the first word after git that is not a global option
   or the value of one (`-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`, `--super-prefix`,
   `--config-env`, `--attr-source`).
+
+## Addendum: an option word the scan cannot read
+
+Added on 2026-12-01, after a ninth automated security review of the pushed branch. `git -'C' commit
+checkout -m '*'` is `git -C commit checkout` to the shell, but the scan did not know `-'C'` as an
+option that takes a value, so it took `commit` for the subcommand and dropped the `'*'` pathspec, which
+the worker seat rule then did not see (allowed on the code at ec292ad, blocked after). An option word
+after git that is neither a global option with a separate value nor a known flag (`-p`, `--no-pager`,
+`--bare`, the `--x=value` forms and the like) now leaves the subcommand unknown, and no message is
+dropped from that command.

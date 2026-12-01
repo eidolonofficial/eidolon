@@ -60,6 +60,9 @@ const WORD_GIT = /(?:\S*\/)?git(?:\.exe)?(?=[\s;&|(){}]|$)/y;
 // git's subcommand is the first word after git that is not a global option or an option's value (git -C commit
 // checkout is a checkout in a folder named commit)
 const GIT_OPTION_WITH_VALUE = /(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source)(?=[\s;&|(){}]|$)/y;
+// git's global options that take no separate value; any other option word (an unknown one, or one spelled with quotes
+// such as -'C', which the shell reads as -C) leaves the subcommand unknown, and no message is dropped
+const GIT_FLAG = /(?:-[pPvh]|--(?:version|help|paginate|no-pager|no-replace-objects|no-lazy-fetch|no-optional-locks|no-advice|bare|literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs|html-path|man-path|info-path|exec-path)|--(?:git-dir|work-tree|namespace|super-prefix|config-env|attr-source|exec-path|list-cmds)=[^\s;&|(){}'"\\`$]*)(?=[\s;&|(){}]|$)/y;
 const WORD_SUB = /(?:commit|tag|merge|notes|stash)(?=[\s;&|(){}]|$)/y;
 // the delimiter word must end at its closing quote: <<'EOF'x has the delimiter EOFx
 const QUOTED_HEREDOC = /<<(-?)[ \t]*(['"])(\w+)\2(?=[\s;&|()<>]|$)/y;
@@ -92,7 +95,7 @@ export function withoutMessage(cmd) {
   const s = String(cmd);
   // PowerShell reads the typographic quotes U+2018 to U+201E as quotes and bash does not, so a command holding one
   // keeps its messages.
-  if (/[‘-„]/.test(s)) return s;
+  if (/[\u2018-\u201E]/.test(s)) return s;
   let out = "", i = 0, sawGit = false, expectSub = false, skipValue = false, gitMessage = false, gitCommit = false, pending = null;
   const keepRest = () => out + s.slice(i);
   while (i < s.length) {
@@ -108,7 +111,11 @@ export function withoutMessage(cmd) {
       if (!sawGit && WORD_GIT.test(s)) sawGit = expectSub = true;
       else if (expectSub) {
         if (skipValue) skipValue = false;
-        else if (c === "-") { GIT_OPTION_WITH_VALUE.lastIndex = i; skipValue = GIT_OPTION_WITH_VALUE.test(s); }
+        else if (c === "-") {
+          GIT_OPTION_WITH_VALUE.lastIndex = GIT_FLAG.lastIndex = i;
+          skipValue = GIT_OPTION_WITH_VALUE.test(s);
+          if (!skipValue && !GIT_FLAG.test(s)) expectSub = false;
+        }
         else {
           expectSub = false;
           WORD_SUB.lastIndex = i;

@@ -158,8 +158,9 @@ function pathspecReachesSeat(command) {
       const spec = quoted ? token.slice(1, -1) : token;
       // --pathspec-from-file and --pathspec-file-nul, quoted or abbreviated as git allows (--pat is enough)
       if (/^--pat/.test(spec)) return true;
-      // inside a word quoted whole, a parenthesis, % or @ is literal in both shells (a Next.js app/(group)/page.tsx)
-      if ((quoted ? /['"\\$`]/ : /['"\\$`()%]/).test(spec) || (!quoted && /^@\w/.test(spec))) return true;
+      // Inside a word quoted whole, a parenthesis or @ is literal in both shells (a Next.js app/(group)/page.tsx). A % is
+      // not: after PowerShell's --%, anywhere after git, %NAME% expands even inside quotes.
+      if ((quoted ? /['"\\$`%]/ : /['"\\$`()%]/).test(spec) || (!quoted && /^@\w/.test(spec))) return true;
       // a brace expands only with a comma or .. inside it (stash@{0} is a revision), and ~ only at the start of a word
       // (HEAD~1 is a revision); includes() keeps this linear on a long word
       if (spec.includes("{") && spec.includes("}") && (spec.includes(",") || spec.includes(".."))) return true;

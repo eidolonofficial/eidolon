@@ -1,8 +1,24 @@
 // Read-only Git-native post-commit discovery. Never creates, invokes or repairs hooks.
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, readdirSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+// Whether Git can run the hook, judged as Git judges it. Windows has no executable bit (Node's X_OK passes for any file
+// there), so Git for Windows runs a hook only when its name ends in .exe or its first two bytes are #!
+// (is_executable in Git's run-command.c). Elsewhere the executable bit decides.
+export function runnable(file, platform = process.platform) {
+  if (platform !== 'win32') {
+    try { accessSync(file, constants.X_OK); return true; } catch { return false; }
+  }
+  if (/\.exe$/i.test(file)) return true;
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const head = Buffer.alloc(2);
+    return readSync(fd, head, 0, 2, 0) === 2 && head.toString('latin1') === '#!';
+  } catch { return false; } finally { if (fd !== undefined) closeSync(fd); }
+}
 
 export function inspectGitHooks(project = '.', { env = process.env } = {}) {
   const cwd = resolve(project);
@@ -56,7 +72,7 @@ export function inspectGitHooks(project = '.', { env = process.env } = {}) {
     else {
       accessSync(postCommit.path, constants.R_OK);
       postCommit.status = 'present';
-      try { accessSync(postCommit.path, constants.X_OK); postCommit.executable = true; } catch { /* report only */ }
+      postCommit.executable = runnable(postCommit.path);
     }
   } catch (e) { postCommit.status = failure(e); }
   return result;

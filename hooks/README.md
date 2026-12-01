@@ -327,7 +327,7 @@ block:  (anti-behavior lines only when the seat declares them)
         folder (making the folder excepted), writes or deletes a glob directly under that folder, or discards or sweeps
         the whole tree (git checkout ., git restore ., a magic git pathspec such as :/, a git pathspec glob that can
         match the seat's path, a git pathspec the check cannot read whole: a quote inside a word, a backslash, $, a
-        backtick, a parenthesis, % or a PowerShell splat outside quotes, a brace expansion, a leading ~ or
+        backtick, %, a parenthesis or a PowerShell splat outside quotes, a brace expansion, a leading ~ or
         --pathspec-from-file in any spelling; git clean, any git stash but list and show, git reset --hard, --merge or
         --keep or an abbreviation of them, a forced git checkout or switch, git read-tree -u), as the parser or a git
         pattern reads it, with git found after a path or a quote and the command also read with empty quote pairs and
@@ -528,11 +528,10 @@ check. No test is marked todo.
 | `scripts/install-round2.test.mjs` | R2 F13 the `\\localhost\C$` admin-share spelling of the home directory or of its parent is refused | the system is not Windows | Windows only |
 | `scripts/install-round2.test.mjs` | the same test, at run time | on Windows, the temp directory is not on a drive letter | temp directory is not on a drive letter |
 | `scripts/install-round2.test.mjs` | the same test, at run time | on Windows, the admin share cannot be reached | admin share is unreachable |
-| `scripts/inspect-git-hooks.test.mjs` | the subtest "a post-commit without the executable bit fails the check" | the system is Windows | Windows has no executable bit, so chmod cannot make the hook non-executable |
 
-What a run reports as skipped, from the table: 1 on Windows in a checkout (the executable-bit subtest), 5 on Linux
-and macOS (the five Windows-only tests), and 2 more in a copy that ships no `.gitignore`, such as a Hearth bundle
-(N7 and H11). The continuous integration workflow runs the suite on all three systems, so every test in the table
+What a run reports as skipped, from the table: none on Windows in a checkout, 5 on Linux and macOS (the five
+Windows-only tests), and 2 more in a copy that ships no `.gitignore`, such as a Hearth bundle (N7 and H11). The
+continuous integration workflow runs the suite on all three systems, so every test in the table
 runs on at least one of them. The three run-time skips apply only on a Windows volume that lacks 8.3 names, a drive
 letter or a reachable admin share.
 

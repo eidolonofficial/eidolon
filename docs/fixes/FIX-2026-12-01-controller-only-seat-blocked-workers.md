@@ -268,3 +268,11 @@ digits, `. / - _`), with `$'...'` read as `'...'`: `g""it`, `'stash'` and `activ
 seen, while `'*'` and `'app/(group)/page.tsx'` keep their quotes. That reading only adds blocks.
 `git -C commit checkout -m '*'`, allowed on the code at 387697e because the message scan took its
 `'*'` for a message, now blocks; its cause is recorded in `FIX-2026-12-01-message-span-hid-a-command.md`.
+
+## Addendum: a % inside quotes still fails closed
+
+Added on 2026-12-01, after a ninth automated security review of the pushed branch. The addendum above
+let `%` pass inside a word quoted whole, with the parenthesis. In PowerShell, `--%` anywhere after git
+passes the rest of the line on with `%NAME%` expanded even inside quotes, and a `--%` before the verb
+is not among the words this check reads, so `git --% checkout -- "%SPEC%"` passed on the code at
+ec292ad. `%` now fails closed inside quotes too; a parenthesis and `@` stay literal there.

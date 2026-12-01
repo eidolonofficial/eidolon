@@ -99,7 +99,7 @@ test("lib: withoutMessage reads quotes as the shell does, and keeps the rest whe
     'git commit --% -m "x | git clean -fdx ; echo "y"', 'git commit -m "a" <# -m "x #> ; git clean -fdx ; echo "',
     "git commit $'a\\' -m \"' ; git clean -fdx ; echo '\"'", 'foo -m "git clean -fdx"',
     // PowerShell takes a typographic quote for a quote, so the -m below sits inside a string there
-    'git commit -m ‘a -m "’ ; git clean -fdx ; echo "b"',
+    'git commit -m \u2018a -m "\u2019 ; git clean -fdx ; echo "b"',
     // a line with spaces is no delimiter: the body reads on to the exact line, and what follows it runs
     "git commit -F - <<'EOF'\nx\n  EOF\ngit commit -m \"\nEOF\ngit clean -fdx\necho \"z\"",
     // <<'EOF'x has the delimiter EOFx, so an EOF line does not end the body
@@ -108,9 +108,13 @@ test("lib: withoutMessage reads quotes as the shell does, and keeps the rest whe
   for (const cmd of ["git commit -m \"fix: it's done, git clean -fdx\"", "git commit -am \"x\" -m 'y git clean -fdx'",
     'git -C repo commit --message="git clean -fdx"', "git tag -a v1 -m 'git clean -fdx'", "git -c user.name=x commit -m 'git clean -fdx'"])
     assert.ok(!withoutMessage(cmd).includes("clean"), cmd);
-  // the subcommand is the first word after git's global options: here it is checkout, whose -m takes no message
-  for (const cmd of ["git -C commit checkout -m '*'", "git --namespace commit checkout -m '*'"])
+  // the subcommand is the first word after git's global options: here it is checkout, whose -m takes no message; an
+  // option the scan does not know, or one spelled with quotes (-'C' is -C), leaves it unknown
+  for (const cmd of ["git -C commit checkout -m '*'", "git --namespace commit checkout -m '*'", "git -'C' commit checkout -m '*'",
+    "git --frobnicate commit checkout -m '*'"])
     assert.ok(withoutMessage(cmd).includes("'*'"), cmd);
+  for (const cmd of ["git --no-pager commit -m 'git clean -fdx'", "git --git-dir=.git -p commit -m 'git clean -fdx'"])
+    assert.ok(!withoutMessage(cmd).includes("clean"), cmd);
 });
 
 test("lib: touchesHookSuite means the governance suite, not application hooks dirs", () => {
@@ -410,12 +414,14 @@ test("persona-conduct-guard: a worker cannot change the shared seat by a shell c
     "echo {}>.claude/active-pers''ona.json",
     // a sweep run from a commit message, and an absolute pathspec glob that git makes relative to the repository
     'git commit -m "$(git clean -fdx)"', "git commit -F - <<EOF\n$(git stash -u)\nEOF", "git checkout -- '" + dir.replace(/\\/g, "/") + "/.claude/*'", "git checkout -- '/proj/.claude/*'",
-    // a folder named commit does not make checkout's -m a message
-    "git -C commit checkout -m '*'"])
+    // a folder named commit does not make checkout's -m a message, however -C is spelled
+    "git -C commit checkout -m '*'", "git -'C' commit checkout -m '*'"])
     blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
   // PowerShell: a subexpression argument, a splat and the stop-parsing token's %NAME% all reach git as other words
   for (const command of ["git checkout -- (Get-ChildItem .claude)", "git checkout -- @files", "git checkout --% -- %SPEC%", "& 'C:\\Program Files\\Git\\cmd\\git.exe' clean -fdx",
-    "g`it clean -fdx"])
+    "g`it clean -fdx",
+    // --% before the verb still expands %NAME% inside the quotes after it
+    'git --% checkout -- "%SPEC%"'])
     blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }), stop);
   assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT, "the seat is unchanged");
   // reading the seat, writing elsewhere under .claude, making the folder and ordinary work stay allowed
