@@ -207,18 +207,24 @@ function expandWord(word, budget = { words: 256, chars: 1 << 20 }) {
   }
   return --budget.words < 0 ? null : [word];
 }
-// A bash command's words and the gaps between them, split where bash splits: at whitespace outside quotes and not after a
-// backslash, so {clean,-e,"a b"} and {clean,-e,a\ b} stay one word. A quote left open reads as split at every space.
-function shellSplit(s) {
-  const parts = []; let quote = "", start = 0, gap = false;
+// One pass over a bash command. `parts` holds its words and the gaps between them, split where bash splits (at whitespace
+// outside quotes and not after a backslash, so {clean,-e,"a b"} stays one word), with each brace inside quotes masked:
+// bash expands none there. `flat` is the command with each brace or comma inside quotes made a space, for a nested shell
+// (bash -c "git {clean,-fdx}") that would expand them; it never grows, so it costs what the command costs.
+const OPEN = String.fromCharCode(1), CLOSE = String.fromCharCode(2);
+function shellRead(s) {
+  const parts = []; let quote = "", gap = false, word = "", flat = "";
   for (let i = 0; i < s.length; i++) {
-    const c = s[i], here = !quote && (c === " " || c === "\t" || c === "\n" || c === "\r");
-    if (here !== gap) { parts.push(s.slice(start, i)); start = i; gap = here; }
-    if (c === "\\" && quote !== "'") i++;
+    let c = s[i];
+    const here = !quote && (c === " " || c === "\t" || c === "\n" || c === "\r");
+    if (here !== gap) { parts.push(word); word = ""; gap = here; }
+    if (c === "\\" && quote !== "'" && i + 1 < s.length) c += s[++i];
     else if (quote ? c === quote : c === "'" || c === '"') quote = quote ? "" : c;
+    else if (quote && (c === "{" || c === "}" || c === ",")) { flat += " "; word += c === "{" ? OPEN : c === "}" ? CLOSE : c; continue; }
+    flat += c; word += c;
   }
-  parts.push(s.slice(start));
-  return quote ? s.split(/(\s+)/) : parts;
+  parts.push(word);
+  return { parts, flat };
 }
 // {a..e}, {1..9} and a step ({1..9..2}); a numeric run past 256 spells no git word and is read as written.
 function sequence(body) {
@@ -250,14 +256,16 @@ function shellChangesSeat(j, root, expanded = false) {
   const unquote = (s) => (j.shell_language === "powershell" ? s.replace(/\\/g, "/").replace(/`/g, "") : s.replace(/\\/g, ""))
     .replace(/\$(?=['"])/g, "").replace(/(['"])([\w.\/-]*)\1/g, "$2");
   const bare = withoutMessage(command); // a commit message may name these words
-  // A bash command with a brace group is judged again as bash expands it, with its quotes dropped (bash -c "git {clean,-fdx}"
-  // runs git clean too). A word the expansion cannot finish, or more than 256 words added in all, fails closed: each added
-  // word is a path the parser looks up, and a crafted command must not stall the hook.
+  // A bash command with a brace group outside quotes is judged again as bash expands it. A word the expansion cannot
+  // finish, or more than 256 words added in all, fails closed: each added word is a path the parser looks up, and a crafted
+  // command must not stall the hook. Braces inside quotes reach only the sweep pattern, flattened.
   if (!expanded && j.shell_language !== "powershell" && bare.includes("{")) {
-    const words = shellSplit(bare).map((w) => (w.includes("{") ? expandWord(w) : [w]));
+    const { parts, flat } = shellRead(bare);
+    if (flat !== bare && [flat, unquote(flat)].some((c) => GIT_SWEEP.test(c))) return true;
+    const words = parts.map((w) => (w.includes("{") ? expandWord(w) : [w]));
     if (words.includes(null) || words.reduce((n, w) => n + w.length - 1, 0) > 256) return true;
-    const reading = words.map((w) => w.join(" ")).join("");
-    if (reading !== bare && shellChangesSeat({ ...j, tool_input: { command: reading.replace(/["']/g, "") } }, root, true)) return true;
+    const reading = words.map((w) => w.join(" ")).join("").split(OPEN).join("{").split(CLOSE).join("}");
+    if (reading !== bare && shellChangesSeat({ ...j, tool_input: { command: reading } }, root, true)) return true;
   }
   if ([bare, unquote(bare)].some((c) => GIT_SWEEP.test(c) || pathspecReachesSeat(c))) return true;
   // shortcut: a lexical net for what the parser cannot place (a > glued to a word, input piped into Remove-Item, a .NET

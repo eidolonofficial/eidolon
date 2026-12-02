@@ -139,6 +139,13 @@ test('F65 a worker\'s brace-spelled git sweep is read as bash expands it, so it 
   for (const c of ['git stash show stash@{0}', 'git reset HEAD@{1}', 'git checkout @{-1}', 'mkdir -p src/{a,b}', 'echo {a,b}', 'for i in {1..3}; do npm test; done',
     'git grep -nE "[0-9]{2,4}"', 'git log --format=%h{a,b}', 'for i in {1..5000}; do :; done', 'echo ${HOME}'])
     silent(conduct(root, {tool_name: 'Bash', tool_input: {command: c}, ...FREE}), c);
+  // bash expands no brace inside quotes, so code, JSON and text in quotes neither multiply nor fail closed: inline code, a
+  // nested JSON body, a heredoc whose apostrophes open and close quotes, and quoted text whose copies would hold 300 words each
+  const json = '{"a":{"b":1,"c":2},"d":{"e":3,"f":4},"g":{"h":5,"i":6},"j":{"k":7,"l":8},"m":{"n":9,"o":10},"p":{"q":11,"r":12},"s":{"t":13,"u":14},"v":{"w":15,"x":16},"y":{"z":17,"zz":18}}';
+  for (const c of ['node -e "' + 'f({a:1,b:2});'.repeat(9) + '"', "curl -d '" + json + "' http://localhost:3000/x",
+    "cat > src/x.js <<'EOF'\n// it's the first\nconst a = {b:1,c:2};\nconst d = {e:1,f:2};\n// don't stop\nconst g = {h:1,i:2};\nEOF",
+    'echo "' + ('w '.repeat(40) + '{a, b} ').repeat(7) + '" > src/n.md'])
+    silent(conduct(root, {tool_name: 'Bash', tool_input: {command: c}, ...FREE}), c.slice(0, 60));
   // what the check cannot finish reading fails closed, and the expansion is bounded: a 1024-word product, a group of 200000
   // commas, a group nested 300 deep, and 300 groups that add 300 words are each refused at once
   for (const c of ['echo ' + '{a,b}'.repeat(10), 'git {' + ','.repeat(200000) + '}', 'git ' + '{a,'.repeat(300) + '}'.repeat(300), 'git status' + ' src/{a,b}.ts'.repeat(300)])

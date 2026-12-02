@@ -73,14 +73,18 @@ Every case below is a worker's tool call that the guard the finding names let th
 
 `hooks/persona-conduct-guard.mjs`:
 
-- F65: a bash command that holds a brace group is judged a second time as bash expands it (comma lists and the
-  sequences `{a..e}`, `{1..9}`), with its quotes dropped so that `bash -c "git {clean,-fdx}"` is read too. Words are
-  split where bash splits them, at whitespace outside quotes and not after a backslash, so `git {clean,-fdx,-e,"a b"}`
-  and `git {clean,-fdx,-e,a\ b}` keep the group whole (a quote left open falls back to splitting at every space). The
-  reading only adds blocks. It fails closed when a word expands past 256 words or a megabyte of work, or when the
-  command gains more than 256 words in all: each added word is a path the parser looks up on disk. Without that bound
-  (a0ed4ad) a command of 2000 groups (`git status src/{a,b}.ts ...`) took 3.8 seconds in the evaluator, against 30
-  milliseconds before the fix and after it.
+- F65: a bash command with a brace group outside quotes is judged a second time as bash expands it (comma lists and
+  the sequences `{a..e}`, `{1..9}`), with every check the seat net makes. Words are split where bash splits them, at
+  whitespace outside quotes and not after a backslash, so `git {clean,-fdx,-e,"a b"}` and `git {clean,-fdx,-e,a\ b}`
+  keep the group whole. bash expands no brace inside quotes, so those do not expand: code, JSON and text in quotes
+  neither multiply nor fail closed. A nested shell would expand them (`bash -c "git {clean,-fdx}"`), so the sweep
+  pattern alone also reads the command with each brace and comma inside quotes made a space, a reading that never
+  grows. The expansion only adds blocks. It fails closed when a word expands past 256 words or a megabyte of work, or
+  when the command gains more than 256 words in all: each added word is a path the parser looks up on disk.
+  Measured in the evaluator: without the 256-word bound (a0ed4ad) 2000 groups (`git status src/{a,b}.ts ...`) took
+  3.8 seconds, against 30 milliseconds before the fix and after it; with quoted groups expanding too (9646e39) a 1 KB
+  quoted `echo` of 7 groups took 52 seconds and quoted inline code and JSON were blocked, against under 20
+  milliseconds and no block now.
 - F77: a worker's Write or Edit blocks when its canonical target (`rawTarget`) is the canonical seat path, both folded
   by one shared `fold`: lowercase on Windows and macOS, and on Windows without a trailing dot or space. The raw regex
   stays as an extra check. The shell route uses the same `fold`, so it now folds case on macOS too.
@@ -120,6 +124,10 @@ recommendation put elsewhere):
 - A review of the first commit (a0ed4ad) found three more spellings: a quoted or escaped space inside the group
   (F65), a brace-spelled subcommand (F18, F89) and a brace-spelled submodule verb (F90). Their cases went into the
   same tests, which failed against a0ed4ad's hooks (tests 8, pass 5, fail 3) and pass after the second commit.
+- A review of the second commit (9646e39) found that a quoted argument, now one word, expanded groups bash leaves
+  alone: false blocks and a stall. Quoted inline code, a nested JSON body, a heredoc with apostrophes and a quoted
+  `echo` went into the F65 test's allowed list, which failed against 9646e39's hooks and passes after the fourth
+  commit.
 - Full suite on Windows (`node --test "hooks/*.test.mjs" "scripts/*.test.mjs"`): tests 529, pass 529, fail 0, cancelled 0,
   skipped 0. Before the fix, on the same base: tests 521, pass 521, fail 0, skipped 0.
 - Gates: `node scripts/selfcheck.mjs`, `node scripts/eidolon-audit.mjs`, `node scripts/hooks-readme-check.mjs`,
