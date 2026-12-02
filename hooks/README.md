@@ -37,7 +37,7 @@ This file is checked against the code by `node scripts/hooks-readme-check.mjs`. 
 an evaluator, a wiring entry or a test skip changes, change this file in the same commit; never
 silence the check.
 
-Shared modules: `lib.mjs`, `operation.mjs`, `shell-operation.mjs`, `confined-path.mjs`, `suite-evaluators.mjs`, `dispatch-evaluators.mjs`, `lanes.mjs`, `policy-manifest.mjs`.
+Shared modules: `lib.mjs`, `operation.mjs`, `shell-operation.mjs`, `confined-path.mjs`, `suite-evaluators.mjs`, `dispatch-evaluators.mjs`, `lanes.mjs`, `policy-manifest.mjs`, `trusted-exe.mjs` (every program a hook or script starts, such as git or tar, is found on PATH, never in the project folder).
 
 ## Wiring
 

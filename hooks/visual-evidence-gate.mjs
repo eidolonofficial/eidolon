@@ -19,6 +19,7 @@
 // Wire standalone or via hooks/guard-bash.mjs.
 
 import { execFileSync } from "node:child_process";
+import { trustedExe } from "./trusted-exe.mjs";
 import { runHook, isGitCommit, commitMessageOf, withoutMessage, emitVerdict } from "./lib.mjs";
 import { tolerant } from "./shell-operation.mjs";
 
@@ -35,7 +36,7 @@ export const evalVisualEvidence = tolerant((j) => {
 
   const git = (args) => {
     try {
-      return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      return execFileSync(trustedExe("git"), args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     } catch { return ""; } // not a git repo: nothing to gate
   };
 

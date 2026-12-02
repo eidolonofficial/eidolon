@@ -32,6 +32,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planInstall, applyPlan } from './install.mjs';
 import { checkPacket } from './verify-packet.mjs';
+import { trustedExe } from '../hooks/trusted-exe.mjs';
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tiny-app');
 const CHECK_FILE = 'checks/slug.check.mjs';
@@ -99,7 +100,7 @@ const collector = () => {
   return { rows, check };
 };
 const sh = (cmd, args, cwd) => {
-  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', windowsHide: true });
+  const r = spawnSync(trustedExe(cmd), args, { cwd, encoding: 'utf8', windowsHide: true });
   if (r.status !== 0) throw Error(`${cmd} ${args.join(' ')} failed: ${(r.stderr || r.error?.message || '').trim()}`);
   return r.stdout;
 };
@@ -140,7 +141,7 @@ export function judge({ project, base, tier, events, userDirs, gate = defaultGat
 }
 
 // ---- the run -----------------------------------------------------------------------------------------------------
-const defaultRun = (cmd, args, o) => spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 30, ...o });
+const defaultRun = (cmd, args, o) => spawnSync(trustedExe(cmd), args, { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 30, ...o });
 const defaultInstall = (project, source) => applyPlan(planInstall({ project, sources: source ? [{ name: 'eidolon', source }] : undefined }), { dryRun: false });
 const firstLine = text => (text || '').trim().split('\n')[0].slice(0, 200);
 const report = rows => rows.map(r => `  ${r.ok ? 'ok  ' : 'FAIL'}  ${r.name}${r.detail ? ': ' + r.detail : ''}`);

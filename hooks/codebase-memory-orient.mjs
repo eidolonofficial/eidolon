@@ -16,6 +16,7 @@
 // Deterministic; additive; never blocks; never crashes a session start (sibling of
 // graphify-orient / session-restore). Any failure -> exit 0 silently so the fallback fires.
 import { execFileSync } from "node:child_process";
+import { outsideProgram } from "./trusted-exe.mjs";
 import { readFileSync, writeFileSync, readdirSync, unlinkSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -132,7 +133,9 @@ function main() {
     // Query the code graph. Any failure -> exit 0 silently so graphify-orient fires.
     let arch;
     try {
-      const out = execFileSync(exe, ["cli", "get_architecture", JSON.stringify({ project })], {
+      const program = outsideProgram(exe, repoRoot(cwd));
+      if (!program) process.exit(0); // a program inside the project is one the repository ships
+      const out = execFileSync(program, ["cli", "get_architecture", JSON.stringify({ project })], {
         cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 10000,
         stdio: ["ignore", "pipe", "ignore"],
       });

@@ -1,6 +1,7 @@
 // Inspect parsed Git arguments; message text is not a command flag.
 import {runHook, emitVerdict, withoutMessage} from './lib.mjs';
 import {spawnSync} from 'node:child_process';
+import {trustedExe} from './trusted-exe.mjs';
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {branchTracking, gitOperations, overridesGitDir, overridesHooksPath, protectedKind, tolerant} from './shell-operation.mjs';
@@ -25,7 +26,7 @@ const INCLUDE_CONFIG = /^include(?:if\.[^=]*)?\.path$/i;
 // The one spawner the whole-tree check uses, so a test can count its git calls.
 export const gitSpawn = {fn: spawnSync};
 const git = (cwd, args) => {
-  const r = gitSpawn.fn('git', ['-c', 'core.fsmonitor=false', '-C', cwd, ...args], {encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: {...process.env, GIT_OPTIONAL_LOCKS: '0'}});
+  const r = gitSpawn.fn(trustedExe('git'), ['-c', 'core.fsmonitor=false', '-C', cwd, ...args], {encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: {...process.env, GIT_OPTIONAL_LOCKS: '0'}});
   return r.error || r.status !== 0 ? null : r.stdout;
 };
 const UPSTREAM = '@{upstream}';

@@ -17,7 +17,7 @@ import { planInstall } from "./install.mjs";
 import { stable } from "../hooks/policy-manifest.mjs";
 
 const SHARED = ["lib.mjs", "operation.mjs", "shell-operation.mjs", "confined-path.mjs",
-  "suite-evaluators.mjs", "dispatch-evaluators.mjs", "lanes.mjs", "policy-manifest.mjs"];
+  "suite-evaluators.mjs", "dispatch-evaluators.mjs", "lanes.mjs", "policy-manifest.mjs", "trusted-exe.mjs"];
 const DASH = /[\u2013\u2014]/;
 const PROJECT_DIR = "${CLAUDE_PROJECT_DIR}";
 // A place where a test can be skipped or parked: a skip or todo option, or a .skip( or .todo( call.

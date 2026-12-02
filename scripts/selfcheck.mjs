@@ -29,7 +29,7 @@ if (existsSync(hooksDir)) {
   for (const f of readdirSync(hooksDir)) {
     if (!f.endsWith(".mjs")) continue;
     const file = join(hooksDir, f);
-    try { execFileSync("node", ["--check", file], { stdio: "pipe" }); pass("hook parses: " + f); }
+    try { execFileSync(process.execPath, ["--check", file], { stdio: "pipe" }); pass("hook parses: " + f); }
     catch { fail("hook does not parse: " + file); }
   }
 }
@@ -82,18 +82,18 @@ if (profile) {
 
 // 4. hooks/README.md matches the code (wiring, evaluator order, hook rows)
 if (existsSync(join(dir, "hooks", "README.md")) && existsSync(join(dir, "hooks", "suite-evaluators.mjs"))) {
-  try { execFileSync("node", [join(dirname(fileURLToPath(import.meta.url)), "hooks-readme-check.mjs"), dir], { stdio: "pipe" }); pass("hooks/README.md matches the code"); }
+  try { execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "hooks-readme-check.mjs"), dir], { stdio: "pipe" }); pass("hooks/README.md matches the code"); }
   catch (e) { fail("hooks/README.md drifts from the code: " + String(e.stderr || e.message).trim()); }
 }
 
 // 5. the agent roster: agents/ is exactly what the emitter makes from the personas, and every agent file is well-formed
 const scripts = dirname(fileURLToPath(import.meta.url));
 if (existsSync(join(dir, "agents")) && existsSync(join(scripts, "emit-agents.mjs"))) {
-  try { execFileSync("node", [join(scripts, "emit-agents.mjs"), "--check", dir], { stdio: "pipe" }); pass("agents/ matches the personas it is generated from"); }
+  try { execFileSync(process.execPath, [join(scripts, "emit-agents.mjs"), "--check", dir], { stdio: "pipe" }); pass("agents/ matches the personas it is generated from"); }
   catch (e) { fail("agents/ drifts from the personas: " + String(e.stderr || e.stdout || e.message).trim()); }
   const agents = readdirSync(join(dir, "agents")).filter((f) => f.endsWith(".md")).map((f) => join(dir, "agents", f));
   if (agents.length) {
-    try { execFileSync("node", [join(scripts, "persona-lint.mjs"), "--agent", ...agents], { stdio: "pipe" }); pass("every agent file is well-formed (" + agents.length + ")"); }
+    try { execFileSync(process.execPath, [join(scripts, "persona-lint.mjs"), "--agent", ...agents], { stdio: "pipe" }); pass("every agent file is well-formed (" + agents.length + ")"); }
     catch (e) { fail("an agent file is malformed: " + String(e.stderr || e.stdout || e.message).trim()); }
   }
 }

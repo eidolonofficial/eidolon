@@ -13,13 +13,14 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { trustedExe } from "./trusted-exe.mjs";
 import { join } from "node:path";
 
 // Deterministic git facts; every field fails open independently, so a non-repo cwd or a
 // git error yields an empty fact set rather than aborting the snapshot.
 function gitFacts(cwd) {
   const g = (args) => {
-    try { return execFileSync("git", args, { cwd, encoding: "utf8" }).trim(); }
+    try { return execFileSync(trustedExe("git"), args, { cwd, encoding: "utf8" }).trim(); }
     catch { return ""; }
   };
   const facts = {};

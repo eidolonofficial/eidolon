@@ -316,7 +316,7 @@ test('F11 replacing an existing skill previews added, changed and removed files'
 function cliFixture(t) {
   const base = tmp(t); mkdirSync(join(base, 'scripts')); mkdirSync(join(base, 'hooks'));
   copyFileSync(script, join(base, 'scripts/install.mjs'));
-  for (const f of ['confined-path.mjs', 'policy-manifest.mjs', 'operation.mjs']) copyFileSync(join(source, 'hooks', f), join(base, 'hooks', f));
+  for (const f of ['confined-path.mjs', 'policy-manifest.mjs', 'operation.mjs', 'trusted-exe.mjs']) copyFileSync(join(source, 'hooks', f), join(base, 'hooks', f));
   put(base, 'SKILL.md', '---\nname: eidolon\ndescription: fixture\n---\n');
   const home = tmp(t), env = fakeEnv(t), run = (...a) => spawnSync(process.execPath, [join(base, 'scripts/install.mjs'), '--home', home, ...a], { encoding: 'utf8', env });
   return { home, run };
@@ -348,7 +348,7 @@ const pathsOf = plan => plan.items.map(i => i.path);
 function projectCli(t) {
   const base = skillSrc(t, 'eidolon'), env = fakeEnv(t); mkdirSync(join(base, 'scripts'));
   copyFileSync(script, join(base, 'scripts/install.mjs'));
-  for (const f of ['confined-path.mjs', 'policy-manifest.mjs', 'operation.mjs']) copyFileSync(join(source, 'hooks', f), join(base, 'hooks', f));
+  for (const f of ['confined-path.mjs', 'policy-manifest.mjs', 'operation.mjs', 'trusted-exe.mjs']) copyFileSync(join(source, 'hooks', f), join(base, 'hooks', f));
   return (...a) => spawnSync(process.execPath, [join(base, 'scripts/install.mjs'), ...a], { encoding: 'utf8', env });
 }
 
