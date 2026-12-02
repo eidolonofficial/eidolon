@@ -30,6 +30,9 @@ fields:          name, description, tools, disallowedTools, model, effort, maxTu
 name:            at most 256 characters, no colon, no leading hyphen; it need not match the file name; hooks receive it as agent_type
 tools:           a comma string or a YAML list; when omitted the agent inherits every tool
 disallowedTools: the same format; an entry removes the whole tool, even an entry scoped like Bash(git push *)
+tool_scope:      whether a scoped entry such as WebFetch(domain:HOST) in tools limits the agent is not documented (read
+                 2026-12-02); scope a tool with a permission rule in settings, which the documentation says applies to the main
+                 conversation and to subagents, or with a PreToolUse hook in the agent's frontmatter
 model:           sonnet | opus | haiku | fable | inherit, or a full model id; inherit and an omitted key both mean the parent's model
 model_order:     the model on the Agent call (alias only), then the file, then CLAUDE_CODE_SUBAGENT_MODEL, then the parent;
                  CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 [2.1.257] ignores the call and the file
@@ -208,6 +211,11 @@ names:           a skill is /PLUGIN:SKILL (the bare name works only when no othe
 install:         claude plugin marketplace add OWNER/REPO (with --scope user, project or local), then
                  claude plugin install PLUGIN@MARKETPLACE; in one step, claude plugin install PLUGIN --marketplace OWNER/REPO [2.1.292];
                  inside a session, /plugin marketplace add PATH
+sources:         the shell command and the session command take the same sources: a local directory (or its marketplace.json),
+                 OWNER/REPO or a git URL; #REF after OWNER/REPO or a git URL pins a branch or tag. A commit is pinned only as the
+                 ref of a source object, such as an extraKnownMarketplaces entry [2.1.324]; inside marketplace.json a github, url
+                 or git-subdir plugin source takes ref and sha (the full 40-character commit, which wins), and an npm source a
+                 version (read 2026-12-02)
 project_scope:   enabledPlugins in .claude/settings.json, keyed PLUGIN@MARKETPLACE with true or false, turns a plugin on for
                  everyone who opens the project and does not install it; claude plugin install PLUGIN@MARKETPLACE --scope project
                  writes it; a person opts out with false in .claude/settings.local.json

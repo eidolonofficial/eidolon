@@ -23,8 +23,14 @@ local_only:       a tool enters this list only if the text it touches stays on t
 high_trust:       anything that rewrites a tool call or its result before the model sees it
                   (a hook, a proxy) is a trust boundary: pin its version and read its diff before an upgrade;
                   when the guard pack (the opt-in example hooks, hooks/README.md) is installed, never remove it to save tokens
-consent:          one AskUserQuestion per install, with the name, source, license and the
-                  why/liability line; a declined offer is not asked again that session
+pinned:           every install is pinned and reviewed first, as references/security-policy.md
+                  (default_deny, new_dependency) and references/find-skills-reach.md require: the
+                  controller picks one release (a tag or a full commit SHA for a repository or a
+                  plugin marketplace, an exact version for a package), reads what runs on install at
+                  that release, and installs exactly it; never the latest version or a default branch
+consent:          one AskUserQuestion per install, with the name, source, pinned release, what runs
+                  on install, license and the why/liability line; a declined offer is not asked again
+                  that session
 ```
 
 ## The vetted set
@@ -73,8 +79,13 @@ budget:     the brief states turns or tokens per leg; the wave plan states the c
 Setup detects what is present (the plugin ids in the user's settings, `rtk --version`,
 the headroom MCP tools, `repomix --version`, the graph and memory tools from Stage 7)
 and offers the rest in one AskUserQuestion per gap, in this order: ponytail, caveman
-with cavecrew, rtk, headroom, repomix. Each option shows the name, the source, the
-license and one line on what it changes. Declined stays declined for the session. On a
-yes the controller runs the install command shown above, verifies the result (the plugin
+with cavecrew, rtk, headroom, repomix. Each option shows the name, the source, the pinned
+release, what runs on install, the license and one line on what it changes. Declined
+stays declined for the session. The install commands in the table name no release; the
+controller adds the one it read: `#TAG` after the marketplace source
+(`/plugin marketplace add OWNER/REPO#TAG`; a commit SHA goes in the `ref` of a source
+object, references/current-platform-contract.md, "Plugins"), `@VERSION` for npx,
+`==VERSION` for uv and pip, the release asset for a binary. On a
+yes the controller runs that pinned command, verifies the result (the plugin
 appears in `/plugin`, the binary answers `--version`, the MCP tools list), and records
 the choice in CREDITS.md and the decision log.

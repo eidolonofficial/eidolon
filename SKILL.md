@@ -77,7 +77,8 @@ safety_rules:
 
 1. If no path was given, use `.`; do not ask for one.
 2. Run `node <skill root>/scripts/check-updates.mjs` (two requests to GitHub at most once a day; it
-   writes only a small cache file in the OS temp folder; `EIDOLON_UPDATE_CHECK=0` turns it off). If it prints `UPDATE AVAILABLE`, name both versions and
+   writes only a small cache file, `eidolon/update-check.json` under `$XDG_CACHE_HOME` or `~/.cache`;
+   `EIDOLON_UPDATE_CHECK=0` turns it off). If it prints `UPDATE AVAILABLE`, name both versions and
    ask once, with AskUserQuestion, whether to update now. On yes, update the copy that is loaded: for
    the plugin, `claude plugin update eidolon@hearth`; otherwise `npx -y eidolon-hearth@latest --yes` for
    the user copy, with ` .` added for a project copy. Keep one copy per machine: a user copy wins over a

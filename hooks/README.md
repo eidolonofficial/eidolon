@@ -12,8 +12,8 @@ unwire:  node scripts/install.mjs --project PATH --unwire   (the same preview, d
          policy manifest lists and nothing else)
 who:     a person runs both. The agent does not wire the pack and does not unwire its own guards
 costs:
-  time:     one Node process starts for each matched call: every shell call, every Write or Edit (one before, one
-            after), every Agent or Task dispatch, every worker start and stop. Measured on 2026-12-01 on Windows 11
+  time:     one Node process starts for each matched call: every shell call, every Write, Edit, MultiEdit or
+            NotebookEdit (one before, one after), every Agent or Task dispatch, every worker start and stop. Measured on 2026-12-01 on Windows 11
             with Node 24, each of the six hooks started directly as the tests start it, 15 runs each: a median of
             100 to 140 ms per process in one pass and 150 to 260 ms in another on the same machine. The decision
             record that made the pack opt-in puts the cost under a host at about half a second per tool call
@@ -103,28 +103,28 @@ Run by `hooks/guard-bash.mjs`, order from `bashEvaluators` in `suite-evaluators.
 |---|---|---|---|---|
 | 1 | `evalManagedState` | policy-manifest.mjs | When `.eidolon/policy-manifest.json` exists, reads `.claude/settings.json` and refuses the call if `disableAllHooks` is true, a managed hook handler (its event, its matcher and the whole handler entry: type, command, args, timeout, onFailure) or a managed deny rule is missing, or the manifest or settings are unreadable or invalid. A hook that runs from an installed skill (`.claude/skills/eidolon/hooks/`) and finds no policy manifest blocks too, and that message alone names the recovery, a step for a person in a terminal at the project root: `node .claude/skills/eidolon/scripts/install.mjs --project . --guards` wires the pack again (with `--replace` when the installer says the skill already exists), and the same command with `--unwire` in place of `--guards` removes the wiring. A checkout that runs these hooks from `hooks/` with no manifest is not judged. | block |
 | 2 | `evalRuntimeIntegrity` | runtime-integrity-guard.mjs | Blocks a shell operation that changes an authority path (`.git`, a settings file anywhere, `.claude/eidolon-manifest.yaml`, `.eidolon/policy-manifest.json`, `.eidolon/sessions/`, `.claude/skills/eidolon/`); only an operand the command writes, appends to, deletes, re-permissions or links counts, so a read-only source (`cp .claude/settings.json /tmp/x`) passes. Blocks a shell write, append, truncate or delete aimed at a file that has more than one hard link, as it does for Write and Edit. A shell `-c`, `eval` or `iex` body that names nothing protected, holds no variable and nests no other body is parsed one level and judged like top-level commands. Asks for a mutation the parser cannot place (including an extraction, `find -exec` of an unknown verb and `xargs -a` of a mutating verb), a string run as code (`iex`, an encoded PowerShell command, a pipe into a shell), an interpreter body, `eval`, heredoc or substitution that names git, a protected path, `hooks` or `.claude`, a shell body that nests another body or cannot be parsed, `Start-Process` of a shell, and a command it cannot parse; a command it cannot parse whose raw text matches a block net blocks instead. See "What asks". Any other internal error blocks. It also reads what a command runs. A script file under the project root (`node x.js`, `python x.py`, `sh run.sh`, `bash run.sh`, `./run.sh`, `pwsh -File x.ps1`, `npm run <name>` when package.json names the script) is read (text, under 512 KB) and a shell script is parsed line by line with `cd` tracked, while a node, python or PowerShell script gets a lexical scan for mutation calls next to a protected name or parent literal (docs, hooks, .claude, .eidolon, .git, DECISIONS.md, the policy manifest) or next to a git command with a bypass flag; the verdicts are the ones a command naming that path gets (a record or authority path blocks, a hook asks the controller and blocks a worker, a git bypass blocks). The same scan reads the inline body of node -e, deno eval, python -c, ruby -e, perl -e, php -r and pwsh -Command, a heredoc fed to an interpreter, and a PowerShell `-EncodedCommand` body once decoded. A script that cannot be read or is over 512 KB asks. A subshell, `$( )` or backtick body gives its `cd` back when it closes, and a heredoc fed to a shell is parsed like a `-c` body. A local archive is listed before an extraction (zip central directory in node, `tar -tf` with a 10 second timeout; 7z and cpio ask) and blocks on an absolute entry, a `..` entry or an entry that lands on a protected path; a listing that fails asks. A PowerShell call-operator target held in a variable is resolved from a literal assignment in the same command, else it asks. A `git` alias from `.git/config` or the user's global config is expanded and judged as the expanded command; a shell alias asks, naming the alias. | block, ask |
-| 3 | `evalLane` | lanes.mjs | A worker's redirect or write, append, delete or link outside its `write` roots in `.claude/agent-scopes.json`, a write outside the project root, a path-shaped string literal or a trailing path-like argv operand of an interpreter inline body outside the lane, or a whole-tree git rewrite (`reset --hard`, `checkout <rev>`, `switch`, `merge`, `pull`, `rebase`, `am`, `cherry-pick`, `revert`, `stash`, `read-tree`, `checkout-index`). A worker may write scratch files under the OS temp directory, the literal `/tmp/` prefix, `$TMPDIR`, `$TEMP` and `$TMP`, but every scratch root that contains the project root is dropped, and the variable forms are dropped whenever the project sits inside the OS temp directory or `/tmp`. A worker's mutating verb whose operand is a glob or holds an unexpanded variable blocks unless the operand's literal prefix resolves inside its lane. A worker's script is judged by the literal targets of its mutation calls (outside the lane blocks, so an `npm run build` that writes `dist/` blocks a worker whose lane lacks `dist/`), an inline interpreter body that changes a file with no path literal blocks with the advice to use the Write tool, and a worker's script outside the project root asks (the controller's is not read). Every project gives a worker two scratch roots that are always allowed, `.eidolon/scratch/` and `<temp>/eidolon-scratch-<12 hex of the root's sha256>/`. See "Write lanes". | block, ask |
+| 3 | `evalLane` | lanes.mjs | A worker's redirect or write, append, delete or link outside its `write` roots in `.claude/agent-scopes.json`, a write outside the project root, a path-shaped string literal or a trailing path-like argv operand of an interpreter inline body outside the lane, or a whole-tree git rewrite (`reset --hard`, `--merge` or `--keep` or any abbreviation of them, `checkout <rev>`, `checkout <rev> --` with nothing after it, a lone `checkout` operand with no `--`, `switch`, `merge`, `pull`, `rebase`, `am`, `cherry-pick`, `revert`, `stash`, `read-tree`, `checkout-index`, `bisect` other than `log`, `view`, `visualize`, `terms` and `help`, `sparse-checkout` other than `list` and `check-rules`, `submodule update`, and a git subcommand word holding `{`, which bash expands first). A worker may write scratch files under the OS temp directory, the literal `/tmp/` prefix, `$TMPDIR`, `$TEMP` and `$TMP`, but every scratch root that contains the project root is dropped, and the variable forms are dropped whenever the project sits inside the OS temp directory or `/tmp`. A worker's mutating verb whose operand is a glob or holds an unexpanded variable blocks unless the operand's literal prefix resolves inside its lane. A worker's script is judged by the literal targets of its mutation calls (outside the lane blocks, so an `npm run build` that writes `dist/` blocks a worker whose lane lacks `dist/`), an inline interpreter body that changes a file with no path literal blocks with the advice to use the Write tool, and a worker's script outside the project root asks (the controller's is not read). Every project gives a worker two scratch roots that are always allowed, `.eidolon/scratch/` and `<temp>/eidolon-scratch-<12 hex of the root's sha256>/`. See "Write lanes". | block, ask |
 | 4 | `evalVerification` | verification-guard.mjs | A `git commit` whose message claims a visual or runtime result works ("looks good", "renders correctly", "works in the browser") and names no evidence (a screenshot, an image path, `evidence:`, `verified via`, `signal:`, `proof:`). | block |
-| 5 | `evalCommitQuality` | commit-quality-guard.mjs | Reads the parsed argv of each git invocation. Blocks `--no-verify` (and unambiguous prefixes, and `-n` on commit) on commit or push; a force push (`--force`, `--force-if-includes`, `-f`, a `+` refspec; `--force-with-lease` alone passes); a mirror push or `remote.*.mirror` or `remote.*.push` config; `include.path` config; a `core.hooksPath` override through `git -c`, `--config-env`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_PARAMETERS`, or a swapped `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM`; `git config core.hooksPath`; an alias that runs commit or push with a hook-skipping or force flag; `filter-branch` and `filter-repo`. Blocks a PowerShell command that sets `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` or `GIT_DIR` (`$env:`, `Set-Item env:`, `SetEnvironmentVariable`) and also runs git. Asks for a splat or an argument array in place of git arguments, and for a worktree overwrite (`reset --hard`, `--merge`, `--keep`, `checkout-index -f`, `read-tree -u` or `--reset`, `checkout -f`, `switch -f` or `--discard-changes`, `stash -u` or `-a`, `clean -f` with no pathspec). Blocks `GIT_DIR` set in a bash prefix, `export` or `declare -x` when git runs in the same command, unless it names this project's own `.git`, and a `GIT_CONFIG_KEY_n` or `GIT_CONFIG_VALUE_n` that holds a hooks path (a variable set in an earlier tool call is not tracked; Claude Code keeps no shell state between calls). For the controller, `git checkout <rev>`, `switch`, `merge`, `rebase`, `cherry-pick`, `revert` and `pull` compare HEAD with the target using read-only git commands (rev-parse, diff) and ask, listing the files, when a hook, a settings file, the policy manifest or a record would change (an added record file is an append and passes); a target that cannot be resolved asks, and a repository with no commit has nothing to rewrite. The raw patterns read the command without its commit message. Some cases ask; see "What asks". | block, ask |
+| 5 | `evalCommitQuality` | commit-quality-guard.mjs | Reads the parsed argv of each git invocation; a long option counts by its whole name or any prefix of it, and a short cluster is walked up to the first option that takes a value. Blocks a hook skip (`--no-verify` by any prefix, `-n` in a short cluster of commit or am) on commit, push, merge, pull, am, rebase or cherry-pick; a force push (`--force`, `--force-if-includes`, `-f`, a `+` refspec; `--force-with-lease` alone passes); `git send-pack`; a mirror push or `remote.*.mirror` or `remote.*.push` config, and at push time a stored `remote.<name>.mirror` or `+` refspec of a remote the push can reach (a `:` refspec or a config that cannot be read asks); `include.path` config; a `core.hooksPath` override through `git -c`, `--config-env`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_PARAMETERS`, or a swapped `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM`; `git config core.hooksPath`; an alias that runs commit or push with a hook-skipping or force flag; `filter-branch` and `filter-repo`. Blocks a PowerShell command that sets `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` or `GIT_DIR` (`$env:`, `Set-Item env:`, `SetEnvironmentVariable`) and also runs git. Asks for a splat or an argument array in place of git arguments, and for a worktree overwrite (`reset --hard`, `--merge`, `--keep`, `checkout-index -f`, `read-tree -u` or `--reset`, `checkout -f`, `switch -f` or `--discard-changes`, `stash -u` or `-a`, `clean -f` with no pathspec). Blocks `GIT_DIR` set in a bash prefix, `export` or `declare -x` when git runs in the same command, unless it names this project's own `.git`, and a `GIT_CONFIG_KEY_n` or `GIT_CONFIG_VALUE_n` that holds a hooks path (a variable set in an earlier tool call is not tracked; Claude Code keeps no shell state between calls). For every actor (a worker with a lane hears the lane guard first), `git checkout <rev>`, `switch`, `merge`, `rebase` (each `--onto` commit too), `cherry-pick`, `revert` and `pull` compare HEAD with the target using read-only git commands (rev-parse, diff) and ask, listing the files, when a hook, a settings file, the policy manifest or a record would change (an added record file is an append and passes); a target that cannot be resolved, a revision that starts with a dash and a cherry-pick or revert option word that is not their own ask, and a repository with no commit has nothing to rewrite. The raw patterns read the command without its commit message. Some cases ask; see "What asks". | block, ask |
 | 6 | `evalPersonaConduct` | persona-conduct-guard.mjs | With a persona seated, an action that crosses one of its declared anti-behaviors. See "The seated persona". `irreversible-without-safety-net` asks; every other line blocks. No seat file is a no-op, except that a worker's shell command that changes the shared seat file `.claude/active-persona.json` blocks, with or without a seat file: a parsed write, move, delete or link of the file, a change to the `.claude` folder other than making it, a glob directly under that folder, a discard or sweep of the whole tree (`git checkout .`, `git restore .`, a magic git pathspec such as `:/`, a git pathspec glob that can match the seat's path or a pathspec the check cannot read whole (a quote inside the word, a backslash, `$`, a backtick, `--pathspec-from-file`), `git clean`, any `git stash` but `list` and `show`, `git reset --hard`, `--merge` or `--keep` or an abbreviation of them, a forced `git checkout` or `git switch`, `git read-tree -u`), or any command that names the file and is not one plain read (operands only: no flag, and no quote, backslash outside PowerShell, brace or glob character, which the shell would remove before the flag is read). | block, ask |
 | 7 | `evalHookIntegrity` | hook-integrity-guard.mjs | Blocks a `core.hooksPath` change, an attribute change (`chmod`, `icacls`, `Set-ItemProperty` and kin) on a hook or authority path, and `mv`, `rm`, `rmdir`, `del`, `Remove-Item`, `Move-Item` or `Rename-Item` of a hook, the hooks directory or an authority path. Any other shell write to a hook file (`cp`, `tee`, a redirect, `sed -i`, `ln`, a hard link to a hook including `cp -l` and `rsync --link-dest`, `touch`) asks the controller and blocks a worker. The persona template and `references/security-policy.md` count as hook files here. | block, ask |
-| 8 | `evalDeletion` | deletion-guard.mjs | A shell command that deletes, overwrites or creates over an append-only record (`docs/fixes/`, `docs/insights/`, `docs/decisions/`, root `DECISIONS.md`), or deletes or moves a parent directory that holds one, or makes a hard link to one (`ln`, `cp -l`, `cp --link`, `rsync --link-dest`, `New-Item -ItemType HardLink`). Appends (`>>`, `tee -a`, `Add-Content`) pass. The raw delete pattern reads the command without its commit message, and reads the message too when the shell could run something from it or read its quotes otherwise (for example a `$` or a backtick in double quotes, an unquoted heredoc, or a `-m` inside another string). | block |
+| 8 | `evalDeletion` | deletion-guard.mjs | A shell command that deletes, overwrites or creates over an append-only record (`docs/fixes/`, `docs/insights/`, `docs/decisions/`, root `DECISIONS.md`), or deletes or moves a parent directory that holds one, or makes a hard link to one (`ln`, `cp -l`, `cp --link`, `rsync --link-dest`, `New-Item -ItemType HardLink`). Appends (`>>`, `tee -a`, `Add-Content`) pass. The raw delete pattern reads the command without its commit message, and reads the message too when the shell could run something from it or read its quotes otherwise (for example a `$` or a backtick in double quotes, an unquoted heredoc, or a `-m` inside another string), when a word other than `git` or `cd` comes first or the line redefines git, and when git is told to run it (`-e`, `git notes -c`, `--trailer`, a `hook.*` or `trailer.*` config option). | block |
 | 9 | `evalProtectedPaths` | protected-paths-guard.mjs | A delete verb (`rm`, `rmdir`, `del`, `Remove-Item`, `truncate`, `shred`, `unlink`) aimed at `.git`, a record, a hook, `.claude/settings.json` or `references/persona-template.md`. Overlaps the record guards on purpose. | block |
 | 10 | `evalVisualEvidence` | visual-evidence-gate.mjs | A `git commit` that stages a visual file (png, jpg, jpeg, gif, webp, svg, mp4, mov, webm, pdf), including one staged in the same command or swept in by `-a`, `--all` or `-am`, with a message that names no evidence (screenshot, looked at it, viewed it, verified visually, `see <image>`, `evidence:`, user confirmed, approved or saw). | ask |
 
 ### Write and Edit evaluators
 
-Run by `hooks/guard-write.mjs`, order from `writeEvaluators` in `suite-evaluators.mjs`. A Write or Edit by the controller aimed outside the project root is not judged, except a Claude settings file, which is judged wherever it lives, and a path shaped like a records directory, DECISIONS.md, a hooks directory that holds .mjs files, a settings file, `.git/` or a policy manifest, which asks.
+Run by `hooks/guard-write.mjs`, order from `writeEvaluators` in `suite-evaluators.mjs`, on Write, Edit, MultiEdit and NotebookEdit. A MultiEdit is judged as an Edit of its `file_path` with its edits applied in order; a NotebookEdit is judged as an Edit of its `notebook_path`, and its result is not modeled. A worker's file-editing tool other than these four blocks. A Write or Edit by the controller aimed outside the project root is not judged, except a Claude settings file, which is judged wherever it lives, and a path shaped like a records directory, DECISIONS.md, a hooks directory that holds .mjs files, a settings file, `.git/`, a policy manifest or a user git config file, which asks the controller; a worker's write to such a path blocks. A path spelled outside the root that leads into the project (a link, a junction, an 8.3 short name, a volume or network path) blocks: the guards judge a path by the spelling inside the project.
 
 | # | Evaluator | File | Checks | Verdict |
 |---|---|---|---|---|
 | 1 | `evalManagedState` | policy-manifest.mjs | Same check as in the Bash suite. | block |
-| 2 | `evalRuntimeIntegrity` | runtime-integrity-guard.mjs | Blocks a write to `.claude/skills/eidolon/`, `.eidolon/policy-manifest.json`, `.eidolon/sessions/` or `.claude/eidolon-manifest.yaml`, and a Write or Edit whose existing target has more than one hard link (it may be another name for a record, a hook or an authority file). Then applies the hook-file check of `evalHookIntegrity` to the write: a Write or Edit under `hooks/`, `.git/hooks/` or any directory named `hooks` that holds a wired guard asks the controller and blocks a worker. A controller's Write or Edit outside the project root asks when the path has a protected shape (see the intro above). | block, ask |
+| 2 | `evalRuntimeIntegrity` | runtime-integrity-guard.mjs | Blocks a write to `.claude/skills/eidolon/`, `.eidolon/policy-manifest.json`, `.eidolon/sessions/` or `.claude/eidolon-manifest.yaml`, a write inside a `.git` directory other than its `hooks/` folder (git reads its hooks path, its fsmonitor command and its aliases from there), a path spelled outside the root that leads into the project, and a Write or Edit whose existing target has more than one hard link (it may be another name for a record, a hook or an authority file). Then applies the hook-file check of `evalHookIntegrity` to the write: a Write or Edit under `hooks/`, `.claude/hooks/`, `.git/hooks/` or any directory named `hooks` that holds a wired guard asks the controller and blocks a worker. A Write or Edit outside the project root to a protected shape (see the intro above) asks the controller and blocks a worker, unless the lane guard already blocks that worker. A worker's file tool the suite cannot model blocks. | block, ask |
 | 3 | `evalLane` | lanes.mjs | A worker's Write or Edit outside its `write` roots, or outside the project root (scratch under the OS temp directory or `/tmp/` excepted unless the project sits inside it, as in the Bash row), with the two always-allowed scratch roots (`.eidolon/scratch/` and the temp directory named for the project, as in the Bash row). | block |
-| 4 | `evalAppendOnlyRecord` | append-only-record-guard.mjs | A Write or Edit to a record (`docs/fixes/`, `docs/insights/`, `docs/decisions/`, root `DECISIONS.md`) whose result is not the existing bytes plus an append. A record that does not exist yet may be created. A result that cannot be validated blocks. | block |
+| 4 | `evalAppendOnlyRecord` | append-only-record-guard.mjs | A Write, Edit or MultiEdit to a record (`docs/fixes/`, `docs/insights/`, `docs/decisions/`, root `DECISIONS.md`) whose result is not the existing bytes plus an append. A record that does not exist yet may be created. A NotebookEdit of an existing record blocks, since its result cannot be shown to be an append. A result that cannot be validated blocks. | block |
 | 5 | `evalPersonaConduct` | persona-conduct-guard.mjs | Same check as in the Bash suite, and the same worker seat-file rule for the file tools: a worker's Write or Edit of `.claude/active-persona.json` blocks, with or without a seat file. | block, ask |
 | 6 | `evalDrift` | drift-guard.mjs | Consecutive scaffold writes (`hooks/`, `.claude/`, `scripts/`, `.github/`, Dockerfile, Makefile, `.gitignore`, yaml, toml, ini, cfg, `*.config.js` and `*.config.ts`). Advises from a projected count of 6; blocks at 10 unless the policy manifest sets `workType` to `infrastructure` (then it only advises). Any other write resets the count. The count advances only after a successful write (PostToolUse). One leading `.claude/worktrees/NAME/` is stripped from the path before the test, so a write in a git worktree under that folder is judged by its path inside the worktree and a source file there resets the count. | advise, block |
-| 7 | `evalSettingsIntegrity` | settings-integrity-guard.mjs | A write to a `.claude/settings.json` or `.claude/settings.local.json` anywhere, inside or outside the project, whose result sets `disableAllHooks` to anything but false, drops a managed hook handler or deny rule, drops an existing handler or deny rule when no manifest lists the file, or cannot be validated. | block |
+| 7 | `evalSettingsIntegrity` | settings-integrity-guard.mjs | A write to a `.claude/settings.json` or `.claude/settings.local.json` anywhere, inside or outside the project, whose result sets `disableAllHooks` to anything but false, drops a managed hook handler or deny rule, drops an existing handler or deny rule when no manifest lists the file, or cannot be validated, blocks. A change to any key that can run a command, load code or widen a permission asks the controller and blocks a worker: `env` (it reaches every hook process), `hooks`, `statusLine`, `apiKeyHelper` and the other helper commands, `plugins`, MCP servers, and `permissions` other than an added deny rule; only the keys on the inert list in the file (`model`, `effortLevel`, `theme` and the like) change without a question. | block, ask |
 
 ### Dispatch evaluators
 
@@ -156,9 +156,13 @@ patch_targets:        git apply (unless --check, --stat, --numstat or --summary)
 unmodeled_verb:       an unmodeled verb whose arguments name a protected path (docs/decisions, docs/fixes, docs/insights, DECISIONS.md,
                       hooks/, .claude/settings*, .eidolon, .git, the policy manifest): curl -o, Invoke-WebRequest -OutFile, vim, split, csplit,
                       a PowerShell [Type]::Method call, and any unmodeled verb with the word git among its arguments (parallel,
-                      watch, fakeroot: an opaque wrapper). A flag value counts too: --output=hooks/x, -sohooks/x, -C docs/decisions
-inert_verbs:          never ask: cat, ls, grep, git, node, python, bash, npm, Get-Content and the rest of the inert list in shell-operation.mjs
-                      (sort, uniq and tree are not on it: they can write their output file)
+                      watch, fakeroot: an opaque wrapper). A flag value counts too: --output=hooks/x, -sohooks/x, -C docs/decisions.
+                      A parent of a protected path counts when an argument names a delete or move verb (rimraf, also rimraf@5) or
+                      pytest is given --basetemp, which it empties. A PowerShell expression as the first word ([IO.File]::..., $x.Method())
+                      is its own verb, and each argument of a call is judged where the step runs
+inert_verbs:          never ask: cat, ls, grep, git, node, python, bash, Get-Content and the rest of the inert list in shell-operation.mjs
+                      (sort, uniq and tree are not on it: they can write their output file; go, cargo, make, jest, vitest, mocha,
+                      pytest, npx, npm, pnpm, yarn, bun and deno left it, so a protected path among their operands or flag values asks)
 opaque_body:          an interpreter inline body (sh, bash or zsh -c, node -e, --eval=, -p, deno eval, python -c, pwsh -Command, cmd /c), an eval
                       or Invoke-Expression body, a heredoc body fed to an interpreter, or a $(...) or backtick body that names git, a
                       protected path, settings, the word hooks or the word .claude. Read-only git
@@ -170,14 +174,19 @@ opaque_body:          an interpreter inline body (sh, bash or zsh -c, node -e, -
 opaque_execution:     iex and Invoke-Expression; an awk program that calls system(; pwsh or powershell with -EncodedCommand, -enc, -ec or -e whose
                       value is not base64 of UTF-16LE text (a value that decodes is judged as an inline body, so it asks only when it cannot be read);
                       a pipe into a shell or interpreter that reads its program from standard input (| bash, | sh, | node, | python and kin
-                      with no script operand); xargs -a FILE (or --arg-file) followed by a mutating verb; Start-Process (or start, saps) of
-                      cmd, pwsh, powershell, bash or sh, with or without -FilePath
+                      with no script operand); xargs -a FILE (or --arg-file) followed by a mutating verb, and xargs feeding a mutating verb
+                      from a heredoc, a here-string, a < redirect or a pipe from anything but a literal echo; Start-Process (or start, saps) of
+                      cmd, pwsh, powershell, bash or sh, with or without -FilePath; a sed e command or e flag, a sed -f script file, a sed
+                      form the reader does not know or a $ in a sed script that may expand; bun run or a bare bun NAME when NAME is neither a
+                      package.json script nor a file; an npm, pnpm or yarn run over every workspace, a filter, a recursive run, a workspace
+                      named by package name or a directory held in a variable; a PowerShell pipe into a mutating cmdlet from a producer
+                      other than a listing cmdlet or a literal word
 extraction:           tar -x or --extract, bsdtar -x, gtar, unzip (not -l, -t, -p), 7z x or e, cpio -i, Expand-Archive: asks unless a destination (-C, -d, -o<dir>)
                       is given and is neither the project root nor an ancestor of a protected location. A destination that is itself
                       protected is judged as a write to it. A worker needs a destination inside its lane
 find_exec:            find -exec, -execdir, -ok, -okdir of a verb outside the modeled and inert lists
 unparseable:          a command that cannot be parsed and whose raw text matches no block net
-commit_quality:       an unknown git global option ahead of the subcommand; git push --delete, -d, or origin :ref; a splat or argument array
+commit_quality:       an unknown git global option ahead of the subcommand; git push --delete, -d, --prune (by any prefix), or origin :ref; a splat or argument array
                       in place of git arguments (git @a in PowerShell, git "$@", git ${arr[@]}, git $args); git reset --hard, --merge or
                       --keep, git checkout-index -f, git read-tree -u or --reset, git checkout -f or --force (no -- pathspec), git switch -f, --force or
                       --discard-changes, git stash -u, -a, --include-untracked or --all, git clean -f or --force with no pathspec and no
@@ -190,12 +199,16 @@ script_files:         a script file under the project root that cannot be read a
                       that names a protected path in a literal the scan cannot tie to a literal target ("a script names docs/decisions in a way
                       the parser cannot resolve"). A parent (docs, .claude, .eidolon) counts only when that call deletes or moves
 shell_alias:          a git alias from a config file that starts with ! (the ask names the alias); a plain alias is expanded and judged
+git_unread:           git --pathspec-from-file (down to --pathspec-fr) on checkout, restore, stash, reset or rm; a command that writes a work tree
+                      other than the repository's own, or one the parser cannot read; a --config-env value from a variable the command does
+                      not set; a git command string or a command-line alias value that holds $ or a backtick or cannot be parsed; git
+                      submodule foreach; an alias chain past 16 levels or 32 expansions; a GIT_CONFIG_PARAMETERS value git rejects
 call_operator:        & $x, . $x and Start-Process $x in PowerShell when $x is not a literal assigned earlier in the same command, and a call
                       operator whose target is a subexpression: & (Get-Command git), & $(...), & @(...)
 archives:             an archive that exists and cannot be listed (a bad zip or tar, or a 7z or cpio archive, which the hook cannot list)
-whole_tree:           the controller's git checkout, switch, merge, rebase, cherry-pick, revert or pull when a hook, a settings file, the policy
-                      manifest or a record (other than an added file) would change, or when its target cannot be resolved; a repository with no
-                      commit is not asked about
+whole_tree:           git checkout, switch, merge, rebase, cherry-pick, revert or pull, by the controller or a worker with no lane, when a hook,
+                      a settings file, the policy manifest or a record (other than an added file) would change, or when its target cannot be
+                      resolved; a repository with no commit is not asked about. A worker with a lane is blocked by the lane guard instead
 outside_root:         a controller Write or Edit outside the project root whose path is shaped like a records directory, DECISIONS.md, a hooks
                       directory that holds .mjs files, a settings file, .git/, a policy manifest, ~/.gitconfig or ~/.config/git/config (git reads
                       aliases from both); a shell write, append or delete outside the root to one of those shapes other than a hooks directory
@@ -221,15 +234,34 @@ modeled_verbs:    ln, cp -l, cp --link and rsync --link-dest (a link onto a prot
                   written, so find docs -exec sh -c ': > "$1"' _ {} ; blocks while find . -exec cp {} build/ ; passes), sort -o and --output, uniq with an output operand,
                   tree -o, tar and unzip and 7z and cpio extraction (destination judged as a write), rsync including --delete,
                   New-Item -Force, touch, mkdir, install, Move-Item, Rename-Item, icacls, attrib, Set-ItemProperty, patch with a file operand
-git_pathspecs:    git checkout, restore, stash, clean (not -n), reset, rm and mv aimed at a protected path; a magic pathspec (:/, :(top), :!x)
-                  counts as the whole tree
+git_pathspecs:    git checkout, restore, stash, clean (not -n), reset, rm and mv aimed at a protected path, judged where the command runs and at
+                  the top of the work tree that --work-tree, GIT_WORK_TREE, --git-dir or GIT_DIR names; a checkout operand after the first is
+                  a pathspec, and so is the first when it exists, is a glob or is a magic pathspec; a magic pathspec (:/, :(top), :!x) counts
+                  as the whole tree from its top
+git_writes:       the file a git option writes, judged as a write: --output on any subcommand, format-patch -o and --output-directory,
+                  archive -o, the file of bundle create, checkout-index --prefix (any prefix of the option)
+git_commands:     a command string git may hand to a shell, judged as a command line run from the top of the work tree: the editor, pager,
+                  ssh, askpass, proxy and external diff variables; config keys that name a program (core.editor, core.pager, core.fsmonitor,
+                  core.sshCommand, diff and merge drivers, filters, credential helpers, gpg programs and the like) given with -c or the
+                  environment or stored with git config; rebase -x and --exec, difftool -x, --upload-pack, --receive-pack, --exec and bisect run
 parents:          deleting or moving a parent of a protected path (rm -rf docs, mv hooks hooks2, rm -rf .)
 bare_glob:        a bare * delete at a directory that holds a protected path
 redirects:        >, >>, >| and <> to a protected path
 git_config:       a mirror push, a remote.*.mirror or remote.*.push setting, an include.path setting, an alias that skips hooks; in PowerShell,
                   setting GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT, GIT_CONFIG_KEY_n, GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM or GIT_DIR
                   ($env:X = ..., Set-Item env:X, [Environment]::SetEnvironmentVariable) in a command that also runs git
-path_spellings:   NTFS alternate data streams (file::$DATA), 8.3 short names (DECISI~1), MSYS /c/ drive paths, symlinks
+path_spellings:   NTFS alternate data streams (file::$DATA), 8.3 short names (DECISI~1), MSYS /c/ drive paths (bash only), symlinks; an operand
+                  is judged as written, from the home directory for a leading ~, and as the kernel opens it (each existing link followed before
+                  the .. after it); on Windows, trailing dots and spaces dropped from each segment, \\?\ and \\.\ before a drive dropped. A ..
+                  out of a name not on disk yet, an operand with a colon in an earlier segment, a name ending in a colon, a device path with no
+                  drive, ~user, ~- and a ~ after the command rebinds HOME ask
+cd_places:        a cd is followed only when it is the first thing the line does and its target can be entered; otherwise each later command is
+                  judged in every place the line may be in. cd -, pushd and popd (and PowerShell sl, chdir, Push-Location, Pop-Location) are
+                  tracked; a cd the parser cannot follow (cd $OLDPWD, an empty stack, a relative target with CDPATH set) makes a later relative
+                  mutation ask. A redirection on a cd, an export or a declaration is judged too (cd src > DECISIONS.md)
+copies_into:      a copy, move or sync into a directory also writes <dir>/<name> for each source, with its tree; a source spelled as its contents
+                  (rsync src/, cp -T, robocopy, xcopy) writes the directory itself; rsync --delete and kin and robocopy /MIR and /PURGE delete
+                  what lands there, rsync --remove-source-files and robocopy /MOV and /MOVE delete the sources; cp -s and mklink are links
 raw_nets:         a line the tokenizer cannot parse is still matched against raw patterns (a hook-skipping commit, a core.hooksPath
                   override, a delete of .git, hooks, a record or settings) before it downgrades to an ask
 script_files:     a script file the command runs (node, python, pwsh -File, sh, bash, ./run.sh, npm run) whose contents mutate a protected path: a shell
@@ -240,27 +272,51 @@ script_files:     a script file the command runs (node, python, pwsh -File, sh, 
                   deleting a hook blocks, writing one asks the controller and blocks a worker; a git command with a bypass flag blocks
 interpreter_bodies: the same scan on node -e, node --eval, deno eval, python -c, ruby -e, perl -e, php -r and pwsh -Command bodies, on a heredoc
                   fed to an interpreter, and on a PowerShell -EncodedCommand body once decoded
+runners:          sed w and W and the w flag of s are writes; python -m NAME reads the module files it would run from the working directory;
+                  npm run, bun run and a bare bun NAME read the package.json script, also from the directory --prefix, -C, --dir, -w, --cwd or
+                  a workspace names, and bun install, add, remove and update read the lifecycle scripts; a PowerShell pipe into a mutating
+                  cmdlet takes the paths its producer names; [IO.File]:: and [IO.Directory]:: calls anywhere on a PowerShell line are judged;
+                  a PowerShell assignment whose value is not one literal word has the value judged as a command; coproc, setsid, doas,
+                  busybox and the options of command, exec and time unwrap; a trap body is parsed as an eval body
 subshells:        ( ), $( ) and backtick bodies give their cd back when they close, so a cd inside one applies to the commands inside it only; a { } group
-                  runs in the current shell, so its cd carries on, as bash does; a heredoc fed to bash or sh is parsed like a -c body
+                  runs in the current shell, so its cd carries on, as bash does; a heredoc fed to bash or sh is parsed like a -c body. A $( ),
+                  backtick, <( ), >( ) or PowerShell ( ) body is parsed and judged where it appears, inside double quotes too, and the word
+                  that holds it is one the judges cannot place, so a mutation of that word asks
+tokenizer:        quoting is read as each shell reads it: bash removes an unquoted backslash before any character and joins a backslash-
+                  newline; PowerShell escapes with a backtick only in double quotes and bare words, and takes typographic quotes as quotes
+                  and an en dash, em dash or horizontal bar at the start of a word as a dash; ANSI-C escapes, arithmetic, ${ }, $[ ] and
+                  array subscripts are read as bash reads them; redirections such as 2>&1 do not end a command. A case inside a
+                  substitution or a subshell, an unterminated substitution and a heredoc delimiter holding $ or a backtick cannot be parsed
+                  and ask
 git_aliases:      a git alias from .git/config, ~/.gitconfig or ~/.config/git/config, from a file one of them includes ([include] or
-                  [includeIf] path, one level), or given with -c, GIT_CONFIG_KEY_n with GIT_CONFIG_VALUE_n, or GIT_CONFIG_PARAMETERS, is
-                  expanded and judged as the command it spells
+                  [includeIf] path, one level), or given with -c, --config-env, GIT_CONFIG_KEY_n with GIT_CONFIG_VALUE_n (whatever
+                  GIT_CONFIG_COUNT says), or GIT_CONFIG_PARAMETERS (read as git reads it), is expanded and judged as the command it spells,
+                  through a chain of aliases to the command it reaches; every definition of a name is judged, so the order of the scopes
+                  cannot hide one
 archive_entries:  an extraction of a local archive whose entries include an absolute path, a .. segment or a path under a protected location
-git_env:          GIT_DIR set in a bash prefix, export or declare -x when git runs in the same command (unless it names this project's own .git);
-                  GIT_CONFIG_KEY_n or GIT_CONFIG_VALUE_n that holds a hooks path; GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM
+git_env:          GIT_DIR, --git-dir or GIT_COMMON_DIR when git runs in the same command, unless it names this project's own .git (a value
+                  holding a variable blocks too); GIT_CONFIG_KEY_n or GIT_CONFIG_VALUE_n that holds a hooks path; GIT_CONFIG_GLOBAL,
+                  GIT_CONFIG_SYSTEM, GIT_CONFIG_NOSYSTEM, HOME, XDG_CONFIG_HOME, USERPROFILE, HOMEDRIVE or HOMEPATH in the environment git
+                  gets (a prefix, an export, a plain assignment, declare, readonly or local, a PowerShell $env: assignment)
 lane_operands:    a worker's mutating verb whose operand is a glob or holds an unexpanded variable, unless the operand's literal prefix resolves
                   inside a write root; the message says a worker's target must be a literal path inside its lane. An inline interpreter body
                   or script that changes a file with no path literal blocks a worker with the advice to use the Write tool
 workers:          a worker's write outside the project root, in any tool (scratch under the OS temp directory or /tmp/ excepted, each unless the project root sits inside it);
-                  a worker's whole-tree git rewrite (reset --hard, --merge, --keep, checkout <rev> with no pathspec, switch, merge, pull,
-                  rebase, am, cherry-pick, revert, stash other than list and show, read-tree, checkout-index); a trailing path-like
-                  argv operand of an inline interpreter body outside the lane
+                  a worker's whole-tree git rewrite (the list in the evalLane row above, among them reset --hard, --merge or --keep by any
+                  prefix, checkout <rev> with no pathspec, a lone checkout operand, switch, merge, pull, rebase, stash other than list and
+                  show, bisect, sparse-checkout and submodule update); a trailing path-like argv operand of an inline interpreter body
+                  outside the lane
 hard_links:       a Write or Edit, or a shell write, append, truncate or delete (a redirect, tee, sed -i, truncate, rm, Set-Content and kin), whose
                   existing target is a file with more than one hard link (RUNTIME INTEGRITY GUARD); reading it, or copying it elsewhere, passes
 command_words:    bash drops an unquoted backslash before an ordinary character in the command word, so g\it and r\m are git and rm;
                   wrappers env -S, timeout -s -k, stdbuf, winpty, flock, ionice, unbuffer and chronic unwrap
 commit_messages:  the raw delete, record, hooks-path and chmod patterns read the command without its -m or --message text and the
-                  heredoc body of a git commit, so a message that says rm docs/decisions is not a delete
+                  heredoc body of a git commit, so a message that says rm docs/decisions is not a delete. The message is dropped only when
+                  it is one literal argument of git commit, tag, merge, notes or stash and every command before it is plain git or cd;
+                  it is kept and read when the shell or git could run it: a word other than git or cd first, a redefined git (a function,
+                  an alias, eval, a PATH change, a path to git), git config, an edit flag, git notes -c or --reedit-message, --trailer, a
+                  hook.* or trailer.* config option, a word with $, a glob character, a comma or a leading @, a brace, a lone carriage
+                  return, or an en dash, em dash or horizontal bar (PowerShell reads each as a parameter dash)
 settings:         a settings file anywhere, inside or outside the project, runs through settings-integrity for Write and Edit; a shell command that
                   writes, appends to, deletes, links or re-permissions a .claude/settings.json or .claude/settings.local.json at any path blocks as
                   an authority change (the shell parser does not know the written content); a read-only use of it passes
@@ -286,7 +342,11 @@ sees:        Write and Edit; redirects and the modeled verbs (rm, mv, cp, ln, to
 scripts:     a worker's scripts are held to its lane too: npm run build whose script writes dist/ blocks a worker whose lane lacks dist/,
              so a dispatch brief gives the lane every path the build, test or docs scripts it runs will write
 scratch:     two roots every worker may write whatever its lane: <root>/.eidolon/scratch/ and <os tmpdir>/eidolon-scratch-<first 12 hex of the
-             sha256 of the canonical root>/. Neither is an ancestor of the root, so both hold when the project sits inside the temp directory
+             sha256 of the canonical root>/. Neither is an ancestor of the root, so both hold when the project sits inside the temp directory.
+             Scratch is decided on the canonical path, so a path outside the root that resolves into the project is no scratch and blocks.
+             The temp scratch root is handed out only while it is absent or a real directory this account owns; when a link or another
+             account's directory sits at its name, .eidolon/scratch/ stands in for it
+restore:     a worker restores a file with git checkout -- <path>; a lone git checkout <path> reads as a switch and blocks
 does_not_see: a path a script builds at run time, and what a program does after it starts (see Known gaps)
 ```
 
@@ -323,7 +383,8 @@ block:  (anti-behavior lines only when the seat declares them)
         lock). No seat is changed. A worker with no seat of its own under a shared controller-only seat is not
         stopped by this line
         a worker that changes the controller seat file, with or without a seat: a Write or Edit of
-        .claude/active-persona.json; or a shell command that writes, moves, deletes or links it, changes the .claude
+        .claude/active-persona.json, judged on the canonical target (case folded on Windows and macOS, a trailing dot or
+        space dropped on Windows); or a shell command that writes, moves, deletes or links it, changes the .claude
         folder (making the folder excepted), writes or deletes a glob directly under that folder, or discards or sweeps
         the whole tree (git checkout ., git restore ., a magic git pathspec such as :/, a git pathspec glob that can
         match the seat's path, a git pathspec the check cannot read whole: a quote inside a word, a backslash, $, a
@@ -331,7 +392,8 @@ block:  (anti-behavior lines only when the seat declares them)
         --pathspec-from-file in any spelling; git clean, any git stash but list and show, git reset --hard, --merge or
         --keep or an abbreviation of them, a forced git checkout or switch, git read-tree -u), as the parser or a git
         pattern reads it, with git found after a path or a quote and the command also read with empty quote pairs and
-        the quotes around plain words removed; or, as a lexical net for what the parser cannot place (a redirection glued to a word, a trailing dot, input
+        the quotes around plain words removed, and a bash command with a brace group outside quotes read again as bash
+        expands it (a word past 256 words or a megabyte of work, or more than 256 added words in all, blocks); or, as a lexical net for what the parser cannot place (a redirection glued to a word, a trailing dot, input
         piped into Remove-Item, a .NET call, curl -o, a cd alias), any command that names the seat file and is not one
         plain read (cat, grep, Get-Content, git diff and the like, with operands only: no flag, since git diff --output
         writes a file and rg --pre runs one, no quote, backslash outside PowerShell, brace or glob character, which
@@ -487,6 +549,15 @@ setup_registry:    with the pack wired, .claude/eidolon-manifest.yaml is a manag
 write_rules:       the host documentation read at 2.1.333 says a permission rule of the form Write(path) matches nothing and Edit(path)
                    covers every tool that edits files. The deny floor keeps its Write(...) entries for older hosts; their Edit(...) twins
                    are the ones that act
+git_reach:         a core.worktree stored in the repository config moves later git commands to another work tree, which the parser does not
+                   follow; --exec-path and GIT_EXEC_PATH let git run a git-NAME program from that folder unread, as any program outside the
+                   project runs unread; aliases from the system config (/etc/gitconfig) are not read
+module_paths:      python -m reads the module from the working directory only, so a module that PYTHONPATH finds elsewhere is not read; a
+                   yarn option that takes a value and that the parser does not know can shift which word it reads as the script name
+mounts:            a share, bind mount or mapped drive whose target is a folder inside the project (not the root itself), and that realpath
+                   cannot resolve, is read as outside the project
+size:              the shell parser spends about 0.2 ms per operand, so a command with some 25,000 operands passes the 20 second hook
+                   timeout; with onFailure block (2.1.295 or newer) the call is blocked, on an older host it runs unjudged
 ```
 
 ## Tests
@@ -498,8 +569,10 @@ node --test "hooks/*.test.mjs"
 The test files are `hooks.test.mjs` (each guard run as Claude Code does, as a child process with the hook
 JSON on stdin, in throwaway directories), `reds-2026-10-13.test.mjs`, `pipeline-2026-10-13.test.mjs`,
 `review-2026-10-13.test.mjs`, `review-round2-2026-10-13.test.mjs`, `review-round3-2026-10-13.test.mjs`, `review-round4-2026-10-13.test.mjs`, `review-round5-2026-10-14.test.mjs`, `review-round6-2026-10-14.test.mjs`, `review-hardening.test.mjs`, `path-alias.test.mjs`, `guard-dispatch.test.mjs`,
-`codebase-memory-orient.test.mjs`, `persona-conduct-guard.test.mjs`, `policy-manifest.test.mjs`, `starter-guard.test.mjs`
-and `subagent-stop.test.mjs`. This repository wires none of these hooks, and one N5 test asserts exactly that. The
+`codebase-memory-orient.test.mjs`, `persona-conduct-guard.test.mjs`, `policy-manifest.test.mjs`, `starter-guard.test.mjs`,
+`subagent-stop.test.mjs` and `trusted-exe.test.mjs`, with one `scan-fix-*.test.mjs` file per group of fixes from the 2026-12-01
+security scan (commit-quality, lanes-persona, message-scan, the four parser groups and write-guards; each test name starts with
+its finding id, and `docs/fixes/FIX-2026-12-01-scan-*.md` records each group). This repository wires none of these hooks, and one N5 test asserts exactly that. The
 tests that need wired settings (the other N5 test, H1 and the installer tests in `scripts/`) read the installer's
 `--guards` plan. This repository's `.gitignore` lists the transient state: `.eidolon/sessions/`, `.claude/.dispatch-log.jsonl`,
 `.claude/.hook-debug.jsonl` and `.claude/waves/`, with the seat file, `.claude/.session-state` and
@@ -543,3 +616,19 @@ Assertions that run on some machines only, inside a test that is not counted as 
 - `scripts/install-round2.test.mjs`, the first F13 test: the parent-alias refusal is asserted only when the parent of the
   temp directory has a short name.
 - H2 and H21 fail, they do not skip, on a Windows volume that makes no 8.3 names.
+- `hooks/scan-fix-write-guards.test.mjs`, the alias spellings of the project root: a junction on Windows and a symlink
+  elsewhere run everywhere; the 8.3 short name (when the volume makes one), the volume GUID path and the administrative
+  share (when it can be reached) are added on Windows only, and `/proc/self/root` and an upper-case variant (on a
+  case-insensitive volume) on Linux and macOS only.
+- `hooks/scan-fix-parser-2-paths.test.mjs`, F60, F64 and F67: device paths, streams, PowerShell drives, trailing dots and
+  MSYS drive paths are asserted on Windows; on Linux and macOS the same tests assert that a colon or a trailing dot is an
+  ordinary character in a name.
+- `hooks/scan-fix-lanes-persona.test.mjs`, F53 and F77: the scratch fixture sits under `/var/tmp` (with a `/tmp` link) on
+  Linux and macOS and under the temp folder on Windows; the case variant of the seat file is asserted on Windows and
+  macOS, and its trailing-dot spelling on Windows only. The ownership check of the temp scratch root runs where
+  `process.getuid` exists.
+- `scripts/scan-fix-scripts.test.mjs`: F95's control-character file name runs on Linux and macOS, while Windows asserts
+  that it refuses the name; F69 and F139 use a file link and a FIFO on Linux and macOS and a junction on Windows; the
+  file-link parts of F54 and F87 run on Linux and macOS, where a file link needs no privilege.
+- `hooks/trusted-exe.test.mjs`: the `.cmd` and extensionless program cases and the UNC and device paths run on Windows;
+  the `//server/share` path and the executable-bit cases run on Linux and macOS.
