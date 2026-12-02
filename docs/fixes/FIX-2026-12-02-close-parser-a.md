@@ -15,7 +15,8 @@ review asked for, before the fix:
 - Item 3: `"x=1" a[ ; rm -rf docs ; ]`, `'if' a[ ; rm -rf docs ; ]`, `x=1 if a[ ; rm -rf docs ; ]` and the unclosed
   `x=1 a[ ; rm -rf docs`; from the same gate, `time -p a[1<<2]=3`, then `rm -rf docs` on the next line.
 - Item 4: `(cat list.txt; echo x) | xargs rm -rf`, `eval 'cat list.txt; echo x' | xargs rm -rf`, the same through `bash -c`,
-  and a script whose last line is an echo, piped into `xargs rm -rf`.
+  and a script whose last line is an echo, piped into `xargs rm -rf`; and, from before these fixes, `echo docs | xargs rm -r src/a.ts`,
+  where the echo's words were not judged because the verb had an operand of its own.
 - Item 5: `bun exec 'rm -rf docs'` and `npx -c 'rm -rf docs'`; from the same cause, `npm exec -c`, `pnpm exec -c`, `pnpm dlx
   --shell-mode` and `yarn exec` strings.
 - Item 6: `$(echo rm) -rf docs` and `$X -rf docs`; and `rm -rf docs$(true)` asked where it blocked before the F1 tokenizer fix.
@@ -32,7 +33,7 @@ review asked for, before the fix:
   stood, so `"x=1"`, `'if'` or an `if` after an assignment opened a subscript frame that read the rest of the line as one word; an
   unclosed frame ran to the end of input; and `time -p`, `time --` and `coproc` were missing where bash does read a subscript.
 - Item 4: `literal` looked at the previous step's verb, which after a subshell, an eval, a shell body or a script is the last echo
-  inside it, not the whole left side of the pipe.
+  inside it, not the whole left side of the pipe; and the producer's words were handed to xargs only when its verb had no operand.
 - Item 5: `BUN_BUILTIN` listed `exec`, and no body reader knew the command-string forms of bun, npx, npm, pnpm and yarn.
 - Item 6: an unresolved command word with operands produced no fact; the delete check judged a glob or variable operand's literal
   prefix as a write, so `docs` before a substitution was not a parent of the records.
@@ -58,16 +59,16 @@ All changes are in `hooks/shell-operation.mjs`; every test is in `hooks/scan-clo
   frame at the end of input raises `ShellParseError`. Test: `item 3 bash reads name[ as a subscript only after unquoted reserved words ...`.
 - Item 4: fixed. Each step carries its command (`seg`) and the command a `|` feeds it from (`feed`), which is none after a
   subshell's close or inside a subshell; `literal` holds only when that feed is one echo with no escape, and the feed's operands are
-  what xargs is handed in every place the shell may be in. Test: `item 4 xargs takes its input as literal words only when one simple
-  echo ...`.
+  what xargs is handed in every place the shell may be in, after the verb's own operands too when the feed is a literal echo. Test:
+  `item 4 xargs takes its input as literal words only when one simple echo ...`.
 - Item 5: fixed. `exec` left `BUN_BUILTIN`; `runnerBody` reads the command line of `bun exec`, `yarn exec`, `npx -c`/`--call`,
   `npm exec`/`x -c`/`--call` and `pnpm exec`/`dlx -c`/`--shell-mode`. `bodyOf` judges it as a bash body and `inlineBodies` hands
   it to the consent-tier check. A runner option that moves where it runs (`--cwd`, `--prefix`, `--dir`, `-C`) makes the line an
   unparsed step, which asks. Test: `item 5 bun exec and the command strings of npx -c ...`.
 - Item 6: fixed. A bash command word that holds `$` or a backtick, given operands, adds an opaque fact (ask). A delete whose tail
-  after the literal prefix is one variable, one substitution or stars, and so may expand to nothing, judges that prefix as deleted,
-  so `rm -rf docs$(true)` blocks again; a tail with literal text in it (`./*.log`, `docs$X.bak`) keeps its ask. Test: `item 6 a
-  command word the shell expands ...`.
+  after the literal prefix is one variable, one substitution with no parenthesis inside, or stars, and so may expand to nothing,
+  judges that prefix as deleted, so `rm -rf docs$(true)` blocks again; a tail with literal text in it (`./*.log`, `docs$X.bak`,
+  `docs/$(a)-x-$(b)`) keeps its ask. Test: `item 6 a command word the shell expands ...`.
 - Item 7: fixed. `>&WORD` and `>& WORD` are a write of WORD unless WORD is a number or `-`, also for the redirections of a consumed
   command (`cd`, `export`). Test: `item 7 >& followed by a file name writes that file ...`.
 - Item 8: fixed. `couldReach` takes the whole operand, so one that starts with `$` asks wherever the shell is, and its lane prefix is
@@ -75,8 +76,9 @@ All changes are in `hooks/shell-operation.mjs`; every test is in `hooks/scan-clo
 
 Deliberate verdict changes beyond the exploits: `$EDITOR src/a.ts`, `"$SHELL" -c '...'`, `$(npm bin)/eslint src` and a loop body
 `$f --help` now ask (item 6); `rm -rf docs*`, `rm -rf docs/$X`, `rm -rf ./$X` and `rm -rf .claude*` now block (item 6);
-`echo src/a.ts | (xargs rm)` and `cd src && cp a.ts $HOME/x` now ask (items 4 and 8); a runner line behind `--cwd`, `--prefix`,
-`--dir` or `-C`, such as `bun --cwd src exec 'echo hi'`, now asks (item 5).
+`echo src/a.ts | (xargs rm)` and `cd src && cp a.ts $HOME/x` now ask (items 4 and 8); `echo docs | xargs -I{} rm -r {}` and
+`echo docs | xargs rm -r build` now block (item 4); a runner line behind `--cwd`, `--prefix`, `--dir` or `-C`, such as
+`bun --cwd src exec 'echo hi'`, now asks (item 5).
 
 Six verdicts became silent, each where bash runs nothing protected:
 
@@ -95,10 +97,11 @@ Six verdicts became silent, each where bash runs nothing protected:
 - The same file after the fix: tests 8, pass 8, fail 0.
 - Full suite `node --test "hooks/*.test.mjs" "scripts/*.test.mjs"`: tests 625, pass 625, fail 0, skipped 0 (617 at the base).
 - `selfcheck`, `eidolon-audit`, `hooks-readme-check`, `persona-lint` and `emit-agents --check` print PASS.
-- A differential run of 263 commands through the original and the fixed module: 92 verdicts changed, the six to silent listed
-  under Fix, every other one to an ask or a block. A review of the first version of this fix found three wrong verdicts the tests
-  had not covered (the second place of a cd that may fail, `time -p -p`, and `./*.log` or `docs/*.tmp` blocking); each is corrected
-  and now has its assertion.
+- A differential run of 272 commands through the original and the fixed module: 94 verdicts changed, the six to silent listed
+  under Fix, every other one to an ask or a block. Two reviews of earlier versions of this fix found five wrong verdicts the tests
+  had not covered: the second place of a cd that may fail, `time -p -p`, `./*.log` or `docs/*.tmp` blocking, two substitutions
+  with literal text between them blocking, and (there before these fixes) a literal echo's words left unjudged after the verb's own
+  operand. Each is corrected and has its assertion.
 - Checked against Git Bash 5.3.15: `"x=1" a[ ; echo RAN ; ]` and `x=1 if a[ ; echo RAN ; ]` run the echo; `x=1 a[ ; ...` stops
   with "unexpected EOF while looking for matching `]'"; `time -p`, `time --`, `coproc`, `coproc NAME` and `time -p time` read a
   subscript; `time -p -p` and `time -- -p` run `-p` as a command; `x=1 ! a[1<<2]=3` reads a heredoc. Checked against Windows
@@ -116,5 +119,6 @@ which the parser does not follow (`echo docs | echo $(xargs rm -r)` is silent; `
 A differential corpus that crosses frames: a nested expression in a PowerShell method argument, a subshell inside a pipeline, a quoted
 word before a subscript, a runner's command string, each replayed against the real shell (bash with an echo marker, PowerShell with
 Write-Host) and against `shellCommands`. Every item here sits on a frame or pipeline boundary that a single-frame test never
-crosses, and the shell's own answer shows the disagreement directly. The three wrong verdicts the review caught also show that a
-corpus needs the second place of an uncertain `cd` and an everyday glob (`./*.log`) next to each exploit.
+crosses, and the shell's own answer shows the disagreement directly. The five wrong verdicts the reviews caught also show that a
+corpus needs the second place of an uncertain `cd`, an everyday glob (`./*.log`) and an operand next to each piped input beside
+each exploit.

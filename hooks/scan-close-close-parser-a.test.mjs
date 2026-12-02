@@ -102,8 +102,9 @@ test('item 4 xargs takes its input as literal words only when one simple echo is
   each(['(cat list.txt; echo x) | xargs rm -rf', "eval 'cat list.txt; echo x' | xargs rm -rf", "bash -c 'cat list.txt; echo x' | xargs rm -rf",
     'sh .eidolon/scratch/gen.sh | xargs rm -rf', '{ cat list.txt; echo x; } | xargs rm -rf'], c => asked(sh(root, c), 'RUNTIME INTEGRITY GUARD', c));
   blocked(sh(root, 'echo docs | xargs rm -r'), 'DELETION GUARD', 'a literal echo still hands its words on');
-  // A cd that may fail leaves the shell in two places; the echo's words reach xargs in each of them.
+  // A cd that may fail leaves the shell in two places; the echo's words reach xargs in each of them, and after its own operands too.
   blocked(sh(root, 'cd no-such-dir; echo docs | xargs rm -r'), 'DELETION GUARD', 'a literal echo after a cd that may fail');
+  blocked(sh(root, 'echo docs | xargs rm -r src/a.ts'), 'DELETION GUARD', 'a literal echo appended after the verb\'s own operand');
   each(['echo src/a.ts | xargs rm', 'cat list.txt; echo src/a.ts | xargs rm', "find . -name '*.ts' | xargs grep TODO"], c => silent(sh(root, c), c));
 });
 
@@ -126,7 +127,7 @@ test('item 6 a command word the shell expands runs an unknown program, so with o
     c => asked(sh(root, c), 'RUNTIME INTEGRITY GUARD', c));
   each(['rm -rf docs$(true)', 'rm -rf docs`true`', 'rm -rf docs$X', 'rm -rf docs*', 'rm -rf docs/$X'], c => blocked(sh(root, c), 'DELETION GUARD', c));
   // A tail with literal text in it never expands to the bare prefix, so these keep their ask.
-  each(['rm -f ./*.log', 'rm docs/*.tmp', 'rm -rf docs$X.bak'], c => asked(sh(root, c), 'RUNTIME INTEGRITY GUARD', c));
+  each(['rm -f ./*.log', 'rm docs/*.tmp', 'rm -rf docs$X.bak', 'rm -rf ./$(a)/build/$(b)', 'rm -rf docs/$(a)-x-$(b)'], c => asked(sh(root, c), 'RUNTIME INTEGRITY GUARD', c));
   each(['$CMD', 'X=ls; $X src', 'echo $X', 'rm -rf build/$X', 'rm -rf src/a.ts$X'], c => silent(sh(root, c), c));
 });
 

@@ -2187,7 +2187,11 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
       else if (!verb) {command = w[k]; verb = lang === 'powershell' && /^[\[(@$]|::/.test(w[k]) ? w[k] : exeName(w[k]);}
       else args.push(w[k]);
     }
-    if (step.seg && !seen.has(step.seg)) seen.set(step.seg, {verb, args});
+    // Only echo prints its own arguments, and only with no escape for it to read (no -e, no backslash): printf rewrites them. And only when
+    // that echo is the whole left side of the pipe (`feed`): a group, a subshell, an eval, a shell body or a script whose last command is an
+    // echo prints more than that echo's words.
+    const feeding = step.feed ? seen.get(step.feed) : undefined;
+    const stdin = targets.some(t => /^(?:<|<>|<<<)$/.test(t.redirect)), literal = feeding?.verb === 'echo' && !feeding.args.some(a => /^-[a-zA-Z]*e|\\/.test(a));
     let dir = current;
     const options = {ps: lang === 'powershell' && PS_CMDLET.test(verb), expanded: !!step.opaque};
     if (verb === 'git') {
@@ -2205,9 +2209,9 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
       entries = pathEntries(verb, args, options);
       // ponytail: xargs-fed operands are unknown, so a piped xargs verb inherits its producer's operands, split at blanks as xargs splits
       // them; upgrade path is a sandbox. The command its pipe feeds it from (`feed`) gives them in every place the shell may be in; the
-      // step before it is the fallback.
-      const handed = step.feed ? seen.get(step.feed)?.args.filter(a => !a.startsWith('-')) : undefined;
-      if (step.xargs && step.piped && entries && !entries.length) entries = pathEntries(verb, [...args, ...(handed ?? previous).flatMap(x => x.split(/\s+/)).filter(Boolean)], options);
+      // step before it is the fallback. A literal echo's words are what xargs appends, so they are judged after the verb's own operands too.
+      const handed = feeding?.args.filter(a => !a.startsWith('-'));
+      if (step.xargs && step.piped && entries && (!entries.length || literal)) entries = pathEntries(verb, [...args, ...(handed ?? previous).flatMap(x => x.split(/\s+/)).filter(Boolean)], options);
       // PowerShell binds piped input to a cmdlet's -Path, so a mutating cmdlet with no path operand changes what its producer names: the
       // paths a listing cmdlet names (the working directory when it names none) or a lone word ('docs', 'a','b'). Any other producer asks.
       // Only a cmdlet binds piped input to -Path; a native program (sed, perl) reads it as text.
@@ -2217,11 +2221,7 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
         if (!lister && producerWords.length !== 1) pipeline = 'a pipeline hands a mutating cmdlet paths the parser cannot see';
       }
     }
-    // Only echo prints its own arguments, and only with no escape for it to read (no -e, no backslash): printf rewrites them. And only when
-    // that echo is the whole left side of the pipe (`feed`): a group, a subshell, an eval, a shell body or a script whose last command is an
-    // echo prints more than that echo's words.
-    const feeding = step.feed ? seen.get(step.feed) : undefined;
-    const stdin = targets.some(t => /^(?:<|<>|<<<)$/.test(t.redirect)), literal = feeding?.verb === 'echo' && !feeding.args.some(a => /^-[a-zA-Z]*e|\\/.test(a));
+    if (step.seg && !seen.has(step.seg)) seen.set(step.seg, {verb, args});
     previous = args.filter(a => !a.startsWith('-')); producer = verb; producerArgs = args; producerWords = w;
     const mutation = MUTATING.test(verb) || targets.some(t => t.op);
     const nowhere = parse(rootAbs).root; // the lane prefix of an operand that may land anywhere
@@ -2279,7 +2279,7 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
         if (all) facts.push({kind: 'glob', op, verb, value, cwd: dir, opaque: step.opaque, prefix: why || rebinds || loose ? nowhere : resolve(dir, eff.slice(0, slash + 1) || '.')});
         // A delete whose whole tail is one variable, one substitution or stars, which may expand to nothing, deletes what the literal
         // prefix alone names (rm -rf docs$X, docs$(...), docs*); a tail with literal text in it (./*.log, docs$X.bak) cannot.
-        const bare = /^(?:\*+|\$[A-Za-z_]\w*|\$\{[^}]*\}|\$\(.*\)|\$`.*`)$/s.test(eff.slice(cut));
+        const bare = /^(?:\*+|\$[A-Za-z_]\w*|\$\{[^}]*\}|\$\([^()]*\)|\$`[^`]*`)$/.test(eff.slice(cut));
         kind = lit ? protectedKind(lit, dir, rootAbs, op === 'delete' && bare ? 'delete' : null, false, how) : null;
         if (!kind && op === 'delete' && /^\*+$/.test(eff.slice(slash + 1))) kind = protectedKind(eff.slice(0, slash + 1) || '.', dir, rootAbs, 'delete', false, how);
         opaqueKind = !kind && (couldReach(lit, dir, rootAbs, eff) || rebinds || !!why);
