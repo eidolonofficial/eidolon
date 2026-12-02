@@ -3,14 +3,15 @@ import {readdirSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {basename, dirname, isAbsolute, join, relative} from 'node:path';
 import {withoutMessage} from './lib.mjs';
-import {actorIdentity, policyRoot, proposedFile, escapesRoot, outsideRoot, rawTarget} from './operation.mjs';
+import {actorIdentity, policyRoot, proposedFile, escapesRoot, outsideRoot, rawTargets} from './operation.mjs';
 import {shellPathFacts, inlineBodies, substitutionBodies, NAMES_PROTECTED, AUTHORITY_TEXT, GIT_WORD, unescaped, ShellParseError} from './shell-operation.mjs';
 import {evalHookIntegrity} from './hook-integrity-guard.mjs';
 import {evalLane} from './lanes.mjs';
 import {ALIAS_PATH} from './confined-path.mjs';
 const MANAGED = /^(?:\.claude\/skills\/eidolon(?:\/|$)|\.eidolon\/(?:policy-manifest\.json|sessions(?:\/|$))|\.claude\/eidolon-manifest\.yaml)/i;
-// A .git directory (or a .git file naming one) at any depth, except its hooks folder, which the hook-file check judges.
-const GIT_DIR = /(?:^|\/)\.git(?:$|\/(?!hooks\/))/i;
+// A .git directory (or a .git file naming one) at any depth, except the project's own .git/hooks folder, which the
+// hook-file check judges. A nested repository's .git/hooks runs on its commits like any other file of its .git.
+const GIT_DIR = /^\.git(?:$|\/(?!hooks\/))|\/\.git(?:$|\/)/i;
 // An interpreter's inline body (node -e, python -c, pwsh -Command, bash -c) and a $( ) substitution are
 // opaque to the path facts, except a shell body that names nothing protected, which the facts parse one level
 // (shell-operation.mjs). Naming git or a protected path in a body is consent tier: a legitimate script may
@@ -19,8 +20,11 @@ const GIT_DIR = /(?:^|\/)\.git(?:$|\/(?!hooks\/))/i;
 const RAW_BLOCKS = [
   /\bgit\b[^\n;&|]*\b(?:commit|push)\b[^\n;&|]*\s--no-veri/i,
   /\bgit\b[^\n;&|]*\bcommit\b[^\n;&|]*\s-[a-zA-Z]*n[a-zA-Z]*(?=\s|$)/i,
+  // -n before the first letter of the cluster that takes a value (C c F m S t U u, as commit-quality reads it): -nC@ is
+  // -n -C @. The cluster is case-sensitive, so the command name is spelled in both cases instead of with a flag.
+  /\b[Gg][Ii][Tt]\b[^\n;&|]*\bcommit\b[^\n;&|]*\s-[^\s\-CcFmStUu]*n/,
   /core\.hookspath/i,
-  /\b(?:rm|rmdir|del|unlink|shred|Remove-Item)\b[^\n;&|]*[\s'"=\/\\](?:\.git\b|hooks\b|docs[\/\\]+(?:fixes|insights|decisions)\b|DECISIONS?\.md\b|\.claude[\/\\]+settings)/i,
+  /\b(?:rm|rmdir|del|unlink|shred|Remove-Item|ri|rd|erase)\b[^\n;&|]*[\s'"=\/\\](?:\.git\b|hooks\b|docs[\/\\]+(?:fixes|insights|decisions)\b|DECISIONS?\.md\b|\.claude[\/\\]+settings)/i,
 ];
 const ask = why => ({kind: 'ask', label: 'RUNTIME INTEGRITY GUARD', why});
 // Paths whose shape says record, hook, settings, git directory, policy manifest or a user git config file (an alias source), wherever they live.
@@ -45,15 +49,16 @@ function hooksDirWithScripts(path) {
   }
   return false;
 }
-// A Write or Edit outside the project root is not judged, except a path shaped like something the suite protects: the
-// controller is asked and a worker is blocked. A worker whose lane already blocks the write hears it from the lane guard;
-// a worker with no lane, or one whose lane lets it write scratch there, is blocked here.
+// A Write or Edit outside the project root is not judged, except a path shaped like something the suite protects as spelled,
+// in its real spelling or where it lands, or one that goes through a chain of links too deep to follow, so where it lands
+// cannot be told: the controller is asked and a worker is blocked. A worker whose lane already blocks the write hears it
+// from the lane guard; a worker with no lane, or one whose lane lets it write scratch there, is blocked here.
 function outsideShape(j) {
-  const path = rawTarget(j).replace(/\\/g, '/');
-  if (!path || !(OUTSIDE_SHAPES.some(re => re.test(path)) || hooksDirWithScripts(path))) return null;
-  if (!actorIdentity(j).worker) return ask('a Write or Edit outside the project root aims at a path shaped like a record, a hooks directory, a settings file, a git directory, a policy manifest or a user git config file. Approve only if you are watching this change.');
+  const shaped = p => { const path = p.replace(/\\/g, '/'); return OUTSIDE_SHAPES.some(re => re.test(path)) || hooksDirWithScripts(path); };
+  if (!rawTargets(j).some(p => p === null || shaped(p))) return null;
+  if (!actorIdentity(j).worker) return ask('a Write or Edit outside the project root aims at a path shaped like a record, a hooks directory, a settings file, a git directory, a policy manifest or a user git config file, or goes through a chain of links too deep to follow. Approve only if you are watching this change.');
   if (evalLane(j)?.kind === 'block') return null;
-  return {kind: 'block', label: 'RUNTIME INTEGRITY GUARD', why: 'A worker may not write outside the project root to a path shaped like a record, a hooks directory, a settings file, a git directory, a policy manifest or a user git config file. Return the change to the controller.'};
+  return {kind: 'block', label: 'RUNTIME INTEGRITY GUARD', why: 'A worker may not write outside the project root to a path shaped like a record, a hooks directory, a settings file, a git directory, a policy manifest or a user git config file, or through a chain of links too deep to follow. Return the change to the controller.'};
 }
 export function evalRuntimeIntegrity(j) {
   const block = why=>({kind:'block',label:'RUNTIME INTEGRITY GUARD',why});
@@ -88,7 +93,8 @@ export function evalRuntimeIntegrity(j) {
       if (outside) return outside;
       const opaque=facts.find(f=>f.kind==='opaque');
       if (opaque) return ask('this command mutates through something the parser cannot place ('+opaque.reason+'), so no guard can tell whether it reaches a record, a hook or the settings. Approve only after reading it.');
-      if ([...inlineBodies(command,language),...substitutionBodies(command)].flatMap(b=>[b,unescaped(b)]).some(b=>NAMES_PROTECTED.test(b)||AUTHORITY_TEXT.test(b)||GIT_WORD.test(b)))
+      // Each body is read as written, with its backslashes dropped, and with its quotes removed as well (g''it is git).
+      if ([...inlineBodies(command,language),...substitutionBodies(command)].flatMap(b=>[b,unescaped(b),unescaped(b).replace(/['"]/g,'')]).some(b=>NAMES_PROTECTED.test(b)||AUTHORITY_TEXT.test(b)||GIT_WORD.test(b)))
         return ask('an interpreter inline body or a command substitution names git or a policy authority path (settings, policy manifest, hooks, a record). Approve only if you are watching this change.');
     } else if (j.tool_name && actorIdentity(j).worker) {
       // Only the file tools reach the write suite, and it models Write, Edit, MultiEdit and NotebookEdit; any other fails closed.

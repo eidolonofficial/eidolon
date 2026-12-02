@@ -26,14 +26,14 @@ export function linkedPath(path, hops = 8) {
 // True when a path outside the root by its spelling leads inside it: where it lands is inside (a link or junction, one whose
 // target is not there yet, an 8.3 short name, a volume GUID path, /proc/self/root), or one of its real ancestors is the root
 // directory by device and inode (an administrative share such as \\localhost\C$, a drive mapped to one, a bind mount, a case
-// variant). A chain of links too deep to follow counts as inside.
+// variant). A chain of links too deep to follow counts as inside, and so does a real ancestor on the root's device when
+// either of them reports no inode number (a file system that keeps none), since identity cannot tell it from the root.
 function leadsInside(root, path, inside) {
   const real = linkedPath(path);
   if (real === null || inside(root, real)) return true;
-  let id; try { id = statSync(root, {bigint: true}); } catch { return false; }
-  if (!id.ino) return false; // no inode numbers on this file system, so identity cannot be compared
+  let id; try { id = statSync(root, {bigint: true}); } catch { return true; }
   for (let dir = real; ; dir = dirname(dir)) {
-    try { const s = statSync(dir, {bigint: true}); if (s.ino === id.ino && s.dev === id.dev) return true; } catch { /* not there */ }
+    try { const s = statSync(dir, {bigint: true}); if (s.dev === id.dev && (s.ino === id.ino || !s.ino || !id.ino)) return true; } catch { /* not there */ }
     if (dirname(dir) === dir) return false;
   }
 }

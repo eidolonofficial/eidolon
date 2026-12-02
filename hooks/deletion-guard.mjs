@@ -15,7 +15,7 @@ import { policyRoot } from "./operation.mjs";
 import { shellPathFacts, tolerant } from "./shell-operation.mjs";
 
 const RECORD = /docs[\/\\](fixes|insights|decisions)\b|(^|[\/\\\s'"])DECISIONS?\.md\b/i;
-const DELETE = /\b(rm|rmdir|del|Remove-Item|shred|unlink)\b/i;
+const DELETE = /\b(rm|rmdir|del|Remove-Item|shred|unlink|ri|rd|erase)\b/i; // ri, rd and erase: PowerShell aliases of Remove-Item
 
 // Pure verdict for one payload. The path facts resolve cd segments and dot segments; the
 // verb-and-path regexes stay as a second net for forms the facts do not model (git rm).
