@@ -1,8 +1,8 @@
 // Bounded shell inspection for governance checks. It never executes the command.
-import {existsSync, statSync, readFileSync, openSync, readSync, closeSync} from 'node:fs';
+import {existsSync, statSync, readFileSync, openSync, readSync, closeSync, accessSync, constants} from 'node:fs';
 import {homedir} from 'node:os';
 import {spawnSync} from 'node:child_process';
-import {resolve, relative, dirname, basename, join, posix, sep, isAbsolute} from 'node:path';
+import {resolve, relative, dirname, basename, join, parse, posix, sep, isAbsolute} from 'node:path';
 import {canonicalPath} from './confined-path.mjs';
 export class ShellParseError extends Error {}
 // Wrap an evaluator so a command the tokenizer cannot parse yields no verdict from it.
@@ -106,13 +106,15 @@ const BEFORE_SUBSCRIPT = /^(?:[A-Za-z_]\w*(?:\[.*\])?\+?=.*|then|do|else|elif|if
 // >( ) becomes the /dev/fd path bash passes). Subshells and substitutions leave a {words: [], marker: 'open' | 'close'} pair
 // around the commands inside them, so a caller can scope a `cd` to the subshell it ran in. In PowerShell a command that follows
 // the call operator & carries call: true. Redirections move to the end of their command's words, so neither an operator nor
-// its target is read as the verb or as an operand. `nested` marks a backtick body, which is read on its own.
+// its target is read as the verb or as an operand. A command joined to the one before it by && carries and: true, and a command
+// ended by a separator carries it as `term` (';', '&', '&&', '|', '||' or a newline), so a caller can tell whether a cd before
+// it took effect. `nested` marks a backtick body, which is read on its own.
 export function shellCommands(source, language = 'bash', nested = false) {
   if (typeof source !== 'string' || source.length > 1048576) throw new ShellParseError('Invalid shell command');
   const ps = language === 'powershell';
   const commands = [], heredocs = [], frames = [];
   // `kept` is each word with the backslashes bash drops put back (`drops` marks where in `token`); `redirs` holds [word, kept] pairs.
-  let words = [], kept = [], redirs = [], token = '', drops = [], active = false, quote = '', opaque = false, pipeIn = false, callOp = false;
+  let words = [], kept = [], redirs = [], token = '', drops = [], active = false, quote = '', opaque = false, pipeIn = false, callOp = false, andIf = false;
   // redir: the word began with a redirection operator; operator: the last character read was an unquoted < or >; target: the next
   // word is a redirection's target; literal: the word holds a quoted or escaped character; paren: the index of the last ( that
   // opened something, to tell (( and $(( from a subshell; pipeStart: where in `commands` the current pipeline began.
@@ -154,7 +156,7 @@ export function shellCommands(source, language = 'bash', nested = false) {
         if (pipeIn) hoist(from, pipeStart);
       }
       for (const h of heredocs) if (h.owner === -1) h.owner = commands.length;
-      commands.push({words: all, opaque, piped: pipeIn, ...callOp && {call: true}}); pipeIn = false; callOp = false;
+      commands.push({words: all, opaque, piped: pipeIn, ...callOp && {call: true}, ...andIf && {and: true}}); pipeIn = false; callOp = false; andIf = false;
     }
     words = []; kept = []; redirs = []; target = false; opaque = false;
   };
@@ -164,9 +166,9 @@ export function shellCommands(source, language = 'bash', nested = false) {
   const open = (at, prefix, text) => {
     const owned = heredocs.filter(h => h.owner === -1);
     owned.forEach(h => {h.owner = -2;});
-    frames.push({kind: 'sub', at, prefix, text, owned, start: commands.length, words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, redir, target, literal, pipeStart});
+    frames.push({kind: 'sub', at, prefix, text, owned, start: commands.length, words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, andIf, redir, target, literal, pipeStart});
     commands.push({words: [], marker: 'open'});
-    words = []; kept = []; redirs = []; token = ''; drops = []; active = false; quote = ''; opaque = false; pipeIn = false; callOp = false;
+    words = []; kept = []; redirs = []; token = ''; drops = []; active = false; quote = ''; opaque = false; pipeIn = false; callOp = false; andIf = false;
     redir = false; operator = false; target = false; literal = false; pipeStart = commands.length;
   };
   const close = at => {
@@ -174,7 +176,7 @@ export function shellCommands(source, language = 'bash', nested = false) {
     const f = frames.pop();
     commands.push({words: [], marker: 'close'});
     f.owned.forEach(h => {h.owner = -1;});
-    ({words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, redir, target, literal, pipeStart} = f);
+    ({words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, andIf, redir, target, literal, pipeStart} = f);
     if (pipeIn) hoist(f.start, pipeStart);
     append(f.text ?? f.prefix + source.slice(f.at, at + 1), !!quote); opaque = true;
   };
@@ -284,7 +286,10 @@ export function shellCommands(source, language = 'bash', nested = false) {
     if (ps && c === ')' && f?.kind === 'method') {frames.pop(); append(c); continue;}
     if (ps && c === ')' && f?.kind === 'sub') {close(i); continue;}
     if (/[;|&\n]/.test(c)) {
+      const before = commands.length, doubled = (c === '&' || c === '|') && (next === c || source[i - 1] === c);
       end();
+      if (commands.length > before) commands[commands.length - 1].term = doubled ? c + c : c;
+      andIf = c === '&' && doubled;
       if (c === '|' && next !== '|' && source[i - 1] !== '|') pipeIn = true;
       if (ps && c === '&' && next !== '&' && source[i - 1] !== '&') callOp = true;
       if (c === '\n' && heredocs.length) {
@@ -302,7 +307,12 @@ export function shellCommands(source, language = 'bash', nested = false) {
     // A comment runs to the end of its line; the newline is read next, so the heredocs opened on that line start after it.
     if (c === '#' && !active && !arith()) {while (i + 1 < source.length && source[i + 1] !== '\n') i++; end(); continue;}
     if (c === '<' || c === '>') {
-      if (!literal && (ps ? /^(?:\d*|\*)$/ : /^(?:\d*|&|\{\w+\})$/).test(token)) redir = true;
+      if (arith()) {append(c); continue;} // a comparison or a shift inside (( )) or $(( ))
+      // An unquoted < or > ends the word before it, as in bash and PowerShell (printf x>file writes file): only a descriptor
+      // number, & or {fd} right before it belongs to the operator. A <( ) or >( ) glued to a word stays in it, as before.
+      const descriptor = ps ? /^(?:\d*|\*)$/ : /^(?:\d*|&|\{\w+\})$/;
+      if (!operator && (literal || !descriptor.test(token)) && !(!ps && next === '(')) word();
+      if (!operator && !literal && descriptor.test(token)) redir = true;
       append(c); operator = true; opaque = true; continue;
     }
     if (ps && !active && psDash(c)) {append('-'); continue;}
@@ -414,22 +424,131 @@ function expandWrapperStrings(words) {
   }
   return words;
 }
-const CD = /^(?:cd|Set-Location|pushd)$/i;
-const firstOperand = w => w.slice(1).find(x => !x.startsWith('-'));
+// The cd family: cd, pushd and popd in bash (case matters there: CD is not a builtin); Set-Location, Push-Location and
+// Pop-Location with their aliases in PowerShell.
+const BASH_CD = /^(?:cd|pushd|popd)$/;
+const PS_CD = /^(?:cd|chdir|sl|set-location|pushd|push-location|popd|pop-location)$/i;
 const META = /[*?\[{$]/;
-// A scratch directory named by a variable is not a protected place.
-const TEMP_VARIABLE = /^\$(?:\{(?:TMPDIR|TEMP|TMP)\}|(?:TMPDIR|TEMP|TMP)|env:(?:TEMP|TMP|TMPDIR))(?=[\/\\]|$)/i;
+// A scratch directory named by a variable is not a protected place: $TMPDIR, $TEMP and $TMP in bash; $env:TEMP, $env:TMP and
+// $env:TMPDIR in PowerShell, where $TEMP is an ordinary variable with no value. Not when the command may rebind it (rebound).
+const TEMP_VARIABLE = {bash: /^\$(?:\{(TMPDIR|TEMP|TMP)\}|(TMPDIR|TEMP|TMP))(?=[\/\\]|$)/, powershell: /^\$(?:\{env:(TEMP|TMP|TMPDIR)\}|env:(TEMP|TMP|TMPDIR))(?=[\/\\]|$)/i};
 const NULL_DEVICE = /^(?:\$null|nul|\/dev\/(?:null|stdout|stderr|tty|zero|full))$/i;
-// Track the working directory across `cd`. A glob or variable target cannot be resolved, so its
-// unresolved tail is kept in `pending` and prefixed to every later relative operand.
-function changeDirectory(current, pending, target) {
-  const t = (cleanOperand(target) ?? target).replace(/\\/g, '/');
+// Track the working directory across `cd`. A glob or variable target cannot be resolved, so its unresolved tail is kept in
+// `pending` and prefixed to every later relative operand. The tail keeps its .. segments, so a later operand can tell when one
+// climbs out of the glob (where the glob matched cannot be known, and it may be a link).
+function changeDirectory(current, pending, target, language) {
+  const t = (cleanOperand(target, language) ?? target).replace(/\\/g, '/');
   const i = t.search(META);
-  if (i < 0) return pending && !isAbsolute(t) ? {current, pending: posix.join(pending, t)} : {current: resolve(current, t), pending: ''};
+  if (i < 0) return pending && !isAbsolute(t) ? {current, pending: pending + '/' + t} : {current: resolve(current, t), pending: ''};
   const cut = t.lastIndexOf('/', i), base = t.slice(0, cut + 1), rest = t.slice(cut + 1);
-  if (isAbsolute(t)) return {current: resolve(base || '/'), pending: rest};
-  if (pending) return {current, pending: posix.join(pending, t)};
+  if (isAbsolute(t)) return {current: resolve(current, base || '/'), pending: rest};
+  if (pending) return {current, pending: pending + '/' + t};
   return {current: base ? resolve(current, base) : current, pending: rest};
+}
+// A place the parser cannot follow the shell to: the root of the project's drive with a variable tail, so a later relative
+// operand that mutates asks, and an absolute one is still judged where it points.
+const unknownPlace = root => ({current: parse(resolve(root)).root, pending: '$PWD', oldpwd: null, dirs: null});
+const placeKey = p => [p.current, p.pending, p.oldpwd ? p.oldpwd.current + '\0' + p.oldpwd.pending : '?', p.dirs ? p.dirs.map(d => d.current + '\0' + d.pending).join('\x01') : '?'].join('\x02');
+// ponytail: at most eight places are followed; past that the unknown place stands in for the rest. Upgrade path: none needed until
+// a real command chains more than three uncertain cds.
+function mergePlaces(list, root) {
+  const seen = new Map(); for (const p of list) if (!seen.has(placeKey(p))) seen.set(placeKey(p), p);
+  const all = [...seen.values()];
+  return all.length > 8 ? [...all.slice(0, 8), unknownPlace(root)] : all;
+}
+const enterable = p => {try {return statSync(p).isDirectory() && (accessSync(p, constants.X_OK), true);} catch {return false;}};
+// The operands of a cd-family command, past its redirections and options, or {unknown: true} for a form the parser does not follow
+// (an option it does not know, a PowerShell parameter other than the path, a stack rotation).
+function cdOperands(w, ps) {
+  const plain = [], ops = []; let options = true;
+  for (let k = 1; k < w.length; k++) {const m = REDIRECT.exec(w[k]); if (m) {if (!m[2]) k++; continue;} plain.push(w[k]);}
+  for (let k = 0; k < plain.length; k++) {
+    const x = plain[k], p = ps && /^-(\w+)(?::(.*))?$/s.exec(x);
+    if (p) {
+      if (/^(?:path|literalpath|lp|pspath)$/i.test(p[1])) {ops.push(p[2] ?? plain[++k]); continue;}
+      if (/^passthru$/i.test(p[1])) continue;
+      return {unknown: true};
+    }
+    if (!ps && options && x === '--') {options = false; continue;}
+    if (!ps && options && /^-./.test(x)) {if (w[0] === 'cd' && /^-[LPe@]+$/.test(x)) continue; return {unknown: true};}
+    ops.push(x);
+  }
+  return ops.some(x => x === undefined) ? {unknown: true} : {ops};
+}
+// Where a cd-family command leaves the shell when it runs from `place`: {places, sure}. `sure` means it changes to one directory
+// that exists and can be entered now, so it cannot fail unless an earlier command changes the file system. A form the parser does
+// not follow, or a variable it depends on that the command may rebind (HOME, OLDPWD, CDPATH, DIRSTACK), adds the unknown place and
+// keeps the place it started from, since the command may fail and leave the shell there.
+function moveDirectory(place, w, ps, language, root, bound) {
+  const name = w[0].toLowerCase(), parsed = cdOperands(w, ps), unknown = unknownPlace(root), doubt = {places: [unknown, place], sure: false};
+  const rebinds = x => bound.has(x) || bound.has('*'), arrive = (p, dirs = place.dirs) => ({...p, oldpwd: place, dirs});
+  if (parsed.unknown) return doubt;
+  const ops = parsed.ops, popping = /^(?:popd|pop-location)$/.test(name), pushing = /^(?:pushd|push-location)$/.test(name);
+  const pushed = place.dirs && [...place.dirs, {current: place.current, pending: place.pending}];
+  if (popping) {
+    if (ops.length || !place.dirs?.length || rebinds('DIRSTACK')) return doubt;
+    const top = place.dirs.at(-1);
+    return {places: [arrive(top, place.dirs.slice(0, -1))], sure: !top.pending && enterable(top.current)};
+  }
+  if (ops.length > 1 || (pushing && /^[+-]\d*$/.test(ops[0] ?? ''))) return doubt;
+  if (pushing && !ops.length) return ps ? {places: [{...place, dirs: pushed}], sure: true} : doubt;
+  let target = ops[0];
+  if (ps && target === '+') return doubt; // forward through PowerShell 7's location history
+  if (target === '-') {
+    // PowerShell 5.1 has no location history (cd - fails there), and a rebound OLDPWD may name any directory.
+    if (ps || !place.oldpwd || rebinds('OLDPWD')) return {places: [...!ps || !place.oldpwd ? [unknown] : [], ...place.oldpwd ? [arrive(place.oldpwd)] : [], place], sure: false};
+    return {places: [arrive(place.oldpwd)], sure: !place.oldpwd.pending && enterable(place.oldpwd.current)};
+  }
+  // A bare cd is cd ~ in bash; PowerShell 7 goes home and Windows PowerShell stays, so both are kept.
+  const homeOnly = target === undefined;
+  if (homeOnly) target = '~';
+  const v = (cleanOperand(target, language) ?? target).replace(/\\/g, '/'), tilde = tildeOf(v, place.current, language, rebinds('HOME') ? null : homedir());
+  const readings = tilde ? (homeOnly ? [tilde] : [tilde, v]) : [v], out = [];
+  for (const t of readings) {const moved = changeDirectory(place.current, place.pending, t, language); out.push(arrive(moved, pushing ? pushed : place.dirs));}
+  // CDPATH sends a relative cd that does not start with . or .. to a directory it lists, and a variable or substitution in the
+  // target ($OLDPWD, $HOME, $(...)) may hold an absolute path or a .. of its own.
+  const cdpath = !ps && (rebinds('CDPATH') || !!process.env.CDPATH) && !isAbsolute(v) && !/^\.\.?(?:\/|$)/.test(v) && !tilde;
+  if (tilde === undefined || unplaceable(target, language) || cdpath || v.includes('$')) out.unshift(unknown);
+  if (homeOnly && ps) out.push(place);
+  const sure = out.length === 1 && !out[0].pending && enterable(out[0].current);
+  return {places: out, sure};
+}
+// Variables that decide where a path points: HOME (~ and a bare cd), OLDPWD (cd -), CDPATH (a relative cd), DIRSTACK (popd), and
+// TMPDIR, TEMP and TMP (scratch). The ones a command may rebind, so the parser stops trusting them: a name written anywhere but
+// where it is read, or '*' when the command sources a file or binds a name it builds at run time, which may rebind any of them.
+const STEERING = ['HOME', 'OLDPWD', 'CDPATH', 'DIRSTACK', 'TMPDIR', 'TEMP', 'TMP'];
+const BINDERS = /^(?:declare|typeset|export|readonly|local|read|mapfile|readarray|printf|getopts|let|unset)$/;
+// PowerShell cmdlets that act on a provider path, env: included, and the forms that run PowerShell code in this process (a script,
+// a module, a call, dot-sourcing), which can set $env: variables for the commands after them.
+const PS_ITEM = /^(?:set-item|si|new-item|ni|clear-item|cli|remove-item|ri|rm|del|erase|rd|rmdir|copy-item|cpi|cp|copy|move-item|mi|mv|move|rename-item|rni|ren|set-itemproperty|sp|new-itemproperty|set-location|sl|cd|chdir|push-location|pushd)$/i;
+const PS_RUNS = /^(?:\.|&|import-module|ipmo|invoke-expression|iex|invoke-command|icm)$|\.ps1$/i;
+function rebound(source, language, commands) {
+  const out = new Set(), verbs = commands.filter(c => c.words.length).map(c => c.words.slice(executable(c.words)));
+  if (language === 'powershell') {
+    // Any env: path that is not a $env: read (Set-Item env:X), the .NET Environment type, a provider's Home, a call or script, and an
+    // item cmdlet whose path is built at run time ('en'+'v:X', $p) may set any variable; $env:X = ... and a name written outside a
+    // $env: read may set that one.
+    const computed = x => /[(+`]/.test(x) || /\$(?!\{?env:\w+\}?(?:[\/\\]|$))/i.test(x);
+    if (/(?<![$\w{])env:|environment|\.home\b/i.test(source) || commands.some(c => c.call && c.words.length)
+      || verbs.some(w => PS_RUNS.test(w[0] ?? '') || (PS_ITEM.test(w[0] ?? '') && w.slice(1).some(x => !x.startsWith('-') && computed(x))))) out.add('*');
+    for (const m of source.matchAll(/(?<!\w)(TEMP|TMP|TMPDIR)(?!\w)/gi)) {
+      const read = /\$\{?env:$/i.test(source.slice(Math.max(0, m.index - 6), m.index)), assigned = /^\}?\s*(?:[-+*\/%]|\?\?)?=(?!=)/.test(source.slice(m.index + m[0].length));
+      if (!read || assigned) out.add(m[1].toUpperCase());
+    }
+    return out;
+  }
+  for (const name of STEERING) for (const m of source.matchAll(new RegExp(`(?<!\\w)${name}(?!\\w)`, 'g'))) {
+    const before = source.slice(Math.max(0, m.index - 3), m.index), after = source.slice(m.index + name.length, m.index + name.length + 2);
+    if (!(/\$$/.test(before) && after[0] !== '=' || /\$\{[#!]?$/.test(before) && /^(?:\}|:?[-?+]|\[)/.test(after))) out.add(name);
+  }
+  for (const w of verbs) {
+    if (w[0] === 'source' || w[0] === '.') {out.add('*'); continue;}
+    if (!BINDERS.test(w[0] ?? '')) continue;
+    const at = w.indexOf('-v'), names = w[0] === 'printf' ? (at > 0 ? [w[at + 1] ?? ''] : []) : w.slice(1).filter(x => !x.startsWith('-')).map(x => x.split('=')[0]);
+    const nameref = w.slice(1).some(x => /^-[a-zA-Z]*n/.test(x)) && /^(?:declare|typeset|local)$/.test(w[0]);
+    if (names.some(x => /[$`]/.test(x)) || (nameref && w.slice(1).some(x => /[$`]/.test(x)))) out.add('*');
+  }
+  return out;
 }
 // A shell -c body, an eval body and an iex body are code the shell runs next. One that names nothing protected, holds no variable
 // or substitution and nests no other body is parsed one level and its commands are judged like top-level ones (a protected parent
@@ -855,8 +974,9 @@ function scriptSteps(target, current, pending, ctx) {
     if (!found) return [];
     if (found.unreadable) return [opaqueStep(current, 'package.json cannot be read, so the npm script it names cannot be judged')];
     const out = [];
-    for (const body of found.list) {
-      try {out.push(...steps(body, found.dir, 'bash', ctx).map(s => ({...s, pending: s.pending || pending, inner: true})));}
+    // pre and post scripts run one after another, so only the first starts before anything has run.
+    for (const [n, body] of found.list.entries()) {
+      try {out.push(...steps(body, found.dir, 'bash', {...ctx, quiet: !n && ctx.quiet}).map(s => ({...s, pending: s.pending || pending, inner: true})));}
       catch (e) {if (e instanceof ShellParseError) out.push(opaqueStep(current, 'an npm script the parser cannot read')); else throw e;}
     }
     return out;
@@ -885,19 +1005,28 @@ function heredocSteps(w, text, current, pending, ctx) {
 // Walk the commands in order, following `cd`, `export` and simple `name=value` assignments, so every
 // later word is judged where it really points. Each step is one command to judge. A subshell, a $( ) or a backtick body
 // gives its `cd` and variables back when it closes. `ctx.depth` bounds how many bodies and scripts are followed.
+// The shell may be in more than one place: a cd can fail (a missing or unreadable target, a target an earlier command removed), and
+// bash then runs the next command after ; || or a newline where it was. So a cd keeps the places it left as a fallback, which joins
+// the places again at the first command not joined to the cd by &&; each command is judged in every place. A cd is taken as sure
+// only when it is the first thing the line does (`quiet`: nothing before it changed the file system) and its target exists and can
+// be entered. A cd that runs in a subshell of its own (piped, sent to the background, or run through env, sudo or another wrapper)
+// does not move the shell.
 function steps(source, cwd, language, ctx = {}) {
-  const depth = ctx.depth ?? 0, root = ctx.root ?? resolve(cwd), ps = language === 'powershell', sub = {root, depth: depth + 1};
-  const out = [], vars = {}, exported = [], stack = []; let current = resolve(cwd), pending = '';
+  const depth = ctx.depth ?? 0, root = ctx.root ?? resolve(cwd), ps = language === 'powershell', commands = shellCommands(source, language);
+  const bound = new Set([...(ctx.bound ?? []), ...rebound(source, language, commands)]), sub = {root, depth: depth + 1, bound};
+  const out = [], vars = {}, exported = [], stack = [];
+  let places = [{current: resolve(cwd), pending: '', oldpwd: null, dirs: []}], fallback = [], quiet = ctx.quiet ?? true;
   const key = x => ps ? x.toLowerCase() : x;
   const remember = x => {vars[x.slice(0, x.indexOf('='))] = x.slice(x.indexOf('=') + 1);};
-  for (const segment of shellCommands(source, language)) {
-    if (segment.marker === 'call') {out.push(opaqueStep(current, 'a call-operator target the parser cannot resolve')); continue;}
-    if (segment.marker === 'open') {stack.push({current, pending, vars: {...vars}, exported: [...exported]}); continue;}
+  for (const segment of commands) {
+    if (segment.marker === 'call') {out.push(opaqueStep(places[0].current, 'a call-operator target the parser cannot resolve')); continue;}
+    if (segment.marker === 'open') {stack.push({places, fallback, vars: {...vars}, exported: [...exported]}); continue;}
     if (segment.marker === 'close') {
       const saved = stack.pop();
-      if (saved) {({current, pending} = saved); for (const k of Object.keys(vars)) delete vars[k]; Object.assign(vars, saved.vars); exported.length = 0; exported.push(...saved.exported);}
+      if (saved) {({places, fallback} = saved); for (const k of Object.keys(vars)) delete vars[k]; Object.assign(vars, saved.vars); exported.length = 0; exported.push(...saved.exported);}
       continue;
     }
+    if (!segment.and) {places = mergePlaces([...places, ...fallback], root); fallback = [];}
     const words = expandWrapperStrings(segment.words).map(x => x.replace(/\$(?:\{(\w+)\}|(\w+))/g, (m, a, b) => vars[key(a ?? b)] ?? m));
     if (ps) {
       // $name = 'literal' (spaced or glued): remember a literal value, forget anything else.
@@ -908,41 +1037,53 @@ function steps(source, cwd, language, ctx = {}) {
     }
     const at = executable(words), prefix = words.slice(0, at); let w = words.slice(at);
     if (!w.length) {prefix.filter(x => ASSIGNMENT.test(x)).forEach(remember); continue;}
-    const declare = /^(?:declare|typeset)$/.test(w[0]);
+    // readonly and local assign as declare does (a name that steers a path, TMPDIR among them, is then read from its value).
+    const declare = /^(?:declare|typeset|readonly|local)$/.test(w[0]);
     if (/^export$/i.test(w[0]) || declare) {
       const exporting = !declare || w.slice(1).some(f => /^-[a-zA-Z]*x/.test(f));
       for (const x of w.slice(1).filter(x => ASSIGNMENT.test(x))) {if (exporting) exported.push(x); remember(x);}
       continue;
     }
-    if (CD.test(w[0]) && firstOperand(w)) {({current, pending} = changeDirectory(current, pending, firstOperand(w))); continue;}
+    if (ps ? PS_CD.test(w[0]) : BASH_CD.test(w[0])) {
+      const wrapped = prefix.some(x => !ASSIGNMENT.test(x) && !KEYWORD.test(x) && !/^(?:command|builtin)$/.test(x));
+      if (wrapped || segment.term === '&' || (!ps && (segment.piped || segment.term === '|'))) continue;
+      const moves = places.map(p => moveDirectory(p, w, ps, language, root, bound));
+      if (!(quiet && moves.every(m => m.sure))) fallback = mergePlaces([...fallback, ...places], root);
+      places = mergePlaces(moves.flatMap(m => m.places), root);
+      continue;
+    }
+    // Bodies and scripts this command runs see whether anything ran before it.
+    const inner = {...sub, quiet}; quiet = false;
     if (ps) {
       // The call operator and dot-sourcing run the command a variable names: a literal one is substituted above, the rest asks.
-      const raw = segment.words.slice(executable(segment.words)), dotted = raw[0] === '.' && /^\$/.test(raw[1] ?? '');
+      const raw = segment.words.slice(executable(segment.words)), dotted = raw[0] === '.' && /^\$/.test(raw[1] ?? ''), here = places[0].current;
       if (segment.call || dotted) {
         const target = dotted ? w[1] : w[0];
-        if (/^\$/.test(raw[dotted ? 1 : 0] ?? '') && /^\$/.test(target ?? '')) out.push(opaqueStep(current, 'a call-operator target held in a variable the parser cannot resolve'));
-        else if (segment.call && /^[(@]/.test(raw[0] ?? '')) out.push(opaqueStep(current, 'a call-operator target the parser cannot resolve'));
+        if (/^\$/.test(raw[dotted ? 1 : 0] ?? '') && /^\$/.test(target ?? '')) out.push(opaqueStep(here, 'a call-operator target held in a variable the parser cannot resolve'));
+        else if (segment.call && /^[(@]/.test(raw[0] ?? '')) out.push(opaqueStep(here, 'a call-operator target the parser cannot resolve'));
         else if (dotted && target !== undefined) w = w.slice(1);
         if (/^\$/.test(raw[dotted ? 1 : 0] ?? '') && /\s/.test(w[0] ?? '')) {try {w = [...shellCommands(w[0], 'powershell').flatMap(c => c.words), ...w.slice(1)];} catch {/* keep the word */}}
       }
       if (/^(?:start-process|start|saps)$/i.test(w[0] ?? '')) {
         const program = w.slice(1).find((x, k, all) => !x.startsWith('-') && !/^-(?:argumentlist|workingdirectory|verb|windowstyle)$/i.test(all[k - 1] ?? ''));
-        if (program !== undefined && /^\$/.test(program)) out.push(opaqueStep(current, 'a Start-Process target held in a variable the parser cannot resolve'));
+        if (program !== undefined && /^\$/.test(program)) out.push(opaqueStep(here, 'a Start-Process target held in a variable the parser cannot resolve'));
       }
     }
-    out.push({w, prefix, current, pending, depth, exported: [...exported], piped: segment.piped, opaque: segment.opaque, xargs: prefix.some(x => exeName(x) === 'xargs'), xargsFile: prefix.some(x => /^(?:-a.*|--arg-file(?:=.*)?)$/.test(x))});
-    const body = bodyOf(w); if (body) out.push(...bodySteps(body, current, pending, sub));
-    const name = exeName(w[0] ?? '');
-    if (PS_NAME.test(name)) {
-      const value = encodedValue(w.slice(1)), text = value === undefined ? null : decodeEncoded(value);
-      if (text !== null && depth < 3) {
-        try {out.push(...steps(text, current, 'powershell', sub).map(s => ({...s, pending: s.pending || pending, inner: true})), ...scanSteps(text, 'ps', current, sub, false));}
-        catch (e) {if (e instanceof ShellParseError) out.push(opaqueStep(current, 'a decoded PowerShell command the parser cannot read')); else throw e;}
+    for (const {current, pending} of new Map(places.map(p => [p.current + '\0' + p.pending, p])).values()) {
+      out.push({w, prefix, current, pending, depth, language, bound, exported: [...exported], piped: segment.piped, opaque: segment.opaque, xargs: prefix.some(x => exeName(x) === 'xargs'), xargsFile: prefix.some(x => /^(?:-a.*|--arg-file(?:=.*)?)$/.test(x))});
+      const body = bodyOf(w); if (body) out.push(...bodySteps(body, current, pending, inner));
+      const name = exeName(w[0] ?? '');
+      if (PS_NAME.test(name)) {
+        const value = encodedValue(w.slice(1)), text = value === undefined ? null : decodeEncoded(value);
+        if (text !== null && depth < 3) {
+          try {out.push(...steps(text, current, 'powershell', inner).map(s => ({...s, pending: s.pending || pending, inner: true})), ...scanSteps(text, 'ps', current, inner, false));}
+          catch (e) {if (e instanceof ShellParseError) out.push(opaqueStep(current, 'a decoded PowerShell command the parser cannot read')); else throw e;}
+        }
       }
+      const inline = interpreterBody(w); if (inline) out.push(...scanSteps(inline.text, inline.kind, current, inner, true));
+      if (segment.heredocText !== undefined) out.push(...heredocSteps(w, segment.heredocText, current, pending, inner));
+      if (depth < 2) {const script = scriptTarget(w, language, current, root); if (script) out.push(...scriptSteps(script, current, pending, inner));}
     }
-    const inline = interpreterBody(w); if (inline) out.push(...scanSteps(inline.text, inline.kind, current, sub, true));
-    if (segment.heredocText !== undefined) out.push(...heredocSteps(w, segment.heredocText, current, pending, sub));
-    if (depth < 2) {const script = scriptTarget(w, language, current, root); if (script) out.push(...scriptSteps(script, current, pending, sub));}
   }
   return out;
 }
@@ -1114,22 +1255,68 @@ export function gitOperations(source, cwd = process.cwd(), language = 'bash', ro
   }
   return result;
 }
-// An operand as the file system sees it: PowerShell parameter prefixes removed, an MSYS /c/ drive spelled
-// as C:/, and an NTFS alternate data stream (name:stream) reduced to the file it belongs to.
-export function cleanOperand(value) {
+// An operand as Windows reads it: a \\?\ or \\.\ prefix before a drive dropped; an MSYS /c/ drive spelled as C:/ in bash only (in
+// PowerShell a leading / is the root of the current drive); an NTFS alternate data stream (name:stream) cut from the last segment
+// only; and the trailing dots and spaces Windows drops from each segment removed (DECISIONS.md. is DECISIONS.md). `unplaced` is
+// true for a spelling that names no place the parser can judge: a colon in an earlier segment (zz:/.., a PowerShell drive or
+// provider path), a name ending in a colon (zz:), or a device path with no drive.
+function windowsSpelling(value, language) {
+  let v = value.replace(/^[\/\\]{2}[?.][\/\\](?=[a-zA-Z]:(?:[\/\\]|$))/, '');
+  if (language !== 'powershell') v = v.replace(/^\/([a-zA-Z])(?=\/|$)/, '$1:');
+  const drive = /^[a-zA-Z]:/.exec(v)?.[0] ?? '', parts = v.slice(drive.length).split(/([\/\\]+)/);
+  let last = parts.length - 1; if (parts[last] === '' && last >= 2) last -= 2;
+  const unplaced = /^[\/\\]{2}[?.](?:[\/\\]|$)/.test(v) || parts.some((p, n) => n !== last && p.includes(':')) || /:$/.test(parts[last]);
+  parts[last] = parts[last].replace(/:.*$/s, '');
+  return {v: drive + parts.map(p => /^[\/\\]/.test(p) || /^[. ]*$/.test(p) ? p : p.replace(/[. ]+$/, '')).join(''), unplaced};
+}
+// An operand as the file system sees it: PowerShell parameter prefixes removed and, on Windows, the spelling above.
+export function cleanOperand(value, language = 'bash') {
   if (typeof value !== 'string') return null;
   let v = value.replace(/^--?(?:path|literalpath|filepath|file|source|destination|target|target-directory)[:=]/i, '');
   if (!v || v.includes('\0') || v.startsWith('-')) return null;
-  if (process.platform === 'win32') {
-    v = v.replace(/^\/([a-zA-Z])(?=\/|$)/, '$1:');
-    const drive = /^[a-zA-Z]:/.exec(v)?.[0] ?? '';
-    v = drive + v.slice(drive.length).replace(/:.*$/s, '');
-  }
+  if (process.platform === 'win32') v = windowsSpelling(v, language).v;
   return v || null;
 }
-export function resolvedOperand(value, cwd) {
-  const v = cleanOperand(value); if (!v) return null;
-  return canonicalPath(resolve(cwd, v.replace(/\\/g, '/')));
+const unplaceable = (value, language) => {
+  const v = String(value).replace(/^--?(?:path|literalpath|filepath|file|source|destination|target|target-directory)[:=]/i, '');
+  return process.platform === 'win32' && !!v && windowsSpelling(v, language).unplaced;
+};
+// A leading ~ as the shell expands it (bash: ~ and ~/ are the home directory and ~+ the working directory; PowerShell: ~ is the
+// home directory, and ~name a plain name): the operand with it replaced, null when it starts with no such ~, or undefined when it
+// names a directory the parser cannot know (~user or ~- in bash, or a home the command rebinds, passed as home = null).
+function tildeOf(v, cwd, language, home) {
+  const m = /^~([^\/\\]*)(?=[\/\\]|$)/.exec(v); if (!m) return null;
+  if (language === 'powershell' && m[1]) return null;
+  if (m[1] === '+') return resolve(cwd) + v.slice(2);
+  return m[1] || home === null ? undefined : home + v.slice(1);
+}
+// The path the kernel opens: every existing link is followed before the .. after it, where path.resolve (and Windows) folds the
+// .. first. `blind` is true when a .. climbs out of a name that is not on disk now (a glob, a variable, or a name the command may
+// create first, as a link to anywhere).
+function physicalPath(cwd, p) {
+  const top = isAbsolute(p) ? parse(p).root : '';
+  let cur = resolve(cwd, top || '.'), blind = false;
+  for (const seg of p.slice(top.length).split(/[\/\\]+/)) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {if (!existsSync(cur)) blind = true; cur = dirname(canonicalPath(cur)); continue;}
+    cur = join(cur, seg);
+  }
+  return {path: canonicalPath(cur), blind};
+}
+const climbs = p => /(?:^|[\/\\])\.\.(?:[\/\\]|$)/.test(p);
+// Every place a cleaned operand may name, in its real spelling: the shell's reading first (a leading ~ from the home directory), the
+// literal one (a quoted ~ is a plain name), and for an operand with a .. the kernel's reading (physicalPath).
+function readingsOf(v, cwd, language, home) {
+  const slashed = v.replace(/\\/g, '/'), tilde = tildeOf(slashed, cwd, language, home), out = [];
+  for (const p of tilde ? [tilde, slashed] : [slashed]) {
+    out.push(canonicalPath(resolve(cwd, p)));
+    if (climbs(p)) out.push(physicalPath(cwd, p).path);
+  }
+  return out;
+}
+export function resolvedOperand(value, cwd, language = 'bash', home = homedir()) {
+  const v = cleanOperand(value, language); if (!v) return null;
+  return readingsOf(v, cwd, language, home)[0];
 }
 // Protected locations relative to the project root, by kind. An ancestor of one of these is protected
 // for a delete or move: removing `docs` removes the records under it.
@@ -1150,17 +1337,26 @@ const couldReach = (lit, dir, root) => {
   const abs = resolve(dir, lit);
   return LOCATIONS.some(([loc]) => lc(resolve(root, loc)).startsWith(lc(lit === '' || /\/$/.test(lit) ? withSep(abs) : abs)));
 };
-// `parents` asks for the containment test on a write too (the roots of a find -exec that writes).
-export function protectedKind(value, cwd = process.cwd(), root = cwd, op = null, parents = false) {
-  const absolute = resolvedOperand(value, cwd); if (!absolute) return null;
-  const rootAbs = canonicalPath(resolve(root));
-  const rel = relative(rootAbs, absolute).replace(/\\/g, '/');
-  const lexical = posix.normalize(cleanOperand(value).replace(/\\/g, '/'));
-  if (/(?:^|\/)hooks\/[^\s]*\.(?:mjs|cjs|ps1|sh|py)$/i.test(absolute.replace(/\\/g,'/'))) return 'hooks';
-  // A Claude Code settings file is a policy authority wherever it lives, in this project or in a home directory.
-  if (/(?:^|\/)\.claude\/settings(?:\.local)?\.json$/i.test(absolute.replace(/\\/g, '/'))) return 'authority';
+// `parents` asks for the containment test on a write too (the roots of a find -exec that writes). `how` gives the shell language
+// the operand is spelled in and the home directory a leading ~ names (null when the command rebinds it). Every reading of the
+// operand (readingsOf) is judged; the first protected one decides.
+export function protectedKind(value, cwd = process.cwd(), root = cwd, op = null, parents = false, {language = 'bash', home = homedir()} = {}) {
+  const v = cleanOperand(value, language); if (!v) return null;
+  const rootAbs = canonicalPath(resolve(root)), lexical = posix.normalize(v.replace(/\\/g, '/'));
+  for (const absolute of readingsOf(v, cwd, language, home)) {
+    const kind = kindAt(absolute, rootAbs, lexical, op, parents);
+    if (kind) return kind;
+  }
+  return null;
+}
+function kindAt(absolute, rootAbs, lexical, op, parents) {
+  const rel = relative(rootAbs, absolute).replace(/\\/g, '/'), slashed = absolute.replace(/\\/g, '/');
   const local = rel.startsWith('../') ? lexical : rel;
+  // The installed runtime is authority before it is a hook file: a shell write to .claude/skills/eidolon/hooks/*.mjs blocks, as a Write does.
   if (/^(?:\.git(?:\/|$)|\.claude\/(?:settings(?:\.local)?\.json|eidolon-manifest\.yaml)|\.eidolon\/(?:policy-manifest\.json|sessions(?:\/|$))|\.claude\/skills\/eidolon(?:\/|$))/i.test(local)) return 'authority';
+  if (/(?:^|\/)hooks\/[^\s]*\.(?:mjs|cjs|ps1|sh|py)$/i.test(slashed)) return 'hooks';
+  // A Claude Code settings file is a policy authority wherever it lives, in this project or in a home directory.
+  if (/(?:^|\/)\.claude\/settings(?:\.local)?\.json$/i.test(slashed)) return 'authority';
   if (/^(?:hooks(?:\/|$)|references\/(?:persona-template\.md|security-policy\.md))/i.test(local)) return 'hooks';
   if (/^(?:docs\/(?:fixes|insights|decisions)(?:\/|$)|DECISIONS?\.md$)/i.test(local)) return 'record';
   return op === 'delete' || parents ? containsProtected(absolute, rootAbs) : null;
@@ -1249,24 +1445,53 @@ function pathEntries(verb, args) {
   const add = (list, op, extra) => list.forEach(value => out.push({value, op, ...extra}));
   // Extraction can overwrite any path under its destination, which is the working directory when none is given.
   const extraction = (destination, archive) => out.push({value: destination || '.', op: 'extract', nodest: !destination, archive});
+  // A copy or move into a directory writes <dir>/<name> for each source, with the whole tree under it when the source is a
+  // directory. A source spelled as its contents (rsync src/, src/. and every robocopy and xcopy source) writes names under the
+  // directory itself that the command line does not show, and so does a glob, judged as <dir>/<glob>. `op` is delete for the
+  // syncs that remove what the source lacks.
+  const into = (sources, targets, contents, op = 'write') => {
+    for (const d of targets) for (const s of sources) {
+      const name = s.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop();
+      if (contents(s) || name === '.' || name === '..') add([d], op, {parents: true});
+      else add([d.replace(/[\/\\]+$/, '') + '/' + name], op, META.test(name) ? {} : {parents: true});
+    }
+  };
+  // -T (--no-target-directory) makes cp, mv and install copy a directory onto the destination itself, merging its contents.
+  const contentsOf = verb === 'robocopy' || verb === 'xcopy' || args.some(a => a === '--no-target-directory' || /^-[a-zA-Z]*T[a-zA-Z]*$/.test(a) && /^(?:cp|mv|install)$/.test(verb))
+    ? () => true : verb === 'rsync' ? s => /[\/\\]$/.test(s) : () => false;
   if (DELETING.test(verb)) add(paths, 'delete');
   else if (MOVING.test(verb)) {
     const to = [...dir, ...dest];
     if (to.length) {add(paths, 'delete'); add(to, 'write');}
     else {add(paths.slice(0, -1), 'delete'); add(paths.slice(-1), paths.length > 1 ? 'write' : 'delete');}
+    into(to.length ? paths : paths.slice(0, -1), to.length ? to : paths.slice(-1), contentsOf);
   }
   else if (COPYING.test(verb)) {
-    const to = [...dir, ...dest];
-    add(to.length ? to : paths.slice(-1), 'write');
+    // robocopy SOURCE DEST [files...]: the destination is the second operand, and the rest are file names under the source.
+    const robo = verb === 'robocopy', to = robo ? paths.slice(1, 2) : [...dir, ...dest], from = robo ? paths.slice(0, 1) : to.length ? paths : paths.slice(0, -1);
+    add(robo || to.length ? to : paths.slice(-1), 'write');
+    into(from, robo || to.length ? to : paths.slice(-1), contentsOf);
+    // rsync --delete and its kin, and robocopy /MIR and /PURGE, remove what the destination holds and the source lacks;
+    // rsync --remove-source-files and robocopy /MOV and /MOVE remove the sources.
+    if (args.some(a => (verb === 'rsync' && /^--del(?:ete(?:-[\w-]+)?)?$/.test(a)) || (robo && /^\/(?:mir|purge)$/i.test(a)))) into(from, robo || to.length ? to : paths.slice(-1), contentsOf, 'delete');
+    if (args.some(a => (verb === 'rsync' && a === '--remove-source-files') || (robo && /^\/mov(?:e)?$/i.test(a)))) add(from, 'delete');
     // cp -l and cp --link make hard links to their sources, rsync --link-dest to the files of that directory: judged like ln.
     const linkDest = verb === 'rsync' ? optionValue(args, [], ['--link-dest']) : undefined;
     if (verb === 'cp' && args.some(a => a === '--link' || /^-[a-zA-Z]*l[a-zA-Z]*$/.test(a))) add(to.length ? paths : paths.slice(0, -1), 'link', {hard: true});
+    // cp -s and --symbolic-link make symbolic links to their sources, judged like ln -s.
+    if (verb === 'cp' && args.some(a => a === '--symbolic-link' || /^-[a-zA-Z]*s[a-zA-Z]*$/.test(a))) add(from, 'link', {link: (to.length ? to : paths.slice(-1))[0] ?? './'});
     // rsync reads a relative --link-dest from the destination directory; judge both readings.
     if (linkDest !== undefined) {
       add([linkDest], 'link', {hard: true});
       const destination = (to.length ? to : paths.slice(-1))[0];
       if (destination !== undefined && !/^(?:[\/\\]|[a-zA-Z]:)/.test(linkDest)) add([posix.join(destination.replace(/\\/g, '/'), linkDest.replace(/\\/g, '/'))], 'link', {hard: true});
     }
+  }
+  else if (verb === 'mklink') {
+    // mklink [/D | /H | /J] LINK TARGET: the link comes first. A junction's target is read from the working directory, a symbolic
+    // link's from the link's own directory.
+    const ops = args.filter(a => !/^\/\/?[a-z]$/i.test(a)), junction = args.some(a => /^\/\/?j$/i.test(a)), hard = args.some(a => /^\/\/?h$/i.test(a));
+    add(ops.slice(0, 1), 'write'); add(ops.slice(1, 2), 'link', hard ? {hard: true} : junction ? {} : {link: ops[0] ?? './'});
   }
   else if (LINKING.test(verb)) {
     const to = dir.length ? dir : paths.slice(-1), from = dir.length ? paths : paths.slice(0, -1);
@@ -1278,8 +1503,11 @@ function pathEntries(verb, args) {
     else add(paths, 'link', symbolic ? {link: './'} : hard);
   }
   else if (CREATING.test(verb)) {
-    const hardLink = args.some((a, k) => /^-(?:itemtype|type)[:=]?hardlink$/i.test(a) || (/^-(?:itemtype|type)$/i.test(a) && /^hardlink$/i.test(args[k + 1] ?? '')));
-    add(paths, 'write'); add(target, 'link', {link: paths[0] ?? './', ...hardLink && {hard: true}});
+    const itemType = kind => args.some((a, k) => new RegExp(`^-(?:itemtype|type)[:=]?(?:${kind})$`, 'i').test(a) || (/^-(?:itemtype|type)$/i.test(a) && new RegExp(`^(?:${kind})$`, 'i').test(args[k + 1] ?? '')));
+    const hardLink = itemType('hardlink');
+    // New-Item takes a link's target as -Target or as -Value (its -Va, -Val and -Valu abbreviations included).
+    const value = itemType('symboliclink|junction|hardlink') ? args.flatMap((a, k) => {const m = /^-va(?:l(?:ue?)?)?(?::(.+))?$/is.exec(a); return m ? [m[1] ?? args[k + 1]] : [];}).filter(x => x !== undefined) : [];
+    add(paths, 'write'); add([...target, ...value], 'link', {link: paths[0] ?? './', ...hardLink && {hard: true}});
   }
   else if (ATTRIBUTE.test(verb)) add(paths, 'attr');
   else if (verb === 'tee') add(paths, args.some(x => /^(?:-[a-z]*a[a-z]*|--append)$/.test(x)) ? 'append' : 'write');
@@ -1453,42 +1681,74 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
     }
     previous = args.filter(a => !a.startsWith('-'));
     const mutation = MUTATING.test(verb) || targets.some(t => t.op);
+    // The step's own language decides how an operand is spelled (a decoded PowerShell body inside a bash command is PowerShell), and a
+    // home the command may rebind makes a leading ~ unknown.
+    const lang = step.language ?? language, home = step.bound?.has('HOME') || step.bound?.has('*') ? null : homedir(), how = {language: lang, home};
+    const nowhere = parse(rootAbs).root; // the lane prefix of an operand that may land anywhere
     const push = (value, op, {link, opaque, hard, nodest, parents, archive} = {}) => {
       if (opaque) {facts.push({kind: 'opaque', op: null, verb, mutation: true, value: '', cwd: dir, opaque: step.opaque, reason: opaque}); return;}
-      const v = cleanOperand(verb === 'dd' ? value.replace(/^(?:of|if)=/, '') : value);
+      const raw = verb === 'dd' ? value.replace(/^(?:of|if)=/, '') : value, v = cleanOperand(raw, lang);
       if (!v || NULL_DEVICE.test(v)) return;
       // With `all`, the lane check still sees a write to a temp variable: whether it is scratch depends on where the project sits.
-      if (TEMP_VARIABLE.test(String(value))) {if (all && op) facts.push({kind: 'path', op, verb, mutation: true, value, cwd: dir, opaque: step.opaque, tempVariable: true}); return;}
+      // A temp variable the command may rebind is no scratch place: it is judged as any other variable, and a mutation through it asks.
+      const temp = TEMP_VARIABLE[lang === 'powershell' ? 'powershell' : 'bash'].exec(String(value));
+      const rebinds = !!temp && (step.bound?.has('*') || step.bound?.has((temp[1] ?? temp[2]).toUpperCase()));
+      if (temp && !rebinds) {if (all && op) facts.push({kind: 'path', op, verb, mutation: true, value, cwd: dir, opaque: step.opaque, tempVariable: true}); return;}
       if (op === 'extract') {
         // A destination that is the root or holds a protected location is asked about; so is an extraction with no destination.
-        if (nodest || (protectedKind(v, dir, rootAbs, 'delete') && !protectedKind(v, dir, rootAbs))) facts.push({kind: 'opaque', op: null, verb, mutation: true, value, cwd: dir, opaque: step.opaque, reason: 'extraction can overwrite any path under its destination'});
+        if (nodest || (protectedKind(v, dir, rootAbs, 'delete', false, how) && !protectedKind(v, dir, rootAbs, null, false, how))) facts.push({kind: 'opaque', op: null, verb, mutation: true, value, cwd: dir, opaque: step.opaque, reason: 'extraction can overwrite any path under its destination'});
         if (archive !== undefined) {
-          const verdict = archiveVerdict(resolve(dir, cleanOperand(archive) ?? archive), verb, resolve(dir, v.replace(/\\/g, '/')), rootAbs, dir);
+          const verdict = archiveVerdict(resolve(dir, cleanOperand(archive, lang) ?? archive), verb, resolve(dir, v.replace(/\\/g, '/')), rootAbs, dir);
           if (verdict) facts.push({...verdict, verb, value: archive, cwd: dir, opaque: step.opaque});
         }
         op = 'write';
       }
-      const slashed = v.replace(/\\/g, '/'), eff = pending && !isAbsolute(slashed) ? posix.join(pending, slashed) : slashed;
-      const via = link === undefined ? undefined : resolve(/[\/\\]$/.test(link) || isDir(resolve(dir, link)) ? resolve(dir, link) : dirname(resolve(dir, link)), slashed);
+      // After a cd into a glob the operand is read from there (`pending`), unless it is absolute or starts with ~. `walk` keeps the
+      // .. segments the shell walks; a .. after a glob or variable climbs out of what its prefix names, so `eff` is judged folded.
+      const slashed = v.replace(/\\/g, '/'), tilde = tildeOf(slashed, dir, lang, home), anchored = isAbsolute(slashed) || tilde !== null;
+      const walk = typeof tilde === 'string' ? tilde : pending && !anchored ? pending + '/' + slashed : slashed;
+      let eff = pending && !anchored ? posix.join(pending, slashed) : slashed;
+      if (META.test(eff) && climbs(eff.slice(eff.search(META)))) eff = posix.normalize(eff);
+      // An operand no reading can place: a .. out of a name not on disk (a glob, a variable, or one the command may first create as
+      // a link), a Windows colon or device spelling, or a ~ the parser cannot expand. A mutation through one asks, and a worker's blocks.
+      const why = climbs(walk) && physicalPath(dir, walk).blind ? 'a .. that climbs out of a glob, a variable or a name that is not on disk yet, so the parser cannot tell where it lands'
+        : unplaceable(raw, lang) ? 'a Windows spelling the parser cannot place (a colon past the drive letter, a drive name or a device path)'
+        : tilde === undefined ? 'a ~ the parser cannot expand (another user\'s home, or a home the command rebinds)' : null;
+      const linkDir = link === undefined ? dir : /[\/\\]$/.test(link) || isDir(resolve(dir, link)) ? resolve(dir, link) : dirname(resolve(dir, link));
+      const via = link === undefined ? undefined : resolve(linkDir, slashed);
       let kind = null, opaqueKind = false;
       if (META.test(eff)) {
         const cut = eff.search(META), lit = eff.slice(0, cut), slash = eff.lastIndexOf('/', cut);
         // A hard link made from a glob is a link to every file it matches: judged by the directory the glob lists.
         if (op === 'link' && hard) {
-          const listed = eff.slice(0, slash + 1) || '.', linked = protectedKind(listed, dir, rootAbs, null, true);
+          const listed = eff.slice(0, slash + 1) || '.', linked = protectedKind(listed, dir, rootAbs, null, true, how);
           if (linked) facts.push({kind: linked, op, verb, mutation: true, value, cwd: dir, opaque: step.opaque, hard: true, ...(all && {path: resolve(dir, listed)})});
+          return;
+        }
+        // A symbolic link or junction to a place a glob or variable names: the lane check judges the directory it points into, which
+        // is anywhere for a target that starts with a variable ($PWD).
+        if (op === 'link') {
+          const at = slashed.search(META), into = at < 0 ? '.' : slashed.slice(0, slashed.lastIndexOf('/', at) + 1) || '.';
+          if (all) facts.push({kind: 'glob', op, verb, value, cwd: dir, opaque: step.opaque, prefix: /^\$/.test(slashed) || why ? nowhere : resolve(linkDir, into)});
           return;
         }
         if (!['write', 'append', 'delete', 'attr'].includes(op)) return;
         // The lane check needs the literal prefix: the directory the operand names before its first glob character or variable.
-        if (all) facts.push({kind: 'glob', op, verb, value, cwd: dir, opaque: step.opaque, prefix: resolve(dir, eff.slice(0, slash + 1) || '.')});
-        kind = lit ? protectedKind(lit, dir, rootAbs) : null;
-        if (!kind && op === 'delete' && /^\*+$/.test(eff.slice(slash + 1))) kind = protectedKind(eff.slice(0, slash + 1) || '.', dir, rootAbs, 'delete');
-        opaqueKind = !kind && couldReach(lit, dir, rootAbs);
+        if (all) facts.push({kind: 'glob', op, verb, value, cwd: dir, opaque: step.opaque, prefix: why || rebinds ? nowhere : resolve(dir, eff.slice(0, slash + 1) || '.')});
+        kind = lit ? protectedKind(lit, dir, rootAbs, null, false, how) : null;
+        if (!kind && op === 'delete' && /^\*+$/.test(eff.slice(slash + 1))) kind = protectedKind(eff.slice(0, slash + 1) || '.', dir, rootAbs, 'delete', false, how);
+        opaqueKind = !kind && (couldReach(lit, dir, rootAbs) || rebinds || !!why);
         if (!kind && !opaqueKind) return;
-        if (opaqueKind) {facts.push({kind: 'opaque', op: null, verb, mutation: true, value, cwd: dir, opaque: step.opaque, reason: 'a glob, brace or variable operand that could reach a protected path'}); return;}
-      } else kind = protectedKind(v, dir, rootAbs, op, parents || (op === 'link' && hard)) ?? (all ? 'path' : null);
-      if (kind) facts.push({kind, op, verb, mutation: mutation || op !== null, value, cwd: dir, opaque: step.opaque, ...(all && {path: resolvedOperand(v, dir)}), ...(via && {via}), ...(hard && {hard})});
+        if (opaqueKind) {facts.push({kind: 'opaque', op: null, verb, mutation: true, value, cwd: dir, opaque: step.opaque, reason: why ?? (rebinds ? 'a temp-directory variable the command rebinds, so it may name any path' : 'a glob, brace or variable operand that could reach a protected path')}); return;}
+      } else {
+        kind = protectedKind(eff, dir, rootAbs, op, parents || (op === 'link' && hard), how);
+        if (!kind && op && why) {
+          if (all) facts.push({kind: 'glob', op, verb, value, cwd: dir, opaque: step.opaque, prefix: nowhere});
+          facts.push({kind: 'opaque', op: null, verb, mutation: true, value, cwd: dir, opaque: step.opaque, reason: why}); return;
+        }
+        kind ??= all ? 'path' : null;
+      }
+      if (kind) facts.push({kind, op, verb, mutation: mutation || op !== null, value, cwd: dir, opaque: step.opaque, ...(all && {path: resolvedOperand(eff, dir, lang, home)}), ...(via && {via}), ...(hard && {hard})});
     };
     const handled = new Set();
     if (verb === 'cpio') for (const e of entries ?? []) if (e.op === 'extract') e.archive ??= targets.find(t => t.redirect === '<')?.value;
@@ -1500,10 +1760,10 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
     // The net: an unmodeled verb whose arguments name git or a protected path.
     if (entries === null && !INERT.test(verb)) {
       const call = /\(|::/.test(w[0]) && NAMES_PROTECTED.test(w[0]);
-      const named = args.some(a => !a.startsWith('-') && !handled.has(a) && cleanOperand(a) && protectedKind(a, dir, rootAbs));
+      const named = args.some(a => !a.startsWith('-') && !handled.has(a) && cleanOperand(a, lang) && protectedKind(a, dir, rootAbs, null, false, how));
       const script = args.some(a => /\s/.test(a) && NAMES_PROTECTED.test(a));
       // A flag's value: `--output=hooks/x`, `--out:x` or a glued short flag such as `-sohooks/x`.
-      const flagged = args.some(a => a.startsWith('-') && flagValues(a).some(v => protectedKind(v, dir, rootAbs)));
+      const flagged = args.some(a => a.startsWith('-') && flagValues(a).some(v => protectedKind(v, dir, rootAbs, null, false, how)));
       // git as a word of its own, or at the start of a command string (su -c "git commit"); prose that mentions git does not count.
       const wraps = args.some(a => /^(?:.*[\/\\])?git(?:\.exe)?$/i.test(a) || /(?:^|[;&|])\s*git(?:\.exe)?\s/i.test(a));
       if (call || named || script || flagged || wraps) push('', null, {opaque: 'a verb the parser does not model names git or a protected path'});
