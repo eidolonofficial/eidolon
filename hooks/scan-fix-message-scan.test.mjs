@@ -97,9 +97,26 @@ test('F76: git told to open an editor or run a hook on its message keeps the mes
     // a hook defined in the config runs with the message file, from -c or from a git config earlier in the line
     "git -c hook.x.event=commit-msg -c hook.x.command=sh commit --allow-empty -m 'rm -rf docs/fixes'",
     "git config hook.x.event commit-msg && git config hook.x.command sh && git commit --allow-empty -m 'rm -rf docs/fixes'",
+    // a trailer command runs while COMMIT_EDITMSG holds the message, configured here or before; a glob becomes -e when
+    // a file of that name exists
+    "git -c trailer.x.cmd=sh commit --allow-empty --trailer x=.git/COMMIT_EDITMSG -m 'rm -rf docs/fixes'",
+    "git commit --allow-empty --trailer x=.git/COMMIT_EDITMSG -m 'rm -rf docs/fixes'",
+    "git -c core.editor=sh commit --allow-empty -m 'rm -rf docs/fixes' -[e]",
   ]) {
     assert.ok(withoutMessage(command).includes('rm -rf docs/fixes'), command);
     blocked(sh(root, command), 'DELETION GUARD', command);
+  }
+});
+
+test('F76: PowerShell words the scan read as one keep the message: a glued quote, a lone CR, a Unicode dash', t => {
+  const root = repo(t), msg = "'Remove-Item -Recurse docs/fixes'", editor = 'git -c core.editor=sh commit --allow-empty -m ' + msg;
+  // PowerShell reads 'x'-e as two words and 'x',-e as an array of two, so git gets -e; a lone carriage return ends a
+  // statement there (and is a word character to bash); an en dash, em dash or horizontal bar starts a parameter
+  for (const command of [editor + '-e', editor + ',-e', editor + '\r -e',
+    "git commit -m 'a'\riex 'function git { iex $args[2] }'\rgit commit -m " + msg,
+    ...[0x2013, 0x2014, 0x2015].map(n => editor + ' ' + String.fromCharCode(n) + 'e')]) {
+    assert.ok(withoutMessage(command).includes('Remove-Item'), JSON.stringify(command));
+    blocked(sh(root, command, 'PowerShell'), 'GUARD', JSON.stringify(command));
   }
 });
 

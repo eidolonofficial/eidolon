@@ -58,17 +58,19 @@ export function commitMessageOf(cmd, cwd) {
 // The text is inert only when the real git gets it and does not run it. So git counts only as the first word of a
 // simple command, spelled git or git.exe with no path, and the scan also stops at the first word of a simple command
 // that is neither git nor cd (cd x && git commit is the usual form, and cd runs nothing), at a ( { or } inside a
-// command, at git config and at a git option it cannot read. Before any of those, a function, an alias, eval, a
-// trap, a PATH change or a config hook can make git run the message, or hand it to a shell (sh -c 'eval "$3"' git
-// commit -m '...'); a command after the commit cannot change the git that already ran, so a message before it still
-// goes. Within one git command an edit flag (-e, -em, --ed, quoted or not), a word with a $ or a leading @ (either can
-// become one) or a hook.* config option makes git run the message: no message of that command goes, and if one already
-// went, the whole command is kept, as it is when the scan stops later in that command.
+// command, at a lone carriage return, at git config and at a git option it cannot read. Before any of those, a
+// function, an alias, eval, a trap, a PATH change or a config hook can make git run the message, or hand it to a shell
+// (sh -c 'eval "$3"' git commit -m '...'); a command after the commit cannot change the git that already ran, so a
+// message before it still goes. Within one git command an edit or trailer flag (-e, -em, --ed, --trailer, quoted or
+// not), a word with a $, a glob character or a leading @ (any of which can become one), or a hook.* or trailer.* config
+// option makes git run the message: no message of that command goes, and if one already went, the whole command is
+// kept, as it is when the scan stops later in that command. A span also stays when text follows its closing quote.
 // shortcut: a git defined or configured before this command line (a shell profile, a sourced file, a git config run by
 // an earlier tool call) is not seen here; the commit-quality guard owns persistent git config.
 const MESSAGE_OPEN = /(?:--message=?|-[a-zA-Z]*m)[ \t]*(['"])/y;
-// git's --edit once quotes are removed: -e, a short cluster with e before any m (-ae, -em), or --e abbreviated
-const EDIT_FLAG = /^-(?:-e|[a-ln-zA-Z]*e)/;
+// once quotes are removed, git's --edit (-e, a short cluster with e before any m such as -ae or -em, --e abbreviated) or
+// --trailer (--tr abbreviated), whose configured command runs while COMMIT_EDITMSG holds the message
+const EDIT_FLAG = /^-(?:-e|-tr|[a-ln-zA-Z]*e)/;
 // git's subcommand is the first word after git that is not a global option or an option's value (git -C commit
 // checkout is a checkout in a folder named commit)
 const GIT_OPTION_WITH_VALUE = /(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source)(?=[\s;&|(){}]|$)/y;
@@ -109,14 +111,16 @@ function wrapperEnd(s, open) {
 }
 export function withoutMessage(cmd) {
   const s = String(cmd);
-  // PowerShell reads the typographic quotes U+2018 to U+201E as quotes and bash does not, so a command holding one
-  // keeps its messages.
-  if (/[\u2018-\u201E]/.test(s)) return s;
+  // PowerShell reads the typographic quotes U+2018 to U+201E as quotes, and U+2013 to U+2015 as the dash of a
+  // parameter (an en dash and e is -e to it), and bash reads neither, so a command holding one keeps its messages.
+  if (/[\u2013-\u2015\u2018-\u201E]/.test(s)) return s;
   // head: the next word is the first of a simple command; runs: this git command may run its message; dropped: a span
   // of this git command already went
   let out = "", i = 0, head = true, expectSub = false, skipValue = false, gitMessage = false, gitCommit = false, pending = null;
   let runs = false, dropped = false;
   const keepRest = () => dropped ? s : out + s.slice(i);
+  // a span goes only when its word ends at the closing quote: PowerShell reads 'x'-e as two words and 'x',-e as an array
+  const wordEnds = (j) => j >= s.length || /[\s;&|(){}]/.test(s[j]);
   while (i < s.length) {
     const c = s[i], next = s[i + 1] ?? "";
     if (c === "\n" && pending) {
@@ -124,6 +128,8 @@ export function withoutMessage(cmd) {
       if (end < 0) return keepRest();
       out += "\n"; i = end; pending = null; continue;
     }
+    // a lone carriage return ends a statement in PowerShell and is part of a word to bash
+    if (c === "\r" && next !== "\n") return keepRest();
     // the & of 2>&1, <&3 or &>file is part of a redirection to bash and separates nothing (PowerShell reads 2>&1 the
     // same way and cannot parse the other two)
     if (/[;&|\n(){}]/.test(c) && !(c === "&" && (/[<>]/.test(s[i - 1] ?? "") || next === ">"))) {
@@ -141,7 +147,7 @@ export function withoutMessage(cmd) {
         else if (word !== "cd") return keepRest();
       }
       else if (expectSub) {
-        if (/^(?:--config-env=)?hook\./i.test(word)) runs = true;
+        if (/^(?:--config-env=)?(?:hook|trailer)\./i.test(word)) runs = true;
         if (!PLAIN_WORD.test(word)) return keepRest();
         else if (skipValue) skipValue = false;
         else if (c === "-") {
@@ -163,12 +169,15 @@ export function withoutMessage(cmd) {
         if (runs || EDIT_FLAG.test(m[0])) return keepRest();
         const open = MESSAGE_OPEN.lastIndex - 1, quote = m[1];
         const wrapped = quote === '"' ? wrapperEnd(s, open) : -1;
-        if (wrapped > 0) { out += " "; i = wrapped; dropped = true; continue; }
+        if (wrapped > 0) {
+          if (!wordEnds(wrapped)) return keepRest();
+          out += " "; i = wrapped; dropped = true; continue;
+        }
         const close = s.indexOf(quote, open + 1);
-        if (close < 0 || (quote === '"' && /[\\$`]/.test(s.slice(open + 1, close)))) return keepRest();
+        if (close < 0 || (quote === '"' && /[\\$`]/.test(s.slice(open + 1, close))) || !wordEnds(close + 1)) return keepRest();
         out += " "; i = close + 1; dropped = true; continue;
       }
-      if (gitMessage && (EDIT_FLAG.test(word.replace(/['"]/g, "")) || /\$|^@/.test(word))) {
+      if (gitMessage && (EDIT_FLAG.test(word.replace(/['"]/g, "")) || /[$*?[]|^@/.test(word))) {
         if (dropped) return s;
         runs = true;
       }
