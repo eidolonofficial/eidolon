@@ -187,9 +187,11 @@ test('F51 the command strings git runs are judged as commands: editors, rebase -
   c => blocked(sh(r, c), 'DELETION GUARD', c));
   blocked(sh(r, `GIT_SEQUENCE_EDITOR='cp .eidolon/scratch/p.diff ${HOOK}' git rebase -i HEAD~2`), 'RUNTIME INTEGRITY GUARD', 'a sequence editor that writes the installed guard');
   blocked(sh(r, "git rebase -x 'git commit --amend --no-verify --no-edit' HEAD~2"), 'COMMIT QUALITY GUARD', 'rebase --exec running a hook-skipping commit');
-  each(["GIT_EDITOR='sh -c \"$X\"' git commit", 'git submodule foreach "rm -rf docs"', "git -c core.pager='less $X' log"], c => asked(sh(r, c), 'RUNTIME INTEGRITY GUARD', c));
+  // A command git config stores runs later where no guard sees it, so storing one asks (close-parser-b item 4).
+  each(["GIT_EDITOR='sh -c \"$X\"' git commit", 'git submodule foreach "rm -rf docs"', "git -c core.pager='less $X' log", "git config core.editor 'code --wait'"],
+    c => asked(sh(r, c), 'RUNTIME INTEGRITY GUARD', c));
   each(['GIT_EDITOR=true git commit --amend --no-edit', "GIT_SEQUENCE_EDITOR=\"sed -i 's/^pick/fixup/'\" git rebase -i HEAD~3", 'git -c core.pager=cat log',
-    "git -c core.editor='code --wait' commit", 'git -c core.fsmonitor=false status', "git rebase -x 'npm test' main", "git config core.editor 'code --wait'",
+    "git -c core.editor='code --wait' commit", 'git -c core.fsmonitor=false status', "git rebase -x 'npm test' main",
     'git config --get core.editor', 'EDITOR=vim git commit', 'git bisect run npm test', 'git rebase -i HEAD~3'], c => silent(sh(r, c), c));
 });
 

@@ -1290,10 +1290,25 @@ export const overridesGitDir = (op, root) => [...op.env.filter(e => /^GIT_(?:DIR
   return lc(canonicalPath(resolve(op.cwd, value.replace(/\\/g, '/')))) !== lc(canonicalPath(join(resolve(root), '.git')));
 });
 // Git aliases come from the repository's config and the user's config files (read directly, never through git). Git ignores an alias
-// that names a built-in command (matched by exact case, as git matches them), so a config-file alias of that name is skipped.
-const GIT_BUILTIN = new Set(['add', 'am', 'apply', 'archive', 'bisect', 'blame', 'branch', 'bundle', 'cat-file', 'checkout', 'checkout-index', 'cherry-pick', 'clean', 'clone', 'commit', 'config', 'describe', 'diff',
-  'fetch', 'filter-branch', 'format-patch', 'gc', 'grep', 'help', 'init', 'log', 'ls-files', 'ls-tree', 'merge', 'merge-base', 'mv', 'notes', 'pull', 'push', 'range-diff', 'read-tree', 'rebase', 'reflog', 'remote',
-  'reset', 'restore', 'rev-list', 'rev-parse', 'revert', 'rm', 'send-email', 'shortlog', 'show', 'sparse-checkout', 'stash', 'status', 'submodule', 'switch', 'symbolic-ref', 'tag', 'update-ref', 'version', 'worktree']);
+// that names one of its commands (matched by exact case, as git matches them), so a config-file alias of that name is skipped. The list
+// is what git 2.56 prints for git --list-cmds=builtins,main, every key of GIT_RUNS_OPTION among them, less the commands only some installs
+// have (git-gui's, contrib's subtree, send-email, and Git for Windows' credential-wincred and update): where one is missing, git runs an
+// alias of its name, so that alias is followed.
+// shortcut: an older git that lacks a newer command here (repo, history, last-modified) runs an alias of that name, which is not followed;
+// upgrade path is to read the list from the git that runs.
+const GIT_BUILTIN = new Set(['add', 'am', 'annotate', 'apply', 'archive', 'backfill', 'bisect', 'blame', 'branch', 'bugreport', 'bundle', 'cat-file', 'check-attr', 'check-ignore',
+  'check-mailmap', 'check-ref-format', 'checkout', 'checkout--worker', 'checkout-index', 'cherry', 'cherry-pick', 'clean', 'clone', 'column', 'commit', 'commit-graph', 'commit-tree',
+  'config', 'count-objects', 'credential', 'credential-cache', 'credential-cache--daemon', 'credential-store', 'daemon', 'describe', 'diagnose', 'diff', 'diff-files', 'diff-index',
+  'diff-pairs', 'diff-tree', 'difftool', 'difftool--helper', 'fast-export', 'fast-import', 'fetch', 'fetch-pack', 'filter-branch', 'fmt-merge-msg', 'for-each-ref', 'for-each-repo',
+  'format-patch', 'format-rev', 'fsck', 'fsck-objects', 'fsmonitor--daemon', 'gc', 'get-tar-commit-id', 'grep', 'hash-object', 'help', 'history', 'hook', 'http-backend', 'http-fetch',
+  'http-push', 'imap-send', 'index-pack', 'init', 'init-db', 'interpret-trailers', 'last-modified', 'log', 'ls-files', 'ls-remote', 'ls-tree', 'mailinfo', 'mailsplit', 'maintenance',
+  'merge', 'merge-base', 'merge-file', 'merge-index', 'merge-octopus', 'merge-one-file', 'merge-ours', 'merge-recursive', 'merge-recursive-ours', 'merge-recursive-theirs',
+  'merge-resolve', 'merge-subtree', 'merge-tree', 'mergetool', 'mktag', 'mktree', 'multi-pack-index', 'mv', 'name-rev', 'notes', 'pack-objects', 'pack-redundant', 'pack-refs',
+  'patch-id', 'pickaxe', 'prune', 'prune-packed', 'pull', 'push', 'quiltimport', 'range-diff', 'read-tree', 'rebase', 'receive-pack', 'reflog', 'refs', 'remote', 'remote-ext',
+  'remote-fd', 'remote-ftp', 'remote-ftps', 'remote-http', 'remote-https', 'repack', 'replace', 'replay', 'repo', 'request-pull', 'rerere', 'reset', 'restore', 'rev-list', 'rev-parse',
+  'revert', 'rm', 'send-pack', 'sh-i18n--envsubst', 'shortlog', 'show', 'show-branch', 'show-index', 'show-ref', 'sparse-checkout', 'stage', 'stash', 'status', 'stripspace',
+  'submodule', 'submodule--helper', 'survey', 'switch', 'symbolic-ref', 'tag', 'unpack-file', 'unpack-objects', 'update-index', 'update-ref', 'update-server-info', 'upload-archive',
+  'upload-archive--writer', 'upload-pack', 'url-parse', 'var', 'verify-commit', 'verify-pack', 'verify-tag', 'version', 'web--browse', 'whatchanged', 'worktree', 'write-tree']);
 function unquoteGit(raw) {
   let out = '', quoted = false;
   for (let i = 0; i < raw.length; i++) {
@@ -1452,9 +1467,11 @@ function resolveGit(w, directory, env = []) {
   Object.assign(inv, gitPlaces(inv, env));
   return {inv, resolutions: inv.i < w.length ? expandAlias(w[inv.i], w.slice(inv.i + 1), inv) : []};
 }
-// What git runs for a subcommand, as {sub, rest}, {shell} for a shell alias (!...) or {unknown: why}. A builtin runs as typed, and git
-// ignores an alias of its name; one given on the command line is judged as well. Any other name is looked up as an alias, by any case,
-// and the expansion is looked up again until it reaches a command, since git follows chained aliases and stops with an error at a loop.
+// What git runs for a subcommand, as {sub, rest}, {shell} for a shell alias (!...) or {unknown: why}. Every name is judged as typed:
+// git runs a command of that name before it looks at aliases, a builtin or a git-NAME program on the PATH that no list here can hold. A
+// builtin's config-file alias, which git ignores, is skipped; one given on the command line is judged as well. Any other name is looked up
+// as an alias, by any case, and the expansion is looked up again until it reaches a command, since git follows chained aliases and stops
+// with an error at a loop.
 // Git uses the last definition of an alias; here every definition, from the config files and from the command line, is followed, so
 // neither the order of those scopes nor GIT_CONFIG_COUNT can hide the one that runs. A command-line value holding $ or a backtick is
 // expanded by the shell before git reads it, so what git runs is unknown.
@@ -1466,7 +1483,7 @@ function expandAlias(sub, rest, inv) {
     const defs = skip ? [] : [
       ...inv.config.flatMap(c => {const m = /^alias\.([^=]+)=([^]*)$/i.exec(c); return m && m[1].toLowerCase() === key ? [{value: m[2], line: true}] : [];}),
       ...builtin ? [] : configAliases(inv.directory, key).map(value => ({value, line: false}))];
-    if (builtin || !defs.length) out.push({sub: name, rest: args});
+    out.push({sub: name, rest: args});
     for (const {value, line} of defs) {
       if (out.length >= 32 || seen.length >= 16) {out.push({sub: name, rest: args, unknown: 'a chain of git aliases longer than the parser follows'}); return;}
       if (value.startsWith('!')) out.push({sub: name, rest: args, shell: {name, body: value.slice(1), fromConfig: !line}});
@@ -1502,24 +1519,30 @@ function gitTop(directory) {
   }
 }
 // Command strings git hands to the shell: an editor, a pager, an ssh, proxy or askpass program, an external diff, a filter, textconv or
-// merge driver, an fsmonitor hook, a credential helper, rebase --exec, bisect run, an upload or receive pack, and the value git config
-// stores under one of those keys for a later git command to run. Each is judged as a command line run from the top of the work tree.
-// submodule foreach runs its command in every submodule, places the parser does not follow, so it asks.
+// merge driver, an fsmonitor hook, a credential helper, a hook or trailer command, an upload or receive pack, rebase --exec, bisect run,
+// and the value git config stores under one of those keys for a later git command to run. Each is judged as a command line run from the
+// top of the work tree. A stored one runs later, from a git command that shows none of it, so storing one asks as well (git config, and
+// clone -c or --config, which write the new repository's config); so does hook.NAME.event, which hands a stored hook an event to run on,
+// and a key the parser cannot read. submodule foreach runs its command in every submodule, places the parser does not follow, so it asks.
 const GIT_RUNS_ENV = /^(?:GIT_EDITOR|GIT_SEQUENCE_EDITOR|VISUAL|EDITOR|GIT_PAGER|PAGER|GIT_SSH_COMMAND|GIT_SSH|GIT_EXTERNAL_DIFF|GIT_PROXY_COMMAND|GIT_ASKPASS|SSH_ASKPASS)=/i;
-const GIT_RUNS_KEY = /^(?:core\.(?:editor|pager|fsmonitor|sshcommand|askpass|gitproxy)|sequence\.editor|pager\.[^=]+|interactive\.difffilter|diff\.external|diff\.[^=]+\.(?:command|textconv)|filter\.[^=]+\.(?:clean|smudge|process)|merge\.[^=]+\.driver|(?:diff|merge)tool\.[^=]+\.cmd|credential(?:\.[^=]+)?\.helper|gpg(?:\.[^=]+)?\.program|sendemail\.(?:sendmailcmd|tocmd|cccmd|smtpserver))$/i;
-const GIT_RUNS_OPTION = {rebase: ['x', 'exec'], difftool: ['x', 'extcmd'], fetch: ['upload-pack'], pull: ['upload-pack'], 'ls-remote': ['upload-pack'], clone: ['u', 'upload-pack'],
-  push: ['receive-pack', 'exec'], archive: ['exec']};
+const GIT_RUNS_KEY = /^(?:core\.(?:editor|pager|fsmonitor|sshcommand|askpass|gitproxy|alternaterefscommand)|sequence\.editor|pager\.[^=]+|interactive\.difffilter|diff\.external|diff\.[^=]+\.(?:command|textconv)|filter\.[^=]+\.(?:clean|smudge|process)|merge\.[^=]+\.driver|(?:diff|merge)tool\.[^=]+\.cmd|credential(?:\.[^=]+)?\.helper|gpg(?:\.[^=]+)?\.program|gpg\.ssh\.defaultkeycommand|sendemail\.(?:sendmailcmd|tocmd|cccmd|smtpserver)|hook\.[^=]+\.command|trailer\.[^=]+\.(?:cmd|command)|remote\.[^=]+\.(?:uploadpack|receivepack)|submodule\.[^=]+\.update)$/i;
+const storesRun = key => GIT_RUNS_KEY.test(key) || /^hook\.[^=]+\.event$/i.test(key) || /[$`]/.test(key);
+// ls-remote also takes a hidden --exec, and fetch-pack and send-pack their own --upload-pack, --receive-pack and --exec (git 2.56 runs each).
+const GIT_RUNS_OPTION = {rebase: ['x', 'exec'], difftool: ['x', 'extcmd'], fetch: ['upload-pack'], pull: ['upload-pack'], 'ls-remote': ['upload-pack', 'exec'], clone: ['u', 'upload-pack'],
+  push: ['receive-pack', 'exec'], archive: ['exec'], 'fetch-pack': ['upload-pack', 'exec'], 'send-pack': ['receive-pack', 'exec']};
 function gitStringSteps(w, env, current, ctx) {
   // The git command's own step reports what cannot be parsed.
   let git; try {git = resolveGit(w, current, env);} catch (e) {if (e instanceof ShellParseError) return []; throw e;}
   const out = [], strings = env.filter(e => GIT_RUNS_ENV.test(e)).map(e => e.slice(e.indexOf('=') + 1));
   const stored = (key, value) => {if (GIT_RUNS_KEY.test(key)) strings.push(/\.helper$/i.test(key) ? value.replace(/^!/, '') : value);};
+  const store = (key, value) => {stored(key, value); if (storesRun(key)) out.push(opaqueStep(current, 'git config stores a command that a later git command runs, where no guard sees it'));};
   for (const c of git.inv.config) {const at = c.indexOf('='); if (at > 0) stored(c.slice(0, at), c.slice(at + 1));}
   for (const {sub, rest} of git.resolutions) {
     if (GIT_RUNS_OPTION[sub]) strings.push(...gitOptionValues(rest, GIT_RUNS_OPTION[sub]));
     if (sub === 'bisect' && rest[0] === 'run') strings.push(rest.slice(1).map(x => "'" + x.replace(/'/g, "'\\''") + "'").join(' '));
     if (sub === 'submodule' && rest.includes('foreach')) out.push(unparsedStep(current, ''));
-    if (sub === 'config') for (const [key, value] of configSets(rest)) stored(key, value);
+    if (sub === 'config') for (const [key, value] of configSets(rest)) store(key, value);
+    if (sub === 'clone') for (const c of gitOptionValues(rest, ['c', 'config'])) {const at = c.indexOf('='); if (at > 0) store(c.slice(0, at), c.slice(at + 1));}
   }
   for (const text of strings) if (text.trim()) out.push(...shellStringSteps(text, git.inv.top, ctx));
   return out;
@@ -1532,23 +1555,24 @@ function shellStringSteps(text, current, ctx) {
   catch (e) {if (e instanceof ShellParseError) return [unparsedStep(current, '')]; throw e;}
 }
 // The values a git command's options give, for the option names in `names` (a one-letter name is a short option): --name=VALUE,
-// --name VALUE and a prefix of the name down to two letters (--exe=CMD, as parse-options takes it), -xVALUE and -x VALUE, also at the end
-// of a cluster of short options (rebase -ix CMD).
+// --name VALUE and any prefix of the name, one letter included (--e=CMD), since parse-options takes a unique prefix and which prefix is
+// unique differs between subcommands and git versions; -xVALUE and -x VALUE, also at the end of a cluster of short options (rebase -ix CMD).
 function gitOptionValues(args, names) {
   const out = [];
   for (let k = 0; k < args.length && args[k] !== '--'; k++) {
     const a = args[k], long = /^--([^=]+)(?:=([^]*))?$/.exec(a);
-    if (long) {if (names.some(n => n.length > 1 && abbreviates(long[1], n, 2))) {const v = long[2] ?? args[++k]; if (v !== undefined) out.push(v);} continue;}
+    if (long) {if (names.some(n => n.length > 1 && abbreviates(long[1], n, 1))) {const v = long[2] ?? args[++k]; if (v !== undefined) out.push(v);} continue;}
     const at = /^-[^-]/.test(a) ? [...a.slice(1)].findIndex(c => names.includes(c)) : -1;
     if (at >= 0) {const v = a.slice(at + 2) || args[++k]; if (v !== undefined) out.push(v);}
   }
   return out;
 }
 // What git config [set] [options] NAME VALUE may store, as [NAME, VALUE] pairs: every word that is no option, with the word after it, so
-// no option, however git abbreviates it (--fil FILE), can shift which word is the value. None for a read, an unset or an edit.
+// no option, however git abbreviates it (--fil FILE), can shift which word is the value. None for the get, list, unset, rename-section,
+// remove-section and edit subcommands. A read flag (--get, -l, --unset) settles nothing: it may be the value of an option that takes one
+// (--comment --get, -f -l), or stand after the first other word, where git config has stopped reading options (NAME VALUE --get).
 function configSets(rest) {
   if (/^(?:get|list|unset|rename-section|remove-section|edit)$/.test(rest[0] ?? '')) return [];
-  if (rest.some(a => /^(?:--get(?:-all|-regexp|-urlmatch|-color|-colorbool)?|--list|-l|--unset(?:-all)?|--rename-section|--remove-section|--edit|-e)$/.test(a))) return [];
   return rest.flatMap((a, j) => !a.startsWith('-') && rest[j + 1] !== undefined ? [[a, rest[j + 1]]] : []);
 }
 export function gitOperations(source, cwd = process.cwd(), language = 'bash', root = undefined) {
@@ -1985,21 +2009,22 @@ function gitOperands(args, valued) {
   }
   return out;
 }
-// git clean's arguments: -e and --exclude take a value (the rest of a short cluster, or the next word whatever it starts with), and the
-// last of -n, --dry-run and --no-dry-run (or a prefix of either: --dry, --no-d) decides whether it only lists. `words` spells the options
-// one per word, each value after its option, a dry run as one -n and the pathspecs after --, for the checks that read a git command's flags.
+// git clean's arguments: -e and --exclude (or any prefix of it: --e, --exc) take a value (the rest of a short cluster, or the next word
+// whatever it starts with), and the last of -n, --dry-run and --no-dry-run (or any prefix of either: --d, --n) decides whether it only
+// lists. `words` spells the options one per word, each value glued to its option (--exclude=-n, so no check reads a value as a dry run),
+// a dry run as one -n and the pathspecs after --, for the checks that read a git command's flags.
 function cleanArgs(rest) {
-  let dryRun = false; const pathspec = [], words = [], value = v => words.push(...v === undefined ? [] : [v]);
+  let dryRun = false; const pathspec = [], words = [], exclude = v => words.push(...v === undefined ? [] : ['--exclude=' + v]);
   for (let k = 0; k < rest.length; k++) {
     const a = rest[k];
     if (a === '--' || a === '--end-of-options') {pathspec.push(...rest.slice(k + 1)); break;}
-    if (abbreviates(a, '--no-dry-run', 6)) dryRun = false;
+    if (abbreviates(a, '--no-dry-run', 3)) dryRun = false;
     else if (abbreviates(a, '--dry-run', 3)) dryRun = true;
-    else if (a === '--exclude') {words.push(a); value(rest[++k]);}
+    else if (abbreviates(a, '--exclude', 3)) exclude(rest[++k]);
     else if (a.startsWith('--')) words.push(a);
     else if (/^-./.test(a)) {
       for (let j = 1; j < a.length; j++) {
-        if (a[j] === 'e') {words.push('-e'); value(j + 1 < a.length ? a.slice(j + 1) : rest[++k]); break;}
+        if (a[j] === 'e') {exclude(j + 1 < a.length ? a.slice(j + 1) : rest[++k]); break;}
         if (a[j] === 'n') dryRun = true; else words.push('-' + a[j]);
       }
     }
@@ -2010,12 +2035,13 @@ function cleanArgs(rest) {
 // The files git options write: the diff option --output (diff, log, show and every command that takes diff options), the -o and
 // --output-directory of format-patch (a directory it fills with patches), the -o of archive, bundle create FILE, and checkout-index
 // --prefix, which writes each file it checks out at the prefix followed by its path (any file under the prefix's directory with -a or
-// --stdin, since the index can hold any path). git takes no prefix of --output or --output-directory, and any prefix of --prefix (--p=).
+// --stdin, since the index can hold any path). git takes any prefix of --prefix (--p=); git 2.56 refuses a prefix of --output and
+// --output-directory, but one (--o, --out, --output-d) is read as the option all the same, as a git that took it would read it.
 function gitWrites(sub, rest) {
   const out = [], write = (value, extra = {}) => {if (value) out.push({value, op: 'write', ...extra});}, short = /^(?:format-patch|archive)$/.test(sub);
   for (let k = 0; k < rest.length && rest[k] !== '--'; k++) {
-    const a = rest[k], m = /^--output(-directory)?(?:=([^]*))?$/.exec(a);
-    if (m && (!m[1] || sub === 'format-patch')) write(m[2] ?? rest[++k]);
+    const a = rest[k], m = /^--([^=]+)(?:=([^]*))?$/.exec(a);
+    if (m && (abbreviates(m[1], 'output', 1) || (sub === 'format-patch' && abbreviates(m[1], 'output-directory', 1)))) write(m[2] ?? rest[++k]);
     // -o, also at the end of a short cluster (archive -9o FILE): the rest of the word, or the next word.
     else if (short && /^-[a-zA-Z0-9]*o/.test(a)) write(a.slice(a.indexOf('o') + 1) || rest[++k]);
   }
@@ -2036,6 +2062,7 @@ function gitWrites(sub, rest) {
 }
 const GIT_GLOB = /[*?[]/;
 const CHECKOUT_VALUED = new Set(['b', 'B', 'orphan', 'conflict', 'pathspec-from-file']);
+const STASH_VALUED = new Set(['m', 'message', 'pathspec-from-file']);
 // Git pathspec operands, read from `dir`, and the files git options write. Restoring, stashing, cleaning or removing a path discards what
 // the worktree holds. `top` is the top of the work tree.
 function gitEntries(sub, rest, dir, top = dir) {
@@ -2053,7 +2080,10 @@ function gitEntries(sub, rest, dir, top = dir) {
     return [...out, ...del([...after, ...others, ...path ? [first] : []])];
   }
   if (sub === 'restore') return [...out, ...del([...after, ...plain(before.filter((x, i) => !/^(?:-s|--source)$/.test(before[i - 1] ?? '')))])];
-  if (sub === 'stash' || sub === 'reset') return [...out, ...del(after)];
+  // git stash push reads every operand as a pathspec, after -- or not, and so does a stash whose first word is -p (git assumes push
+  // there); any other stash takes pathspecs only after --.
+  if (sub === 'stash') {const push = rest[0] === 'push' ? rest.slice(1) : rest[0] === '-p' ? rest : null; return [...out, ...del(push ? gitOperands(push, STASH_VALUED) : after)];}
+  if (sub === 'reset') return [...out, ...del(after)];
   if (sub === 'clean') {const c = cleanArgs(rest); return [...out, ...c.dryRun ? [] : del(c.pathspec)];}
   if (sub === 'rm') return [...out, ...del([...plain(before), ...after])];
   if (sub === 'mv') {const p = [...plain(before), ...after]; return [...out, ...del(p.slice(0, -1)), ...p.slice(-1).map(value => ({value, op: 'write', dir}))];}
@@ -2304,10 +2334,14 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
     if (executes) push('', null, {opaque: executes});
     // A command word the shell expands ($X, $(...), a backtick) runs a program the parser cannot name, so with operands it may change them.
     if (lang !== 'powershell' && /[$`]/.test(command) && args.length) push('', null, {opaque: 'the command word is a variable or a substitution the parser cannot resolve, and it is given operands'});
-    // The net: an unmodeled verb whose arguments name git or a protected path. An argument that names a delete or move verb (an unknown
-    // prefix such as strace rm -r docs, or a runner such as npx rimraf@5 docs), or pytest's --basetemp, which empties its directory, makes
-    // a parent of a protected location count too.
-    if (entries === null && !INERT.test(verb)) {
+    // The net. A command word that is a path, or an unmodeled verb, naming a protected location itself: what a split the parser got wrong
+    // leaves behind (F1), and a hook, a record or an authority file run as a program is no everyday command. And an unmodeled verb whose
+    // arguments name git or a protected path. An argument that names a delete or move verb (an unknown prefix such as strace rm -r docs, or
+    // a runner such as npx rimraf@5 docs), or pytest's --basetemp, which empties its directory, makes a parent of a protected location count too.
+    const unmodeled = entries === null && !INERT.test(verb);
+    if ((unmodeled || /[\/\\]/.test(command)) && cleanOperand(command, lang) && protectedKind(command, dir, rootAbs, null, false, how))
+      push('', null, {opaque: 'the command word names a protected location: a hook, a record or an authority file run as a program, or a command the parser split wrongly'});
+    else if (unmodeled) {
       const deletes = args.some(a => /^--basetemp(?:=|$)/.test(a) || [DELETING, MOVING].some(re => re.test(exeName(a).replace(/(?!^)@[^@]*$/, ''))));
       const op = deletes ? 'delete' : null;
       // A PowerShell [Type]::Method(...) or method call: each argument is judged where this step runs (a Delete or Move also at a parent).
