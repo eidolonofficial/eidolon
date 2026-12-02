@@ -108,6 +108,11 @@ runs `--guards` again. Some commands that passed now ask or block, among them a 
 `git checkout <path>` (use `git checkout -- <path>`), a worker's whole-tree git command with no
 lane that would change a protected file, and a package runner (`npm`, `npx`, `make`, `pytest`
 and kin) whose arguments name a protected path, since those tools are no longer read as inert.
+A commit message is read by the guards, and can block or ask, whenever the shell or git could
+run it, which now includes a command holding any character above printable ASCII outside the
+message (an accented file name, for example). A worker's `git checkout a b` without `--` blocks,
+and so does a command whose quoted text holds brace groups that would expand past 256 words
+(an inline JSON array of nine or more two-key objects: write the data to a file instead).
 The records list each one.
 
 The README is rewritten for a first-time reader: what to install first and how to check it,
