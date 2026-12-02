@@ -8,7 +8,7 @@
 // Covers the suite as a whole: removing the entire hooks directory disables every
 // gate at once, so `rm -rf hooks` is as blocked as `rm hooks/guard.mjs`. Replacing
 // a hook is the ask/block case: `cp x hooks/lib.mjs`, `> hooks/lib.mjs`, `sed -i`, or a Write/Edit whose path is
-// under hooks/ or inside any directory named hooks that holds a wired guard. A hooks
+// under hooks/, .git/hooks/ or .claude/hooks/, or inside any directory named hooks that holds a wired guard. A hooks
 // directory nested in the source tree (src/hooks/) is application code and is not
 // this guard's business (shell-operation.mjs protectedKind draws that line).
 //
@@ -22,12 +22,13 @@ import { runHook, emitVerdict, withoutMessage } from "./lib.mjs";
 import { actorIdentity, fileTarget, policyRoot } from "./operation.mjs";
 import { gitOperations, overridesHooksPath, shellPathFacts, tolerant } from "./shell-operation.mjs";
 
-// The proposed path is a hook file: under the project hooks/ (or .git/hooks/), or inside a
-// directory named hooks that holds a wired guard. The cwd comes from the event, never the process.
+// The proposed path is a hook file: under the project hooks/, .git/hooks/ or .claude/hooks/ (where a project keeps its own
+// wired guard, references/hook-generation.md), or inside a directory named hooks that holds a wired guard. The cwd comes
+// from the event, never the process.
 function writesHookFile(j) {
   let root, path;
   try { root = policyRoot(j); path = fileTarget(j); } catch { return false; } // runtime-integrity-guard owns path escapes
-  if (/^(?:\.git\/)?hooks\//i.test(relative(root, path).replace(/\\/g, "/"))) return true;
+  if (/^(?:\.git\/|\.claude\/)?hooks\//i.test(relative(root, path).replace(/\\/g, "/"))) return true;
   for (let dir = dirname(path); dir !== root && dir !== dirname(dir); dir = dirname(dir))
     if (basename(dir).toLowerCase() === "hooks" && ["guard-bash.mjs", "guard-write.mjs"].some((f) => existsSync(join(dir, f)))) return true;
   return false;
