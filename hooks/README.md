@@ -52,9 +52,9 @@ permission deny rules and no hook entry.
 | Event | Matcher | File | Project arg |
 |---|---|---|---|
 | PreToolUse | Bash\|PowerShell | .claude/skills/eidolon/hooks/guard-bash.mjs | --project ${CLAUDE_PROJECT_DIR} |
-| PreToolUse | Write\|Edit | .claude/skills/eidolon/hooks/guard-write.mjs | --project ${CLAUDE_PROJECT_DIR} |
+| PreToolUse | Write\|Edit\|MultiEdit\|NotebookEdit | .claude/skills/eidolon/hooks/guard-write.mjs | --project ${CLAUDE_PROJECT_DIR} |
 | PreToolUse | Agent\|Task | .claude/skills/eidolon/hooks/guard-dispatch.mjs | --project ${CLAUDE_PROJECT_DIR} |
-| PostToolUse | Write\|Edit | .claude/skills/eidolon/hooks/post-tool-entry.mjs | --project ${CLAUDE_PROJECT_DIR} |
+| PostToolUse | Write\|Edit\|MultiEdit\|NotebookEdit | .claude/skills/eidolon/hooks/post-tool-entry.mjs | --project ${CLAUDE_PROJECT_DIR} |
 | SubagentStart | (empty) | .claude/skills/eidolon/hooks/subagent-start.mjs | --project ${CLAUDE_PROJECT_DIR} |
 | SubagentStop | (empty) | .claude/skills/eidolon/hooks/subagent-stop.mjs | --project ${CLAUDE_PROJECT_DIR} |
 
