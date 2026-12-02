@@ -27,9 +27,14 @@ or a computed name was not on it.
   `hooks/persona-conduct-guard.mjs` (the reading the seat net and the lane already use). A block on that reading blocks, an ask
   asks, and a group the reader cannot expand asks. A group bash does not expand (inside quotes, or in the dropped commit
   message) gives the same reading, so it changes nothing.
-- In PowerShell, a command that runs git and writes the environment in any other way (`$env:NAME` with any assignment
-  operator, an item cmdlet on an `env:` path, `SetEnvironmentVariable`) asks. The setter list keeps its block for the names it
-  knows.
+- In PowerShell, a command that runs git and writes a git or home variable in a way the setter list does not name
+  (`$env:NAME` with any assignment operator, an item cmdlet on an `env:` path, `SetEnvironmentVariable`), or writes a name it
+  computes (a variable, a wildcard, a relative item after `Set-Location env:`, a name that is no string literal), asks. A
+  write to an ordinary variable such as `NODE_ENV` stays silent, as the earlier tests pin it. The setter list keeps its block
+  for the names it knows.
+
+One existing test changed: `item 4` in `hooks/scan-close-commit-quality.test.mjs` asserted that `git {push,--force,origin,main}`
+only asks; judged as bash expands it, that command is a force push and now blocks, so the test expects the block.
 
 ## Verification
 

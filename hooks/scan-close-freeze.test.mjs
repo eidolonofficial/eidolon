@@ -64,10 +64,13 @@ test('a brace group the reader cannot expand asks', t => {
 
 test('a PowerShell command that runs git and writes the environment in a way the setter list does not name asks', t => {
   const r = repo(t);
-  asked(ps(r, '$env:GIT_DIR ??= "C:/x"; git status'), /writes the environment/, '??= on a git variable');
-  asked(ps(r, '$n = "GIT_DIR"; [Environment]::SetEnvironmentVariable($n, "C:/x"); git status'), /writes the environment/, 'a variable as the name');
-  asked(ps(r, 'Copy-Item env:PATH env:GIT_DIR; git status'), /writes the environment/, 'Copy-Item onto env:');
-  asked(ps(r, '$env:NODE_ENV = "test"; git status'), /writes the environment/, 'any env write next to git asks, since the name is not checked');
+  const WRITES = /writes a git or home environment variable/;
+  asked(ps(r, '$env:GIT_DIR ??= "C:/x"; git status'), WRITES, '??= on a git variable');
+  asked(ps(r, '$env:GIT_EXEC_PATH = "C:/x"; git status'), WRITES, 'a git variable the setter list does not name');
+  asked(ps(r, '$n = "GIT_DIR"; [Environment]::SetEnvironmentVariable($n, "C:/x"); git status'), WRITES, 'a variable as the name');
+  asked(ps(r, 'Copy-Item env:PATH env:GIT_DIR; git status'), WRITES, 'Copy-Item onto env:');
+  asked(ps(r, 'Set-Location env:; Set-Item GIT_DIR C:/x; git status'), WRITES, 'a relative item after Set-Location env:');
+  silent(ps(r, '$env:NODE_ENV = "test"; git status'), 'an ordinary variable next to git');
   silent(ps(r, '$env:PATH -split ";" | Select-Object -First 1; git status'), 'reading the environment is not a write');
-  silent(ps(r, '$env:NODE_ENV = "test"; npm --version'), 'an env write with no git in the command');
+  silent(ps(r, '$env:GIT_DIR ??= "C:/x"; npm --version'), 'a git variable with no git in the command');
 });

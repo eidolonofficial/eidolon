@@ -138,8 +138,10 @@ test('item 4: a git subcommand word that holds a brace asks, as an unknown globa
   const r = repo(t);
   r.branch('side-hooks', {'hooks/lib.mjs': '// changed\n'});
   // bash expands a brace group before git reads the word: git {checkout,side-hooks} is git checkout side-hooks
-  each(['git {checkout,side-hooks}', 'git {reset,--hard}', 'git {push,--force,origin,main}', 'git -c color.ui=never {clean,-fdx}', 'git {rebase,side-hooks}'],
+  each(['git {checkout,side-hooks}', 'git {reset,--hard}', 'git -c color.ui=never {clean,-fdx}', 'git {rebase,side-hooks}'],
     c => asked(sh(r, c), /subcommand word holds a brace/, c));
+  // judged again as bash expands it (FIX-2026-12-02-close-freeze.md), the force push it spells blocks, as git push --force does
+  blocked(sh(r, 'git {push,--force,origin,main}'), /force push/i, 'git {push,--force,origin,main}');
   asked(ps(r, 'git {checkout} side-hooks'), /subcommand word holds a brace/, 'PowerShell: a script block in place of the subcommand');
   // a revision with braces is no brace expansion, and it is not the subcommand word either
   each(['git stash show stash@{0}', 'git log -1 HEAD@{0}', 'git rev-parse @{-1}'], c => silent(sh(r, c), c));
