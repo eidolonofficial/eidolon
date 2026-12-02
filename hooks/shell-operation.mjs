@@ -4,7 +4,7 @@ import {homedir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {resolve, relative, dirname, basename, join, posix, sep, isAbsolute} from 'node:path';
 import {canonicalPath} from './confined-path.mjs';
-import {trustedExe} from './trusted-exe.mjs';
+import {spawnTrusted} from './trusted-exe.mjs';
 export class ShellParseError extends Error {}
 // Wrap an evaluator so a command the tokenizer cannot parse yields no verdict from it.
 // runtime-integrity-guard owns the single "could not parse" ask for the whole suite.
@@ -1182,7 +1182,7 @@ function zipEntries(file) {
 }
 function tarEntries(file) {
   // tar reads a name with a colon as a host, so it runs in the archive's directory with a bare file name.
-  const r = spawnSync(trustedExe('tar'), ['-tf', basename(file)], {cwd: dirname(file), encoding: 'utf8', timeout: 10000, maxBuffer: 32 * 1024 * 1024, windowsHide: true});
+  const r = spawnTrusted('tar', ['-tf', basename(file)], {cwd: dirname(file), encoding: 'utf8', timeout: 10000, maxBuffer: 32 * 1024 * 1024, windowsHide: true});
   if (r.error || r.status !== 0) throw Error('tar could not list the archive');
   return r.stdout.split('\n').map(x => x.replace(/\r$/, '')).filter(Boolean);
 }

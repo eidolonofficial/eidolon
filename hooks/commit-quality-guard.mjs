@@ -26,7 +26,8 @@ const INCLUDE_CONFIG = /^include(?:if\.[^=]*)?\.path$/i;
 // The one spawner the whole-tree check uses, so a test can count its git calls.
 export const gitSpawn = {fn: spawnSync};
 const git = (cwd, args) => {
-  const r = gitSpawn.fn(trustedExe('git'), ['-c', 'core.fsmonitor=false', '-C', cwd, ...args], {encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: {...process.env, GIT_OPTIONAL_LOCKS: '0'}});
+  const exe = trustedExe('git'); if (!exe) return null; // git not on PATH: no answer, as when git fails
+  const r = gitSpawn.fn(exe, ['-c', 'core.fsmonitor=false', '-C', cwd, ...args], {encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: {...process.env, GIT_OPTIONAL_LOCKS: '0'}});
   return r.error || r.status !== 0 ? null : r.stdout;
 };
 const UPSTREAM = '@{upstream}';

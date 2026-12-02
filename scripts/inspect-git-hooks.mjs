@@ -1,9 +1,8 @@
 // Read-only Git-native post-commit discovery. Never creates, invokes or repairs hooks.
-import { spawnSync } from 'node:child_process';
 import { accessSync, closeSync, constants, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { trustedExe } from '../hooks/trusted-exe.mjs';
+import { spawnTrusted } from '../hooks/trusted-exe.mjs';
 
 // Whether Git can run the hook, judged as Git judges it. Windows has no executable bit (Node's X_OK passes for any file
 // there), so Git for Windows runs a hook only when its name ends in .exe or its first two bytes are #!
@@ -24,7 +23,7 @@ export function runnable(file, platform = process.platform) {
 export function inspectGitHooks(project = '.', { env = process.env } = {}) {
   const cwd = resolve(project);
   function git(at, args, allowUnset = false) {
-    const r = spawnSync(trustedExe('git', { env }), ['-C', at, ...args], {
+    const r = spawnTrusted('git', ['-C', at, ...args], {
       env, encoding: 'utf8', timeout: 10000, windowsHide: true,
     });
     if (allowUnset && r.status === 1 && !r.stdout && !r.stderr) return null;

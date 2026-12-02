@@ -43,3 +43,20 @@ inside the project in any spelling (a junction, a symlink, an 8.3 name, another 
 
 The source scan in `hooks/trusted-exe.test.mjs` now does: a new spawn of a literal program name fails the
 suite.
+
+## Addendum: a program not on PATH, and the configured program
+
+Added on 2026-12-01, after an automated security review of commit 861da5c. Two gaps in the fix above:
+
+- With no match on PATH, `trustedExe` returned the bare name, and a spawn of a bare name looks in the
+  working folder again, which put the planted program back in reach. It now returns null; `spawnTrusted`
+  and `execFileTrusted` turn null into the failure a missing program gives (`ENOENT`), and nothing runs.
+  A UNC PATH entry is not read either.
+- `outsideProgram` took any absolute path outside the project, including a UNC share
+  (`\\server\share\x.exe`), so a repository's `.claude/codebase-memory.json` could still choose a
+  remote program. `configuredProgram` replaces it: the configured path counts only when its file name is
+  `codebase-memory-mcp`, it is an absolute path on a local disk, a file, and outside the project in every
+  spelling; anything else falls back to `codebase-memory-mcp` on PATH. The hook runs it from its own
+  folder, not the project.
+
+`hooks/trusted-exe.test.mjs` covers both, red on 861da5c for the null and UNC cases.

@@ -2,13 +2,12 @@
 // Dry-run unless --yes; replacing an existing skill also requires --replace. Hooks are wired only with --guards; --unwire takes that wiring out.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
   realpathSync, renameSync, rmSync, statSync, writeFileSync, openSync, closeSync, fsyncSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { confinedPath } from '../hooks/confined-path.mjs';
-import { trustedExe } from '../hooks/trusted-exe.mjs';
+import { spawnTrusted } from '../hooks/trusted-exe.mjs';
 import {MANIFEST, stable, handlerKeys} from '../hooks/policy-manifest.mjs';
 import {SHELL_TOOLS, DISPATCH_TOOLS} from '../hooks/operation.mjs';
 
@@ -19,7 +18,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => JSON.stringify(value, null, 2) + '\n';
 // A source with .git ships tracked files only; a plain bundle directory (as Hearth ships) is walked.
 const gitOut = (source, ...args) => {
-  const r = spawnSync(trustedExe('git'), ['-C', source, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnTrusted('git', ['-C', source, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) throw Error('Cannot run git in ' + source + ': ' + (r.stderr || r.error?.message || 'exit ' + r.status).trim());
   return r.stdout;
 };

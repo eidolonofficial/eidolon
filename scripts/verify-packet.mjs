@@ -9,8 +9,7 @@
 //   node scripts/verify-packet.mjs --check <packet dir>
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { trustedExe } from "../hooks/trusted-exe.mjs";
+import { execFileTrusted } from "../hooks/trusted-exe.mjs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
@@ -61,11 +60,11 @@ export function diffSinceBase(base, { cwd = process.cwd(), out } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "verify-packet-"));
   try {
     const index = join(dir, "index");
-    const run = (args, input) => execFileSync(trustedExe("git"), args, {
+    const run = (args, input) => execFileTrusted("git", args, {
       cwd, input, encoding: "utf8", maxBuffer: 1 << 30, env: { ...process.env, GIT_INDEX_FILE: index },
       stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
     });
-    copyFileSync(resolve(cwd, execFileSync(trustedExe("git"), ["rev-parse", "--git-path", "index"], { cwd, encoding: "utf8" }).trim()), index);
+    copyFileSync(resolve(cwd, execFileTrusted("git", ["rev-parse", "--git-path", "index"], { cwd, encoding: "utf8" }).trim()), index);
     // The packet folder itself, when it sits inside the project and is not ignored, is not part of the change.
     const skip = out && resolve(cwd, out);
     const fresh = run(["ls-files", "--others", "--exclude-standard", "-z"]).split("\0")
@@ -118,7 +117,7 @@ if (invokedDirectly) {
   if (rubricPath && !existsSync(rubricPath)) { console.error("FAIL  --rubric names no file: " + rubricPath); process.exit(1); }
   try {
     const diff = diffSinceBase(base, { out });
-    const baseSha = execFileSync(trustedExe("git"), ["rev-parse", base], { encoding: "utf8" }).trim();
+    const baseSha = execFileTrusted("git", ["rev-parse", base], { encoding: "utf8" }).trim();
     const spec = readFileSync(specPath, "utf8");
     const rubric = rubricPath ? readFileSync(rubricPath, "utf8") : DEFAULT_RUBRIC;
     const files = [
