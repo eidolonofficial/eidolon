@@ -22,10 +22,12 @@ const FORCE = f => f === '--force' || f === '--force-if-includes' || /^-[a-zA-Z]
 const ALIAS_BYPASS = /(?:^|\s)(?:--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?|-[a-zA-Z\d]*[nf]\S*|--force(?:-if-includes)?|\+\S)(?=\s|$)/;
 // A shell argument array ($@, $*, ${arr[@]}) or $args: the words it expands to are not on the command line.
 const ARG_ARRAY = /(?:^|[^\\])\$(?:@|\*|args\b)|\$\{[^}]*\[[@*]\]\}/;
-// PowerShell (and .NET) ways to set the variables that point Git at another config file, config value, git dir or work tree, or at another
-// home directory (where git finds its global config), for the commands that follow. The env: drive also takes a separator (Env:\HOME).
-const GIT_ENV = String.raw`GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_DIR|GIT_COMMON_DIR|GIT_WORK_TREE|HOME|XDG_CONFIG_HOME|USERPROFILE|HOMEDRIVE|HOMEPATH`;
-const GIT_ENV_SETTER = new RegExp(String.raw`\$\{?env:(?:${GIT_ENV})\}?\s*\+?=|\b(?:Set-Item|si|New-Item|ni|Set-Content|sc)\b[^;\n]*\benv:[\\/]?(?:${GIT_ENV})\b|SetEnvironmentVariable\(\s*['"](?:${GIT_ENV})['"]`, 'i');
+// PowerShell (and .NET) ways to set the variables that point Git at another config file, config value or git dir, or at another work tree or
+// home directory (where git finds its global config), for the commands that follow. The env: drive also takes a separator (Env:\HOME). After
+// an item cmdlet, the names in GIT_PLACE_ENV count in an env: path only, not in a $env: read: "$env:USERPROFILE\x" only names a folder.
+const GIT_ENV = String.raw`GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_DIR`;
+const GIT_PLACE_ENV = String.raw`GIT_COMMON_DIR|GIT_WORK_TREE|HOME|XDG_CONFIG_HOME|USERPROFILE|HOMEDRIVE|HOMEPATH`;
+const GIT_ENV_SETTER = new RegExp(String.raw`\$\{?env:(?:${GIT_ENV}|${GIT_PLACE_ENV})\}?\s*\+?=|\b(?:Set-Item|si|New-Item|ni|Set-Content|sc)\b[^;\n]*(?:\benv:[\\/]?(?:${GIT_ENV})|(?<!\$\{?)\benv:[\\/]?(?:${GIT_PLACE_ENV}))\b|SetEnvironmentVariable\(\s*['"](?:${GIT_ENV}|${GIT_PLACE_ENV})['"]`, 'i');
 // A git subcommand that discards uncommitted work when nothing narrows it: a forced switch, a stash that takes untracked or ignored files, a clean with no pathspec.
 const FORCED = f => opt(f, 'force') || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(f);
 // The reset modes that make the worktree match the commit named: --hard, --merge and --keep, by any prefix.
@@ -79,7 +81,9 @@ const PICK_OPTION = /^(?:--(?:no-)?(?:cleanup|commit|edit|signoff|mainline|rerer
 // diffs to run), {unresolved: why}, or null when it names no other tree. `orPath` marks a checkout operand that may be a path.
 function treeTarget(op, cwd) {
   const {subcommand: sub, args} = op;
-  if (args.some(a => NO_TARGET.test(a))) return null;
+  // A control word names no other tree only where it cannot be the value of an option before it: in git rebase -x --continue <upstream>
+  // and git merge -m --abort <commit> it is that value, and the command runs.
+  if (args.some((a, k) => NO_TARGET.test(a) && (k === 0 || !args[k - 1].startsWith('-')))) return null;
   if (sub === 'checkout' || sub === 'switch') {
     if (sub === 'checkout' && pathspecForm(args)) return null; // switch takes no pathspec, so a -- never makes it a restore
     const pos = positionals(args, sub === 'checkout' ? /^(?:-b|-B|--orphan|--conflict|--pathspec-from-file)$/ : /^(?:-c|-C|--create|--force-create|--conflict)$/);

@@ -15,7 +15,10 @@ At 81feb6f, through the wired `guard-bash.mjs` in a throwaway repository where b
    `--strategy-option`, `-C` or `--empty` before the `--`. The onto scan stopped at the `--`, but git hands that word to the option before
    it as its value and then reads `--onto=side-hooks` as an option, so the branch would move onto a commit that changes a hook. An
    abbreviated `--exe`, the cluster `-ix` and an option the guard does not list, such as `--whitespace`, already asked, by chance: the
-   guard took the `--onto=...` word after the `--` for an upstream it could not resolve.
+   guard took the `--onto=...` word after the `--` for an upstream it could not resolve. Found in review of the first commit, the same
+   mechanism with a control word: `git rebase -x --continue side-hooks`, `git rebase -s --abort --onto=side-hooks HEAD` and
+   `git merge -m --abort side-hooks` passed, since any `--continue`, `--abort`, `--skip` or `--quit` made the guard skip the whole-tree
+   check, although there it is the value of the option before it and the command runs.
 3. `git reset --hard side-hooks`, `--keep side-hooks`, `--merge side-hooks` and their prefixes asked only that the command overwrites the
    worktree; reset was not one of the whole-tree commands, so the ask never listed the protected files the reset would change. The
    prefix half of the item (`--h`, `--ha`, `--har`, `--me`, `--mer`, `--merg`, `--k`, `--ke`, `--kee`) already asked.
@@ -23,8 +26,9 @@ At 81feb6f, through the wired `guard-bash.mjs` in a throwaway repository where b
    before git reads it) and PowerShell `git {checkout} side-hooks` passed with no ask.
 5. `git merge -S side-hooks side-src` and `git merge --gpg-sign side-hooks side-src` passed: the guard took `side-hooks` for the key of
    `-S`, though git takes a key only glued to the option.
-6. Not reproduced: `-c remote.origin.mirror=2` (and `-1`, `+7`, `1k`, `0x10`, `010`, the `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS`
-   forms, `--config-env`, and a stored `remote.origin.mirror = 42`) already blocked, and the false spellings already passed.
+6. Already fixed at 81feb6f by 3daa5d3, which replaced the `true|1|yes|on` check: `-c remote.origin.mirror=2` (and `-1`, `+7`, `1k`,
+   `0x10`, `010`, the `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` forms, `--config-env`, and a stored `remote.origin.mirror = 42`)
+   already blocked, and the false spellings already passed.
 7. `Set-Item env:GIT_COMMON_DIR C:/x/.git; git status`, `Set-Item -Path Env:GIT_WORK_TREE -Value docs; git status`,
    `si env:HOME C:/x; git commit -m y`, the `XDG_CONFIG_HOME`, `USERPROFILE`, `HOMEDRIVE` and `HOMEPATH` forms through `New-Item`,
    `Set-Content` and `[Environment]::SetEnvironmentVariable`, `$env:GIT_WORK_TREE = 'docs'; git status`, and the old names spelled with
@@ -44,8 +48,10 @@ All in `hooks/commit-quality-guard.mjs`. One line per item:
 - Item 1, fixed: `git http-push` blocks with the send-pack message, naming the subcommand. Test `item 1: git http-push updates remote
   refs past every push check, so it blocks as send-pack does`.
 - Item 2, fixed: a rebase with an option word after its first `--` returns unresolved, which asks (fail closed: the guard does not need
-  every valued option of every git version, since only an option word after a consumed `--` can be an `--onto` the scan missed).
-  Test `item 2: a -- that may be the value of the rebase option before it does not hide an --onto after it`.
+  every valued option of every git version, since only an option word after a consumed `--` can be an `--onto` the scan missed). A
+  control word skips the whole-tree check only when it is the first argument or follows a word that is no option, so one that may be an
+  option's value is judged with the rest of the command. Test `item 2: a -- that may be the value of the rebase option before it does
+  not hide an --onto after it`.
 - Item 3, prefix half already-fixed by 7d56eff (`opt()` matches every prefix), whole-tree half fixed: reset joins the whole-tree
   commands; with `--hard`, `--merge` or `--keep` by any prefix (one helper, `RESETS_TREE`, now serves the discard ask too) HEAD is
   compared with each commit named, and a commit that changes a protected file asks with the file list. Tests `item 3: reset --hard,
@@ -58,16 +64,17 @@ All in `hooks/commit-quality-guard.mjs`. One line per item:
 - Item 6, already-fixed by 3daa5d3 (`gitTrue` reads any value but false, no, off, empty or zeros as true); no change. Test `item 6: any
   nonzero integer is a true mirror setting, as git reads it`.
 - Item 7, fixed: `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `HOME`, `XDG_CONFIG_HOME`, `USERPROFILE`, `HOMEDRIVE` and `HOMEPATH` joined the
-  setter list, the env: drive takes an optional separator (`Env:\HOME`, `Env:/HOME`), and the block message names work-tree and home
-  variables. Test `item 7: the PowerShell setters of GIT_COMMON_DIR, GIT_WORK_TREE and the home variables block when git runs in the
-  same command`.
+  setter list as a second list, `GIT_PLACE_ENV`, the env: drive takes an optional separator (`Env:\HOME`, `Env:/HOME`), and the block
+  message names work-tree and home variables. After `Set-Item`, `New-Item`, `Set-Content` or their aliases the new names count in an
+  env: path only, not in a `$env:` or `${env:` read, so `New-Item -Force "$env:USERPROFILE\x"; git status` gets no verdict from this
+  guard; the old names keep their match exactly as before. Test `item 7: the PowerShell setters of GIT_COMMON_DIR, GIT_WORK_TREE and
+  the home variables block when git runs in the same command`.
 
 No existing test was changed. Besides the added blocks and asks, one verdict changes: `git merge -S <commit>` and `git merge --gpg-sign
 <commit>` asked before as naming no commit; they are now compared with that commit and pass when it changes no protected file. Known
-costs: a PowerShell `$env:GIT_WORK_TREE = ...` with git in the same command now blocks, as `$env:GIT_DIR = ...` already did, although the
-parser can judge it; and the setter rule matches a name after `Set-Item`, `New-Item`, `Set-Content` or their aliases in the same
-statement, so `New-Item -Force "$env:USERPROFILE\x"; git status` blocks, as the same command with `$env:GIT_DIR` already did. Splitting
-such a command in two avoids the block.
+costs: a PowerShell `$env:GIT_WORK_TREE = ...` with git in the same command now blocks, as `$env:GIT_DIR = ...` already did, although
+the parser can judge it; and a control word after another option (`git rebase -q --continue`) is now judged as a rebase, so it asks when
+the upstream cannot be resolved or changes a protected file.
 
 Seen while closing these items and left open, since no item covers them (each confirmed through `guard-bash.mjs` after this fix):
 `git checkout -`, `git switch -` and `git rebase -` pass with no ask when `@{-1}` changes a hook, because `positionals()` drops a lone
@@ -81,7 +88,9 @@ helpers (`git remote-https` and the like), which take push commands on stdin, we
 `hooks/scan-close-commit-quality.test.mjs` run against the unfixed guard (a copy of `hooks/` with the guard from 81feb6f): tests 8,
 pass 2, fail 6; items 1, 2, 3 (whole tree), 4, 5 and 7 failed at their first exploit command, and item 3 (prefixes) and item 6 passed.
 A per-command probe of both guards confirmed every listed exploit was silent before (item 3 asked with the discard reason only) and
-blocks or asks now, and that the controls stay silent. Against the fixed guard: tests 8, pass 8, fail 0. The full suite,
+blocks or asks now, and that the controls stay silent. The control-word cases of item 2 and the `$env:` read controls of item 7 were
+added after the first commit, 507824b; against that commit's guard the test file gave tests 8, pass 6, fail 2 (items 2 and 7, at
+`git rebase -x --continue side-hooks` and at the `New-Item` read). Against the fixed guard: tests 8, pass 8, fail 0. The full suite,
 `node --test "hooks/*.test.mjs" "scripts/*.test.mjs"`, gave tests 625, pass 625, fail 0, skipped 0, and selfcheck, audit,
 hooks-readme-check, persona-lint and `emit-agents --check` printed PASS. Not checked: a live Claude Code session, PowerShell on Linux
 or macOS, and real git runs of the exploit commands (the tests never execute what the guard judges; git's handling of a `--` after an

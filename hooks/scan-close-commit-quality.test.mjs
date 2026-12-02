@@ -87,7 +87,13 @@ test('item 2: a -- that may be the value of the rebase option before it does not
     'git rebase --whitespace -- --onto=side-hooks HEAD', 'git rebase --trailer -- --onto=side-hooks HEAD', 'git rebase -- --onto=side-hooks HEAD', 'git rebase -x -- -- HEAD side-hooks'],
   c => asked(sh(r, c), /cannot be resolved here|would change protected files.*hooks\/lib\.mjs/, c));
   asked(sh(r, 'git rebase -x -- side-hooks'), PROTECTED, 'the upstream after a -- that is the value of -x');
-  each(['git rebase -- side-src', 'git rebase --onto=side-src HEAD', 'git rebase --onto side-src -- HEAD'], c => silent(sh(r, c), c));
+  // The same holds for a control word: --continue, --abort, --skip or --quit that is the value of the option before it ends nothing, and
+  // the command runs.
+  each(['git rebase -x --continue side-hooks', 'git rebase -s --abort --onto=side-hooks HEAD', 'git rebase --exec --skip side-hooks', 'git rebase -X --quit side-hooks',
+    'git merge -m --abort side-hooks', 'git cherry-pick -X --continue side-hooks', 'git revert -m --abort side-hooks'],
+  c => asked(sh(r, c), /cannot be resolved here|would change protected files.*hooks\/lib\.mjs/, c));
+  each(['git rebase -- side-src', 'git rebase --onto=side-src HEAD', 'git rebase --onto side-src -- HEAD', 'git rebase --continue', 'git rebase --skip', 'git merge --abort',
+    'git cherry-pick --continue', 'git revert --quit'], c => silent(sh(r, c), c));
 });
 
 test('item 3: reset --hard, --merge and --keep ask in every prefix git accepts', t => {
@@ -167,4 +173,9 @@ test('item 7: the PowerShell setters of GIT_COMMON_DIR, GIT_WORK_TREE and the ho
   blocked(ps(r, "$env:git_common_dir = 'C:/x/.git'; git status"), /GIT_DIR at a repository other than|environment variable in the same command/, 'PowerShell: a lower-case name');
   each(['Set-Item env:NODE_ENV test; git status', "$env:HOMEBREW_PREFIX = 'x'; git status", 'Write-Output $env:HOME; git status',
     "[Environment]::SetEnvironmentVariable('NODE_ENV', 'x'); git status", "git commit -m 'docs: Set-Item env:HOME is blocked'"], c => silent(ps(r, c), 'PowerShell: ' + c));
+  // A $env: read of a home or work-tree name after an item cmdlet only names a folder, so this guard gives no verdict (through the wired hook
+  // a write outside the project may still ask).
+  const cq = command => evalCommitQuality({tool_name: 'PowerShell', tool_input: {command}, cwd: r.root, eidolon_root: r.root, session_id: 's1'});
+  each(['New-Item -ItemType Directory -Force "$env:USERPROFILE' + B + 'x"; git status', 'Set-Content "${env:HOME}' + B + 'notes.txt" x; git status',
+    'ni "$env:GIT_WORK_TREE' + B + 'y"; git status', 'sc $env:XDG_CONFIG_HOME' + B + 'z.txt x; git log -1'], c => assert.equal(cq(c), null, 'PowerShell: ' + c));
 });
