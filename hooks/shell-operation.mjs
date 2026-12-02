@@ -30,6 +30,7 @@ function skipHeredocs(source, at, pending) {
 }
 const ANSI_ESCAPES = {n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?'};
 // Decode a $'...' word the way bash does; `at` is the opening quote. Returns [text, index of the closing quote].
+// A u escape takes one to four hex digits and a U escape one to eight, as in bash: a hex letter after four digits stays a letter.
 function ansiC(source, at) {
   let out = '';
   for (let i = at + 1; i < source.length; i++) {
@@ -40,71 +41,241 @@ function ansiC(source, at) {
     let m;
     if (Object.hasOwn(ANSI_ESCAPES, n)) out += ANSI_ESCAPES[n];
     else if (n === 'x' && (m = /^[0-9a-fA-F]{1,2}/.exec(source.slice(i + 1)))) {out += String.fromCharCode(parseInt(m[0], 16)); i += m[0].length;}
-    else if ((n === 'u' || n === 'U') && (m = /^[0-9a-fA-F]{1,8}/.exec(source.slice(i + 1)))) {out += String.fromCodePoint(Math.min(parseInt(m[0], 16), 0x10ffff)); i += m[0].length;}
+    else if ((n === 'u' || n === 'U') && (m = (n === 'u' ? /^[0-9a-fA-F]{1,4}/ : /^[0-9a-fA-F]{1,8}/).exec(source.slice(i + 1)))) {out += String.fromCodePoint(Math.min(parseInt(m[0], 16), 0x10ffff)); i += m[0].length;}
     else if (/[0-7]/.test(n) && (m = /^[0-7]{1,3}/.exec(source.slice(i)))) {out += String.fromCharCode(parseInt(m[0], 8) & 255); i += m[0].length - 1;}
     else out += '\\' + n;
   }
   throw new ShellParseError('Unterminated ANSI-C quote');
 }
-// Each command is {words, opaque, piped}. Subshell parentheses, $( ) and backticks end the surrounding
-// command and start a new one, so the commands inside them are inspected like top-level commands. They also
-// leave a {words: [], marker: 'open' | 'close'} entry, so a caller can scope a `cd` to the subshell it ran in.
-// In PowerShell a command that follows the call operator & carries call: true.
+// PowerShell reads the typographic quotes as quotes (U+2018 to U+201B single, U+201C to U+201E double), and the typographic
+// dashes U+2013 to U+2015 at the start of a word as the dash of a parameter.
+const psQuote = c => {const n = c === undefined ? 0 : c.charCodeAt(0); return c === "'" || (n >= 0x2018 && n <= 0x201b) ? "'" : c === '"' || (n >= 0x201c && n <= 0x201e) ? '"' : '';};
+const psDash = c => {const n = c.charCodeAt(0); return n >= 0x2013 && n <= 0x2015;};
+// A PowerShell backtick escape (`at` is the backtick): `0 `a `b `f `n `r `t `v and `u{hex} decode as PowerShell 7 decodes them;
+// `e stays the letter e, as Windows PowerShell 5.1 reads it, since the letter is the reading that can spell a protected name; any
+// other character is itself. Returns [text, index of the last character read].
+const PS_ESCAPES = {'0': '\0', a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v'};
+function psEscape(source, at) {
+  const n = source[at + 1], m = n === 'u' ? /^u\{([0-9a-fA-F]{1,6})\}/.exec(source.slice(at + 1, at + 10)) : null;
+  if (m && parseInt(m[1], 16) <= 0x10ffff) return [String.fromCodePoint(parseInt(m[1], 16)), at + m[0].length];
+  return [Object.hasOwn(PS_ESCAPES, n) ? PS_ESCAPES[n] : n, at + 1];
+}
+// The delimiter of a heredoc as bash reads it: the whole word after << or <<-, quotes and backslashes removed, so <<'EOF'x waits
+// for EOFx. A delimiter holding $ or a backtick is refused rather than guessed. `at` is the index just after <<.
+function heredocWord(source, at) {
+  const lead = /^-?[ \t]*/.exec(source.slice(at, at + 4096))[0];
+  let i = at + lead.length, delim = '';
+  for (; i < source.length && !/[\s;&|<>()]/.test(source[i]); i++) {
+    const c = source[i];
+    if (c === '$' || c === '`') throw new ShellParseError('A heredoc delimiter the parser cannot read');
+    if (c === '\\') {if (source[i + 1] !== '\n') delim += source[i + 1] ?? ''; i++; continue;}
+    if (c !== "'" && c !== '"') {delim += c; continue;}
+    let j = i + 1;
+    for (; j < source.length && source[j] !== c; j++) {
+      if (c === '"' && /[$`]/.test(source[j])) throw new ShellParseError('A heredoc delimiter the parser cannot read');
+      if (c === '"' && source[j] === '\\' && source[j + 1] === '\n') {j++; continue;}
+      if (c === '"' && source[j] === '\\' && /["\\]/.test(source[j + 1] ?? '')) j++;
+      delim += source[j];
+    }
+    if (j >= source.length) throw new ShellParseError('Unterminated heredoc delimiter');
+    i = j;
+  }
+  if (i === at + lead.length) throw new ShellParseError('A heredoc operator without a delimiter');
+  return {delim, strip: lead.startsWith('-'), end: i};
+}
+// The body of a bash backtick substitution with the backslashes bash removes before it reads the body (before $, ` and \, and
+// before " inside double quotes), and the index of the closing backtick.
+function backtickBody(source, at, quoted) {
+  let body = '';
+  for (let i = at + 1; i < source.length; i++) {
+    const c = source[i];
+    if (c === '`') return [body, i];
+    if (c === '\\' && i + 1 < source.length) {const n = source[++i]; body += /[$`\\]/.test(n) || (quoted && n === '"') ? n : c + n; continue;}
+    body += c;
+  }
+  throw new ShellParseError('Unterminated backtick substitution');
+}
+// A redirection operator with no target glued to it: its target is the next word.
+const BARE_REDIRECT = /^(?:\d*|&|\{\w+\}|\*)(?:<>|>>|>\||>&|<&|<<<|>|<)$/;
+// The builtins whose name[ ] operands bash reads as array subscripts, as it does for an assignment in command position.
+const DECLARE = /^(?:declare|typeset|local|export|readonly)$/;
+// Each command is {words, opaque, piped}. Subshell parentheses end the surrounding command and start a new one. A $( ), a
+// backtick, a <( ) or >( ), an extglob @( ) and a PowerShell ( ) expression stay in the word they appear in: their bodies are
+// read as commands of their own, placed before the command that holds the word (the shell runs them first), and the word keeps
+// their text with a $ in it, so the judges treat it as a variable they cannot place (a <( ) or >( ) becomes the /dev/fd path
+// bash passes). Subshells and substitutions leave a
+// {words: [], marker: 'open' | 'close'} pair around the commands inside them, so a caller can scope a `cd` to the subshell it
+// ran in. In PowerShell a command that follows the call operator & carries call: true. Redirections move to the end of their
+// command's words, so neither an operator nor its target is read as the verb or as an operand.
 export function shellCommands(source, language = 'bash') {
   if (typeof source !== 'string' || source.length > 1048576) throw new ShellParseError('Invalid shell command');
   const ps = language === 'powershell';
-  const commands = [], heredocs = []; let words = [], token = '', active = false, quote = '', opaque = false, pipeIn = false, depth = 0, callOp = false, tick = false;
-  const word = () => {if (active) words.push(token); token = ''; active = false;};
+  const commands = [], heredocs = [], frames = [];
+  // `kept` is each word with the backslashes bash drops put back (`drops` marks where in `token`); `redirs` holds [word, kept] pairs.
+  let words = [], kept = [], redirs = [], token = '', drops = [], active = false, quote = '', opaque = false, pipeIn = false, callOp = false;
+  // redir: the word began with a redirection operator; operator: the last character read was an unquoted < or >; target: the next
+  // word is a redirection's target; literal: the word holds a quoted or escaped character; caseDepth: case statements open here,
+  // whose pattern) closes nothing; paren: the index of the last ( that opened something, to tell (( and $(( from a subshell.
+  let redir = false, operator = false, target = false, literal = false, caseDepth = 0, paren = -1;
+  const top = () => frames[frames.length - 1];
+  const arith = () => !!top()?.arith;
+  const append = (text, quoted = false) => {token += text; active = true; operator = false; if (quoted) literal = true;};
+  const word = () => {
+    if (active) {
+      const k = drops.reduceRight((s, p) => s.slice(0, p) + '\\' + s.slice(p), token);
+      if (redir || target) {redirs.push([token, k]); target = redir && BARE_REDIRECT.test(token);}
+      else {
+        if (!ps && !literal && /^(?:case|esac)$/.test(token) && executable(words) === words.length) caseDepth = Math.max(0, caseDepth + (token === 'case' ? 1 : -1));
+        words.push(token); kept.push(k);
+      }
+    }
+    token = ''; drops = []; active = false; redir = false; operator = false; literal = false;
+  };
   const end = () => {
     word();
-    if (words.length) {
-      for (const h of heredocs) if (h.owner < 0) h.owner = commands.length;
-      commands.push({words, opaque, piped: pipeIn, ...callOp && {call: true}}); pipeIn = false; callOp = false;
+    const all = [...words, ...redirs.map(r => r[0])];
+    if (all.length) {
+      const keptAll = [...kept, ...redirs.map(r => r[1])];
+      // bash drops these backslashes, but a cmd /c path was always judged with them kept: that reading is judged too, in its own scope
+      if (keptAll.some((x, n) => x !== all[n]) && words.some((x, n) => exeName(x) === 'cmd' && executable(words.slice(0, n)) === n))
+        commands.push({words: [], marker: 'open'}, {words: keptAll, opaque, piped: pipeIn}, {words: [], marker: 'close'});
+      for (const h of heredocs) if (h.owner === -1) h.owner = commands.length;
+      commands.push({words: all, opaque, piped: pipeIn, ...callOp && {call: true}}); pipeIn = false; callOp = false;
     }
-    words = []; opaque = false;
+    words = []; kept = []; redirs = []; target = false; opaque = false;
   };
   const mark = marker => {end(); commands.push({words: [], marker});};
+  // A substitution's body: the word and the command around it are set aside, with the heredocs they opened, until `close`, which
+  // puts `text` in the word (or the substitution's own text after `prefix`).
+  const open = (at, prefix, text) => {
+    const owned = heredocs.filter(h => h.owner === -1);
+    owned.forEach(h => {h.owner = -2;});
+    frames.push({kind: 'sub', at, prefix, text, owned, words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, redir, target, literal, caseDepth});
+    commands.push({words: [], marker: 'open'});
+    words = []; kept = []; redirs = []; token = ''; drops = []; active = false; quote = ''; opaque = false; pipeIn = false; callOp = false;
+    redir = false; operator = false; target = false; literal = false; caseDepth = 0;
+  };
+  const close = at => {
+    end();
+    const f = frames.pop();
+    commands.push({words: [], marker: 'close'});
+    f.owned.forEach(h => {h.owner = -1;});
+    ({words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, redir, target, literal, caseDepth} = f);
+    append(f.text ?? f.prefix + source.slice(f.at, at + 1), !!quote); opaque = true;
+  };
+  // A backtick body is read whole (bash finds its end first) and parsed on its own.
+  const tick = at => {
+    const [body, last] = backtickBody(source, at, quote === '"');
+    commands.push({words: [], marker: 'open'}, ...shellCommands(body, 'bash'), {words: [], marker: 'close'});
+    append('$' + source.slice(at, last + 1), !!quote); opaque = true;
+    return last;
+  };
   for (let i = 0; i < source.length; i++) {
     const c = source[i], next = source[i + 1];
     if (quote) {
-      if (c === quote) {
-        if (ps && next === quote) {token += c; i++;}
-        else quote = '';
-      } else if ((ps && c === '`') || (!ps && c === '\\' && quote === '"' && /["\\$`\n]/.test(next || ''))) {if (next != null) token += source[++i];}
-      else {token += c; if (quote === '"' && /[$`]/.test(c)) opaque = true;}
+      if (ps) {
+        // PowerShell: a doubled quote is one quote character, and a backtick escapes only inside double quotes.
+        if (psQuote(c) === quote) {if (psQuote(next) === quote) append(source[++i], true); else quote = '';}
+        else if (quote === '"' && c === '`' && next !== undefined) {const [text, last] = psEscape(source, i); append(text, true); i = last;}
+        else if (quote === '"' && c === '$' && next === '(') {open(i, ''); i++;}
+        else {append(c, true); if (quote === '"' && c === '$') opaque = true;}
+        continue;
+      }
+      if (c === quote) quote = '';
+      else if (quote === '"' && c === '\\' && next === '\n') i++;
+      else if (quote === '"' && c === '\\' && next === '\r' && source[i + 2] === '\n') i += 2;
+      else if (quote === '"' && c === '\\' && /["\\$`]/.test(next || '')) append(source[++i], true);
+      else if (quote === '"' && c === '$' && next === '(') {open(i, ''); paren = i + 1; i++;}
+      else if (quote === '"' && c === '`') i = tick(i);
+      else {append(c, true); if (quote === '"' && c === '$') opaque = true;}
       continue;
     }
-    if (ps && c === '@' && (next === "'" || next === '"') && /^[ \t]*\r?\n/.test(source.slice(i + 2, i + 40))) {
-      const close = source.indexOf('\n' + next + '@', i + 2);
+    if (ps && c === '@' && psQuote(next) && /^[ \t]*\r?\n/.test(source.slice(i + 2, i + 40))) {
+      let close = source.indexOf('\n', i + 2);
+      while (close >= 0 && !(psQuote(source[close + 1]) === psQuote(next) && source[close + 2] === '@')) close = source.indexOf('\n', close + 1);
       if (close < 0) throw new ShellParseError('Unterminated shell here-string');
-      active = true; opaque = true; i = close + 2; continue;
+      append('', true); opaque = true; i = close + 2; continue;
     }
-    if (c === '"' || c === "'") {quote = c; active = true; continue;}
-    if (!ps && c === '<' && next === '<' && source[i + 2] !== '<' && source[i - 1] !== '<') {
-      const m = /^(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s;&|<>()'"]+))/.exec(source.slice(i + 2));
-      if (m) {word(); heredocs.push({delim: m[2] ?? m[3] ?? m[4], strip: m[1] === '-', owner: -1}); opaque = true; i += 1 + m[0].length; continue;}
+    if (ps ? psQuote(c) : c === '"' || c === "'") {quote = ps ? psQuote(c) : c; append('', true); continue;}
+    if (!ps && c === '<' && next === '<' && source[i + 2] !== '<' && source[i - 1] !== '<' && !arith()) {
+      const h = heredocWord(source, i + 2);
+      word(); heredocs.push({delim: h.delim, strip: h.strip, owner: -1}); opaque = true; i = h.end - 1; continue;
     }
-    if (c === '\\' && !ps && /[\s'"\\;&|()]/.test(next || '')) {token += source[++i]; active = true; continue;}
-    // bash drops an unquoted backslash before an ordinary character, so g\it and r\m are git and rm. Only in the command word:
-    // an argument such as a cmd /c path keeps its backslashes.
-    if (c === '\\' && !ps && /\w/.test(next || '') && !token.includes(':') && executable([...words, token]) === words.length) {active = true; continue;}
-    if (c === '`' && ps && next != null) {token += source[++i]; active = true; continue;}
-    if (c === '|' && !ps && token.endsWith('>')) {token += c; continue;}
-    if (!ps && c === '$' && next === "'") {const [text, close] = ansiC(source, i + 1); token += text; active = true; i = close; continue;}
-    // A PowerShell call operator whose target is a $( ) subexpression runs whatever the subexpression returns.
-    if (c === '$' && next === '(') {if (ps && callOp && !words.length && !active) commands.push({words: [], marker: 'call'}); mark('open'); if (ps) depth++; i++; continue;}
-    if (!ps && c === '`') {mark(tick ? 'close' : 'open'); tick = !tick; continue;}
-    if (!ps && c === '(') {mark('open'); continue;}
-    if (!ps && c === ')') {mark('close'); continue;}
-    if (ps && depth) {
-      if (c === '(') depth++;
-      else if (c === ')' && --depth === 0) {mark('close'); continue;}
+    if (!ps && c === '\\') {
+      // bash removes a backslash-newline and drops an unquoted backslash before any other character (g\it is git, do\cs is docs).
+      if (next === '\n') {i++; continue;}
+      if (next === '\r' && source[i + 2] === '\n') {i += 2; continue;}
+      if (next === undefined) {append(c); continue;}
+      // The reading that kept this backslash (every word but the command word, as the parser read it before) is still judged for cmd /c.
+      if (!/[\s'"\\;&|()]/.test(next) && !(/\w/.test(next) && !token.includes(':') && executable(words) === words.length)) drops.push(token.length);
+      append(source[++i], true); continue;
     }
+    if (ps && c === '`') {
+      // Between words a backtick before a blank or a line end is a blank (a line continuation); in a word it escapes the next character.
+      if (!active && (next === undefined || /\s/.test(next))) {if (next === '\r' && source[i + 2] === '\n') i++; i++; continue;}
+      if (next === undefined) {append(c, true); continue;}
+      const [text, last] = psEscape(source, i); append(text, true); i = last; continue;
+    }
+    // The & of 2>&1, >&2 and <&3 and the | of >| belong to their operator, and &> and &>> start one.
+    if (c === '&' && operator) {append(c); continue;}
+    if (c === '|' && !ps && operator && token.endsWith('>')) {append(c); continue;}
+    if (c === '&' && !ps && next === '>') {word(); append(c); continue;}
+    if (!ps && c === '$' && next === "'") {const [text, close] = ansiC(source, i + 1); append(text, true); i = close; continue;}
+    if (c === '$' && next === '(') {
+      // A PowerShell call operator whose target is a $( ) subexpression runs whatever the subexpression returns.
+      if (ps && callOp && !words.length && !active) commands.push({words: [], marker: 'call'});
+      open(i, ''); paren = i + 1; i++; continue;
+    }
+    if (!ps && c === '`') {i = tick(i); continue;}
+    // Inside ${ }, $[ ] and an assignment's name[ ] subscript bash reads arithmetic and words, so a << there is a shift and a #
+    // is no comment.
+    if (!ps && c === '$' && (next === '{' || next === '[')) {append(c + next); frames.push({kind: next === '{' ? '}' : ']', arith: true, depth: 1}); i++; continue;}
+    if (!ps && c === '[' && !literal && /^[A-Za-z_]\w*$/.test(token) && (executable(words) === words.length || DECLARE.test(words[executable(words)] ?? ''))) {
+      append(c); frames.push({kind: ']', arith: true, depth: 1}); continue;
+    }
+    const f = top(), inner = f?.kind === '}' || f?.kind === ']';
+    if (inner && (c === f.kind || c === (f.kind === '}' ? '{' : '['))) {
+      if (c !== f.kind) f.depth++;
+      else if (--f.depth === 0) frames.pop();
+      append(c); continue;
+    }
+    // A parenthesis inside them is a character: it opens no subshell and closes none (bash refuses an unclosed one anyway).
+    if (!ps && inner && (c === '(' || c === ')')) {append(c); continue;}
+    if (!ps && c === '(') {
+      // <( ), >( ) and an extglob @( ) are words: the command around them goes on, as for $( ). A process substitution is the
+      // pipe bash names /dev/fd/N; an extglob keeps only the literal prefix before its @, so the judges cannot place it.
+      if (active && !literal && /^(?:[<>]|.*[?*+@!])$/.test(token)) {
+        const pipe = /^[<>]$/.test(token);
+        token = token.slice(0, -1); active = token !== ''; redir = false; open(i, '$', pipe ? '/dev/fd/63' : undefined); continue;
+      }
+      // (( and $(( are arithmetic, and so is a ( inside them.
+      const math = paren === i - 1 || arith();
+      mark('open'); frames.push({kind: 'paren', arith: math, caseDepth}); caseDepth = 0; paren = i; continue;
+    }
+    if (!ps && c === ')') {
+      word();
+      if (caseDepth > 0) {end(); continue;} // the end of a case pattern: the arm's first command starts next
+      if (f?.kind === 'paren') {mark('close'); caseDepth = frames.pop().caseDepth; continue;}
+      if (f?.kind === 'sub') {close(i); continue;}
+      mark('close'); continue;
+    }
+    if (ps && c === '(') {
+      // A method call ($x.Trim(), [IO.File]::Delete()) keeps its parentheses in the word; any other ( ) or @( ) is an expression
+      // argument of its own, which PowerShell evaluates.
+      if (active && token !== '@' && /^[$\[]/.test(token)) {append(c); frames.push({kind: 'method'}); continue;}
+      if (token === '@' && !literal) {token = ''; active = false;} // @( ) is an expression like ( ), not a literal @
+      if (active) word();
+      if (callOp && !words.length && !active) commands.push({words: [], marker: 'call'});
+      open(i, '$'); continue;
+    }
+    if (ps && c === ')' && f?.kind === 'method') {frames.pop(); append(c); continue;}
+    if (ps && c === ')' && f?.kind === 'sub') {close(i); continue;}
     if (/[;|&\n]/.test(c)) {
       end();
       if (c === '|' && next !== '|' && source[i - 1] !== '|') pipeIn = true;
       if (ps && c === '&' && next !== '&' && source[i - 1] !== '&') callOp = true;
       if (c === '\n' && heredocs.length) {
+        if (heredocs.some(h => h.owner === -2)) throw new ShellParseError('A heredoc opened before a substitution that spans lines');
         const batch = heredocs.splice(0);
         i = skipHeredocs(source, i, batch);
         for (const h of batch) if (commands[h.owner]) {
@@ -115,11 +286,19 @@ export function shellCommands(source, language = 'bash') {
       continue;
     }
     if (/\s/.test(c)) {word(); continue;}
-    if (c === '#' && !active) {while (i < source.length && source[i] !== '\n') i++; end(); continue;}
-    if (/[(){}$`<>]/.test(c)) opaque = true;
-    token += c; active = true;
+    // A comment runs to the end of its line; the newline is read next, so the heredocs opened on that line start after it.
+    if (c === '#' && !active && !arith()) {while (i + 1 < source.length && source[i + 1] !== '\n') i++; end(); continue;}
+    if (c === '<' || c === '>') {
+      if (!literal && (ps ? /^(?:\d*|\*)$/ : /^(?:\d*|&|\{\w+\})$/).test(token)) redir = true;
+      append(c); operator = true; opaque = true; continue;
+    }
+    if (ps && !active && psDash(c)) {append('-'); continue;}
+    if (/[(){}$`]/.test(c)) opaque = true;
+    append(c);
   }
-  if (quote) throw new ShellParseError('Unterminated shell quote'); end(); return commands;
+  if (quote) throw new ShellParseError('Unterminated shell quote');
+  if (frames.some(f => f.kind === 'sub')) throw new ShellParseError('Unterminated command substitution');
+  end(); return commands;
 }
 // The bodies of $( ) and backtick substitutions. They are executed text the tokenizer cannot attribute,
 // even inside double quotes, so a caller asks when one names git or a protected path.
@@ -143,7 +322,9 @@ export function substitutionBodies(source) {
 }
 // An interpreter's inline body (node -e, python -c, pwsh -Command, bash -c, cmd /c "...") is text no path fact sees.
 const INTERPRETER = /^(?:node|nodejs|bun|deno|python[\d.]*|py|perl|ruby|pwsh|powershell|bash|sh|zsh|dash|ksh|cmd)$/;
-const INLINE_FLAG = /^(?:-[a-zA-Z]*[ecp]|--eval|--print|-command|\/[ck])(?:=|$)/i;
+const INLINE_FLAG = /^(?:-[a-zA-Z]*[ecp]|--eval|--print|-command|\/\/?[ck])(?:=|$)/i;
+// cmd's /c and /k, and the //c and //k that Git Bash needs to keep MSYS from rewriting the switch into a path.
+const CMD_RUN = /^\/\/?[ck]$/i;
 // eval, iex and Invoke-Expression run their operands as code.
 const EVALS = /^(?:eval|iex|invoke-expression)$/;
 export function inlineBodies(source, language) {
@@ -191,7 +372,8 @@ export function executable(words) {
     const w = words[at]; if (w === undefined) return at;
     const name = exeName(w);
     if (ASSIGNMENT.test(w) || KEYWORD.test(w) || /^(?:command|exec|nohup|builtin)$/.test(name)) at++;
-    else if (name === 'cmd' && /^\/[ck]$/i.test(words[at + 1] ?? '') && (words.length > at + 3 || !/\s/.test(words[at + 2] ?? ''))) at += 2;
+    // A cmd body with a caret escape or a %VAR% or !VAR! expansion stays whole: cmd rewrites it, so bodySteps asks about it.
+    else if (name === 'cmd' && CMD_RUN.test(words[at + 1] ?? '') && !words.slice(at + 2).some(x => /[\^%!]/.test(x)) && (words.length > at + 3 || !/\s/.test(words[at + 2] ?? ''))) at += 2;
     else if (/^(?:env|sudo|nice|xargs|timeout|stdbuf|winpty|flock|ionice|unbuffer|chronic)$/.test(name)) {
       const valued = {env: ENV_VALUE, sudo: SUDO_VALUE, xargs: XARGS_VALUE, timeout: TIMEOUT_VALUE, stdbuf: STDBUF_VALUE, flock: FLOCK_VALUE, ionice: IONICE_VALUE, nice: /^-n$/}[name] ?? /(?!)/;
       at++;
@@ -238,21 +420,31 @@ function changeDirectory(current, pending, target) {
 }
 // A shell -c body, an eval body and an iex body are code the shell runs next. One that names nothing protected, holds no variable
 // or substitution and nests no other body is parsed one level and its commands are judged like top-level ones (a protected parent
-// is then caught though no protected path is named). The others keep the consent-tier ask in runtime-integrity-guard; a nested
-// body or one that cannot be parsed becomes an unparsed step, which is an opaque fact.
+// is then caught though no protected path is named). One that names something protected keeps the consent-tier ask in
+// runtime-integrity-guard. One holding a variable or a substitution (or, for cmd, a caret escape or a %VAR% or !VAR! expansion),
+// a nested body and one that cannot be parsed become an unparsed step, which is an opaque fact: their text is settled only when
+// they run.
 function bodyOf(w) {
   const name = exeName(w[0] ?? '');
   if (name === 'eval') return {text: w.slice(1).join(' '), language: 'bash'};
   if (/^(?:iex|invoke-expression)$/.test(name)) return {text: w.slice(1).join(' '), language: 'powershell'};
   if (name === 'cmd') {
-    const k = w.findIndex((x, i) => i > 0 && /^\/[ck]$/i.test(x));
-    return k > 0 && w[k + 1] !== undefined ? {text: w.slice(k + 1).join(' '), language: 'powershell'} : null; // cmd paths keep their backslashes
+    const k = w.findIndex((x, i) => i > 0 && CMD_RUN.test(x));
+    return k > 0 && w[k + 1] !== undefined ? {text: w.slice(k + 1).join(' '), language: 'powershell', cmd: true} : null; // cmd paths keep their backslashes
   }
   const sh = /^(?:bash|sh|zsh|dash|ksh)$/.test(name);
   if (!sh && !/^(?:pwsh|powershell)$/.test(name)) return null;
   const at = w.findIndex((x, k) => k > 0 && (sh ? /^-[a-zA-Z]*c[a-zA-Z]*$/ : /^-(?:c|com\w*)$/i).test(x));
+  if (at < 0) return null;
   // PowerShell joins every argument after -Command into the command it runs.
-  return at > 0 && w[at + 1] !== undefined ? {text: sh ? w[at + 1] : w.slice(at + 1).join(' '), language: sh ? 'bash' : 'powershell'} : null;
+  if (!sh) return w[at + 1] !== undefined ? {text: w.slice(at + 1).join(' '), language: 'powershell'} : null;
+  // A shell reads more options after -c (-x, +e, -o errexit, -- or -): the command string is the first word that is not one.
+  let k = at + 1 + (/[oO]$/.test(w[at]) ? 1 : 0);
+  for (; w[k] !== undefined && /^[-+]/.test(w[k]); k++) {
+    if (w[k] === '--' || w[k] === '-') {k++; break;}
+    if (/^[-+][a-zA-Z]*[oO]$/.test(w[k])) k++;
+  }
+  return w[k] !== undefined ? {text: w[k], language: 'bash'} : null;
 }
 const unparsedStep = (current, pending) => ({w: [], prefix: [], current, pending, exported: [], unparsed: true});
 // A step that carries facts of its own instead of a command: a script scan, an opaque reason, a script outside the root.
@@ -260,7 +452,8 @@ const factStep = (current, facts) => ({w: [], prefix: [], current, pending: '', 
 const opaqueStep = (current, reason) => factStep(current, [{kind: 'opaque', op: null, verb: '', mutation: true, value: '', opaque: false, reason}]);
 function bodySteps(body, current, pending, ctx = {}) {
   const {text, language} = body;
-  if (!text || /[$`]/.test(text) || [text, unescaped(text)].some(b => NAMES_PROTECTED.test(b) || AUTHORITY_TEXT.test(b) || GIT_WORD.test(b))) return [];
+  if (!text || [text, unescaped(text)].some(b => NAMES_PROTECTED.test(b) || AUTHORITY_TEXT.test(b) || GIT_WORD.test(b))) return [];
+  if (/[$`]/.test(text) || (body.cmd && /[\^%!]/.test(text))) return [unparsedStep(current, pending)];
   try {
     if ((ctx.depth ?? 0) > 2 || inlineBodies(text, language).length) throw new ShellParseError('A shell body nests another body');
     return steps(text, current, language, ctx).map(s => ({...s, pending: s.pending || pending, inner: true}));
