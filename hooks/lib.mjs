@@ -72,8 +72,10 @@ export function commitMessageOf(cmd, cwd) {
 const MESSAGE_OPEN = /(?:--message=?|-[a-zA-Z]*m)[ \t]*(['"])/y;
 // once quotes are removed, git's --edit (-e, a short cluster with e before any m such as -ae or -em, --e abbreviated),
 // the --reedit-message of git notes (-c, --ree abbreviated), which opens the editor on the -m text too, or --trailer
-// (--tr abbreviated), whose configured command runs while COMMIT_EDITMSG holds the message
-const EDIT_FLAG = /^-(?:-e|-tr|-ree|[a-ln-zA-Z]*[ce])/;
+// (--tr abbreviated), whose configured command runs while COMMIT_EDITMSG holds the message. --r and --re count too: git
+// 2.56 refuses them as ambiguous (--reedit-message or --reuse-message), and the scan cannot know how another git reads
+// them. Such a word ends at its end, at = or at the < or > of a redirection.
+const EDIT_FLAG = /^-(?:-e|-tr|-ree|-re?(?:[=<>]|$)|[a-ln-zA-Z]*[ce])/;
 // git's subcommand is the first word after git that is not a global option or an option's value (git -C commit
 // checkout is a checkout in a folder named commit)
 const GIT_OPTION_WITH_VALUE = /(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source)(?=[\s;&|(){}]|$)/y;
@@ -112,8 +114,15 @@ function wrapperEnd(s, open) {
   close.lastIndex = end;
   return close.test(s) ? close.lastIndex : -1;
 }
+// Bash splits words only at a space, a tab or a line end. PowerShell 5.1 also splits at a vertical tab, a form feed,
+// NUL, U+0085 and the Unicode spaces. The JavaScript whitespace class the scan reads words with misses NUL and U+0085,
+// and takes U+FEFF, which neither shell splits at. So when the text the scan keeps (all of it but the dropped messages)
+// holds any character other than a tab, a line end or printable ASCII, no message goes.
 export function withoutMessage(cmd) {
-  const s = String(cmd);
+  const s = String(cmd), kept = messageScan(s);
+  return /[^\t\n\r -~]/.test(kept) ? s : kept;
+}
+function messageScan(s) {
   // PowerShell reads the typographic quotes U+2018 to U+201E as quotes, and U+2013 to U+2015 as the dash of a
   // parameter (an en dash and e is -e to it), and bash reads neither, so a command holding one keeps its messages.
   if (/[\u2013-\u2015\u2018-\u201E]/.test(s)) return s;
