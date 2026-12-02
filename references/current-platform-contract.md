@@ -270,7 +270,8 @@ installer:       node scripts/install.mjs --project PATH previews (--dry-run ask
                  applying needs --yes --expect-plan DIGEST, and a person runs it
 guard_pack:      six example hook handlers from hooks/ with a deny floor and a policy manifest, opt-in; --guards wires it with
                  onFailure set to block on every entry, and --unwire removes that wiring; hooks/README.md documents it
-posture:         the pack is defense in depth made of lexical checks, never a sandbox
+posture:         the pack is defense in depth made of lexical checks, never a sandbox, and frozen at 0.2.0
+                 (docs/decisions/2026-12-02-guard-pack-frozen.md); isolation comes from the sandbox, permission rules and git
 project_rules:   setup generates a project's own rules and ships none: references/hook-generation.md (the hookify plugin, a native
                  hook adapted from hooks/starter-guard.mjs, or a permission rule in .claude/settings.json where that fits better)
 roster:          agents/ holds the runnable agent files, generated from references/personas/ by scripts/emit-agents.mjs;

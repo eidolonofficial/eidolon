@@ -14,6 +14,7 @@ Three states:
 
 | Record (in docs/decisions/) | State | Notes |
 |---|---|---|
+| 2026-12-02-guard-pack-frozen.md | In force | The example guard pack is frozen at 0.2.0: no new checks, new gaps are listed, it stays opt-in and keeps working; isolation comes from the sandbox, permission rules and git |
 | 2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md | In force | Hooks are an opt-in example pack; setup generates a project's own rules; the build executor; the list of rules removed or loosened and the rules kept on purpose |
 | 2026-10-13-archive-branches-and-v010-re-cut.md | In force in part | Decisions 4 and 5 (hooks wired on every project install, a wave plan as a gate before any swarm) are replaced by 2026-12-01; the rest holds (Claude Code only, the removals, the archive branches) |
 | 2026-09-09-reviewed-persona-pipelines.md | Superseded | The persona-pipeline CLI was removed by the 2026-10-13 re-cut and rebuilt on Claude Code primitives |

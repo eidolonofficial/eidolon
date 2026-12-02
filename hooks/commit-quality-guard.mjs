@@ -6,6 +6,7 @@ import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {branchTracking, gitOperations, overridesGitDir, overridesHooksPath, protectedKind, tolerant} from './shell-operation.mjs';
 import {isShell, policyRoot} from './operation.mjs';
+import {braceReadings} from './persona-conduct-guard.mjs';
 // Git takes an unambiguous prefix of a long option as the option. --no-veri is the shortest for commit and push, am takes --no-v, and a
 // prefix that is ambiguous makes git refuse the command, so matching from --no-v blocks nothing git would run.
 const NO_VERIFY = /^--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?$/;
@@ -27,6 +28,7 @@ const ARG_ARRAY = /(?:^|[^\\])\$(?:@|\*|args\b)|\$\{[^}]*\[[@*]\]\}/;
 // an item cmdlet, the names in GIT_PLACE_ENV count in an env: path only, not in a $env: read: "$env:USERPROFILE\x" only names a folder.
 const GIT_ENV = String.raw`GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_DIR`;
 const GIT_PLACE_ENV = String.raw`GIT_COMMON_DIR|GIT_WORK_TREE|HOME|XDG_CONFIG_HOME|USERPROFILE|HOMEDRIVE|HOMEPATH`;
+const PS_ENV_WRITE = /\$\{?env:[^\s=}]*\}?\s*(?:[-+*\/%]|\?\?)?=(?!=)|\b(?:Set-Item|si|New-Item|ni|Copy-Item|copy|cpi|cp|Move-Item|mi|move|mv|Rename-Item|ren|rni|Remove-Item|ri|rm|del|erase|rd|rmdir|Clear-Item|cli|Set-Content|sc|Add-Content|ac|Clear-Content|clc|Set-Location|sl|cd|chdir|Push-Location|pushd)\b[^;\n]*\benv:|SetEnvironmentVariable\s*\(/i;
 const GIT_ENV_SETTER = new RegExp(String.raw`\$\{?env:(?:${GIT_ENV}|${GIT_PLACE_ENV})\}?\s*\+?=|\b(?:Set-Item|si|New-Item|ni|Set-Content|sc)\b[^;\n]*(?:\benv:[\\/]?(?:${GIT_ENV})|(?<!\$\{?)\benv:[\\/]?(?:${GIT_PLACE_ENV}))\b|SetEnvironmentVariable\(\s*['"](?:${GIT_ENV}|${GIT_PLACE_ENV})['"]`, 'i');
 // A git subcommand that discards uncommitted work when nothing narrows it: a forced switch, a stash that takes untracked or ignored files, a clean with no pathspec.
 const FORCED = f => opt(f, 'force') || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(f);
@@ -271,6 +273,21 @@ export const evalCommitQuality = tolerant(j => {
   }
   if (/core\.hooksPath\s*=/i.test(withoutMessage(command))) return B('Overriding core.hooksPath changes hook authority.');
   if (ops.length && GIT_ENV_SETTER.test(withoutMessage(command))) return B('Setting a Git config, config-file, git-dir, work-tree or home environment variable in the same command that runs git changes the config, hooks and files git uses; use operator-reviewed maintenance.');
+  // The setter list above names the usual spellings; any other write to the environment in a PowerShell command that runs git
+  // (another item cmdlet on env:, ??= and the other assignment operators, a variable as the name) may set one of them too.
+  if (ops.length && language === 'powershell' && PS_ENV_WRITE.test(withoutMessage(command)))
+    A('this PowerShell command writes the environment and also runs git, and a variable it sets may change the config, hooks or files git uses. Confirm the command.');
+  // bash expands an unquoted brace group before git reads its words (git commit {--no-verify,-m} x is git commit --no-verify
+  // -m x), so the command is judged again as bash expands it; a group the reader cannot expand asks.
+  if (language !== 'powershell' && !j.braceReading && command.includes('{')) {
+    const readings = braceReadings(command);
+    if (readings === null) A('this command holds brace groups that bash expands before git reads its words, and they could not be read. Confirm the command.');
+    else if (readings[0] !== withoutMessage(command)) {
+      const expanded = evalCommitQuality({...j, braceReading: true, tool_input: {...j.tool_input, command: readings[0]}});
+      if (expanded?.kind === 'block') return expanded;
+      if (expanded?.kind === 'ask') A(expanded.why);
+    }
+  }
   return consent;
 });
 if (process.argv[1]?.replace(/\\/g,'/').endsWith('/commit-quality-guard.mjs')) runHook(j => emitVerdict(evalCommitQuality(j)));

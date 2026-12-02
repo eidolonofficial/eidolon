@@ -71,8 +71,10 @@ permission rule in `.claude/settings.json`, a rule file for the hookify plugin, 
 Node hook. It fires each rule once with a test call to prove it works before it tells you it is
 there. The procedure is in [references/hook-generation.md](references/hook-generation.md).
 
-If you want more, the full example guard pack in `hooks/` is one installer command away, and so is
-taking it out again. It needs Eidolon 0.2 or later and a project install: `--project PATH --guards`
+For isolation, use Claude Code's sandbox mode (or a container), permission deny rules and git as the
+undo. The full example guard pack in `hooks/` is frozen at 0.2.0: it still works, it gets no new
+checks, and its known gaps are listed (decision record `docs/decisions/2026-12-02-guard-pack-frozen.md`).
+If you want it anyway, it is one installer command away, and so is taking it out again. It needs Eidolon 0.2 or later and a project install: `--project PATH --guards`
 from the Eidolon folder (see "The installer"), or `npx eidolon-hearth . --guards` in the project
 folder. Either puts a copy of the skill at `.claude/skills/eidolon`; next to the plugin, `/eidolon`
 reaches that copy and `/eidolon:eidolon` the plugin. Every hook, generated or shipped, is a lexical

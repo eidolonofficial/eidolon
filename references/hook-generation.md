@@ -310,6 +310,8 @@ remove:  permission rule: delete the entry
 ```yaml
 # why: some people want more than a few rules; the pack is an example they opt into, never a default
 what:    six hooks from hooks/, permission deny rules and a policy manifest; hooks/README.md documents every check
+status:  frozen at 0.2.0: it works and gets no new checks; a gap found later is listed, not fixed
+         (docs/decisions/2026-12-02-guard-pack-frozen.md). Offer the sandbox, permission rules and git for isolation first
 cost:    about half a second on each tool call, and it asks and blocks by its own strict rules
 posture: lexical checks, defense in depth, not a sandbox; hooks/README.md, "Known gaps", lists what it does not see
 who:     a person runs the installer. Claude may run a preview and hand over the apply line with its digest;

@@ -180,8 +180,8 @@ procedure:     references/hook-generation.md; the Stage 2 plan carried its menu,
 writes:        only what the plan showed: permission rules in .claude/settings.json, hookify rule files
                (.claude/hookify.NAME.local.md), or one native guard at .claude/hooks/NAME.mjs with its settings entry
 fired:         every rule is fired once with a sample event, and its result read, before it is reported
-guard_pack:    the six example hooks in hooks/ with permission deny rules and a policy manifest; opt-in, and never
-               copied or wired by setup. A person adds it with scripts/install.mjs --guards and removes it with
+guard_pack:    the six example hooks in hooks/ with permission deny rules and a policy manifest; opt-in, frozen at 0.2.0
+               (its gaps are listed in hooks/README.md), and never copied or wired by setup. A person adds it with scripts/install.mjs --guards and removes it with
                --unwire (hook-generation.md, section "The full guard pack")
 session_hooks: the advisory hooks in hooks/README.md, section "Template hooks", reach a project the same way as a
                native guard: a copy under .claude/hooks/ and a settings entry the plan showed (Stages 7 and 10)

@@ -123,7 +123,7 @@ Each entry gives a term, what it means in plain words, and the file that owns th
 - **green**: Said of a check that passed; the opposite is red. A green gate is not yet done: done means the outcome signal was observed. See `references/conductor-standard.md`, section "6. Done is the outcome".
 - **grind queue**: A list of tasks, kept in the file `.claude/loop/queue.yaml`, that a loop works through one task per run. The file is the loop's only memory, so a crash or a restart loses nothing. See `references/loop-suite.md`, section "The three artifacts".
 - **guard**: A hook that checks a tool call before it runs and answers block, ask or advise. See `hooks/README.md`.
-- **guard pack**: The six example hooks in `hooks/`, together with a deny floor and a policy manifest. It is opt-in: a person adds it with `scripts/install.mjs --guards` and removes it with `--unwire`, and it is defense in depth, never a sandbox. See `hooks/README.md` and `references/hook-generation.md`, section "The full guard pack".
+- **guard pack**: The six example hooks in `hooks/`, together with a deny floor and a policy manifest. It is opt-in: a person adds it with `scripts/install.mjs --guards` and removes it with `--unwire`, and it is defense in depth, never a sandbox. It is frozen at 0.2.0: it keeps working and gets no new checks, and the spellings known to pass it are listed. See `hooks/README.md` and `references/hook-generation.md`, section "The full guard pack".
 
 ## H
 

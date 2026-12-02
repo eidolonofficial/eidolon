@@ -67,7 +67,8 @@ orchestration:
   stops:      a build stops for the person only at its tier's stops and at a consent moment (references/build-pipeline.md)
 safety_rules:
   default:  Eidolon wires no hooks; setup generates the rules the person chooses (references/hook-generation.md)
-  pack:     the example guard pack in hooks/ is opt-in: scripts/install.mjs --guards wires it and --unwire removes it; a person runs both
+  pack:     the example guard pack in hooks/ is opt-in and frozen at 0.2.0 (no new checks; its gaps are listed): scripts/install.mjs
+            --guards wires it and --unwire removes it; a person runs both. For isolation, point to the sandbox, permission rules and git
   posture:  every hook, generated or shipped, is a lexical check on one tool call: defense in depth, never a sandbox (hooks/README.md)
 ```
 

@@ -1,0 +1,45 @@
+# FIX: a brace group in a git argument hid a hook-skip or a forced push, and a PowerShell environment write went unjudged
+
+Date: 2026-12-02
+
+## Symptom
+
+The automated review of the commit-quality closure (`507824b`) raised two findings, both confirmed through `guard-bash.mjs`
+on the merged tree `213f490`:
+
+- `git commit {--no-verify,-m} x` and `git push {--force,origin} main` passed with no verdict. bash expands an unquoted brace
+  group before git reads its words, so these run `git commit --no-verify -m x` and `git push --force origin main`.
+- In PowerShell, `$env:GIT_DIR ??= "C:/x"; git status` and a `SetEnvironmentVariable` call whose name is a variable passed
+  with no verdict from the commit-quality guard, since its setter list names only the usual spellings.
+
+## Cause
+
+The guard reads the words the shell parser gives it, and the parser keeps a brace group as one word, so `{--no-verify,-m}` was
+neither a flag nor a value the checks read. Item 4 of the closure had added a brace check for the subcommand word only. The
+PowerShell setter list is a list of spellings: an assignment operator other than `=` and `+=`, another item cmdlet on `env:`
+or a computed name was not on it.
+
+## Fix
+
+`hooks/commit-quality-guard.mjs`:
+
+- Outside PowerShell, a command that holds `{` is judged a second time as bash expands it, with `braceReadings` from
+  `hooks/persona-conduct-guard.mjs` (the reading the seat net and the lane already use). A block on that reading blocks, an ask
+  asks, and a group the reader cannot expand asks. A group bash does not expand (inside quotes, or in the dropped commit
+  message) gives the same reading, so it changes nothing.
+- In PowerShell, a command that runs git and writes the environment in any other way (`$env:NAME` with any assignment
+  operator, an item cmdlet on an `env:` path, `SetEnvironmentVariable`) asks. The setter list keeps its block for the names it
+  knows.
+
+## Verification
+
+- `hooks/scan-close-freeze.test.mjs`, 3 tests: on `213f490` (a frozen copy) 0 pass, 3 fail; after the fix 3 pass, 0 fail.
+  They cover the expanded hook-skip (`{--no-verify,-m}`, `-{n,m}`), the expanded force (`{--force,origin}`, `{+main,x}`), a
+  quoted group and a group in the message that stay silent, a group joined to a substitution that asks, and four PowerShell
+  environment writes that ask while a read and a write with no git stay silent.
+
+## What would catch it earlier
+
+A check that reads words should be tested with every form the shell rewrites before the program sees it: quoting, brace
+expansion, globbing and variable expansion. The pack is frozen at 0.2.0 (`docs/decisions/2026-12-02-guard-pack-frozen.md`),
+so later spellings of this kind go to the known gaps in `hooks/README.md`.

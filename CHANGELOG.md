@@ -115,6 +115,17 @@ and so does a command whose quoted text holds brace groups that would expand pas
 (an inline JSON array of nine or more two-key objects: write the data to a file instead).
 The records list each one.
 
+A closing pass over the review of those fixes closed 38 of its 41 follow-ups, two more in
+part (`docs/fixes/FIX-2026-12-02-close-*.md`), and a last fix judges a git command again as bash
+expands its brace groups, so `git commit {--no-verify,-m} x` blocks like `--no-verify`.
+
+Frozen: the example guard pack is frozen at 0.2.0 (`docs/decisions/2026-12-02-guard-pack-frozen.md`).
+It judges commands from their text, and every review found spellings that slip past that; the
+ones still known are listed under "Known gaps" in `hooks/README.md`, and new ones will be listed
+there, not fixed. It keeps working for a person who wires it. For isolation, use Claude Code's
+sandbox mode or a container, permission deny rules and git; for a project's own rules,
+`references/hook-generation.md`.
+
 The README is rewritten for a first-time reader: what to install first and how to check it,
 how to open the project in a terminal, what Eidolon installs today against what this
 repository describes, where the installer lives and the full apply command, update and
