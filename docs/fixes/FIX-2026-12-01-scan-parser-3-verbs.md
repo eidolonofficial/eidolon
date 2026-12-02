@@ -67,8 +67,10 @@ with the finding id.
   splits them, so `ls docs | xargs rm -r` and `echo docs | xargs rm -r` keep their block.
 - F28 (test F28): PowerShell parameter binding (`psParam` and the value parameters) applies only to a PowerShell cmdlet or an alias or
   function for one, in a PowerShell step; a native program such as rsync, ln or chmod keeps its short-flag clusters as flags. In the
-  same class, a `cp`, `mv`, `ln` or `install` cluster ending in t (`cp -pt DIR`) names the target directory, and rsync is no longer
-  read as having `-t DIR` (rsync's `-t` is `--times`); both were silent before (`cp -pt docs/ /tmp/fake/decisions`, `rsync -t /tmp/x/ docs/`).
+  same class, a `cp`, `mv`, `ln` or `install` cluster whose first letter that takes a value is t (`cp -pt DIR`, `cp -tDIR`) names the
+  target directory, while in `cp -St` or `install -oroot` the t belongs to the value of `-S SUFFIX` or of install's `-m`, `-o` or `-g`,
+  so the last operand is still the destination; and rsync is no longer read as having `-t DIR` (rsync's `-t` is `--times`). The first
+  and the last were silent before (`cp -pt docs/ /tmp/fake/decisions`, `rsync -t /tmp/x/ docs/`).
 - F33 (test F33): go, cargo, make, jest, vitest, mocha, pytest, npx, npm, pnpm, yarn, bun and deno are off the inert list, so the net
   asks when a protected path is among their operands or flag values. rimraf is a deleting verb, and the net judges a parent of a
   protected location too when an argument names a delete or move verb (with an npm version suffix removed, `rimraf@5`) or when
@@ -86,7 +88,8 @@ with the finding id.
   as before, so `$f = Get-Item DECISIONS.md; $f.Delete()` keeps the question it raised.
 - F37 (test F37): in PowerShell a piped mutating cmdlet with no path operand takes its producer's paths as operands: what a listing
   cmdlet names (Get-ChildItem, Get-Item, Resolve-Path, Get-Location and their aliases), read with PowerShell's parameter rules, or the
-  working directory when it names none; or a lone word, also split at commas (`'docs','src'`). Any other producer asks.
+  working directory when it names none; or a lone word, also split at commas (`'docs','src'`). Any other producer asks. A native
+  program fed by a PowerShell pipe (`git log | sed ...`, `Get-Content f | perl -pe ...`) reads text, not paths, and is not affected.
 - F55 (test F55): `executable` unwraps `coproc` (and `coproc NAME {`), `setsid`, `doas` and `busybox`, and skips the options of
   `command`, `exec` (`-a NAME`) and `time` (`-p`, GNU time's `-f` and `-o`). A `trap BODY SIGNAL` body is parsed as an eval body, and
   `trap` is in `EVALS`, so a body naming a protected path keeps the consent-tier ask. A cd behind `command -p` or `time -p` moves the
@@ -99,7 +102,8 @@ with the finding id.
   `i`, `add`, `remove` and `update` read the install and prepare lifecycle scripts. `bun test`, `bun build` and `bun x` are bun's own.
 
 No existing test was changed. Deliberate verdict changes, found by differential runs of 269 everyday commands through the original and
-the fixed module (169 general, 100 PowerShell, wrapper and sed forms):
+the fixed module (169 general, 100 PowerShell, wrapper and sed forms; 12 verdicts changed, none to a silent allow, plus 2 sed lines
+whose probe turned a written backslash-n into a real newline inside an s command, which sed itself rejects), and by single probes:
 
 - silent to ask: `pnpm -r test`, `pnpm --filter web dev` and `yarn workspace web add react` where web is no directory (a workspace the
   parser cannot place); `sed "s/VERSION/$VERSION/" f` (a variable inside a sed script); `grep -rl foo src | xargs sed -i ...` and
@@ -130,6 +134,10 @@ and `hooks/README.md`, whose inert list, opaque_execution and unmodeled_verb ent
   `[void][IO.File]::Delete`, `[IO.File]::Replace`, `[IO.Directory]::Move`; `pwd | ri`, `Get-Item docs, src | ri`): 67 gate, and the
   other 2 are right to pass (`cd tools && python -m cleanup` removes tools/docs/decisions, not the records; bun does not run a .py file).
 - The tests ran on Windows. No assertion depends on the platform; the corpus runs used Windows path rules too.
+- A review of the first commit found two over-reaches, fixed in a second commit with tests: the cluster rule read the t of `cp -St`,
+  `cp -bSt` and `install -oroot` or `-gstaff` as the target directory, which turned two blocks and two asks into silent allows; and the
+  pipeline rule asked about a PowerShell pipe into sed or perl. After the second commit, 21 copy, move, link, install and rsync shapes
+  probed through both modules gave the same verdict or a stricter one (5 from silent to block), and the corpora above were unchanged.
 
 Open, found while testing and not part of these findings: `npm install` and `npm ci` do not read the install lifecycle scripts (pnpm
 and yarn do through the script name, and bun now does); xargs feeding git (`git ls-files | xargs git rm`) is not judged; runner wrappers

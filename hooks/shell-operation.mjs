@@ -1515,8 +1515,10 @@ function parseArgs(verb, args, ps = false) {
     else if (a === '--') dd = true;
     else if (kind) {if (p[2] !== undefined) named.push({param: kind, value: p[2]}); else if (args[k + 1] !== undefined) named.push({param: kind, value: args[++k]});}
     else if (TARGET_DIR.test(verb) && (a === '-t' || a === '--target-directory') && args[k + 1] !== undefined) named.push({param: 'dir', value: args[++k]});
-    // A short-flag cluster ending in t (cp -pt DIR) or with the directory glued (cp -tDIR) names the target directory too.
-    else if (!ps && /^(?:cp|mv|ln|install)$/.test(verb) && (m = /^-[a-zA-Z]*t(.*)$/.exec(a)) && (m[1] || args[k + 1] !== undefined)) named.push({param: 'dir', value: m[1] || args[++k]});
+    // A short-flag cluster whose first letter that takes a value is t (cp -pt DIR, cp -tDIR) names the target directory too; in cp -St
+    // or install -oroot the t belongs to the value of -S SUFFIX, or of install's -m, -o or -g.
+    else if (!ps && /^(?:cp|mv|ln|install)$/.test(verb) && (m = (verb === 'install' ? /^-[a-zA-Z]*?([tSmog])(.*)$/ : /^-[a-zA-Z]*?([tS])(.*)$/).exec(a)) && m[1] === 't'
+      && (m[2] || args[k + 1] !== undefined)) named.push({param: 'dir', value: m[2] || args[++k]});
     else if ((m = /^--target-directory=(.+)$/.exec(a))) named.push({param: 'dir', value: m[1]});
     else if (/^(?:sed|perl)$/.test(verb) && /^(?:-e|-f|--expression|--file)$/.test(a)) {k++; scripted = true;}
     else if (ps && PS_VALUE.test(a)) k++;
@@ -1904,7 +1906,8 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
       if (step.xargs && step.piped && entries && !entries.length) entries = pathEntries(verb, [...args, ...previous.flatMap(x => x.split(/\s+/)).filter(Boolean)], options);
       // PowerShell binds piped input to a cmdlet's -Path, so a mutating cmdlet with no path operand changes what its producer names: the
       // paths a listing cmdlet names (the working directory when it names none) or a lone word ('docs', 'a','b'). Any other producer asks.
-      if (lang === 'powershell' && step.piped && entries && FILE_MUTATORS.some(re => re.test(verb)) && noPathOperand(verb, args)) {
+      // Only a cmdlet binds piped input to -Path; a native program (sed, perl) reads it as text.
+      if (options.ps && step.piped && entries && FILE_MUTATORS.some(re => re.test(verb)) && noPathOperand(verb, args)) {
         const lister = PS_LISTER.test(producer), listed = lister && listedPaths(producer, producerArgs), fed = lister ? (listed.length ? listed : ['.']) : producerWords;
         entries = pathEntries(verb, [...args, ...fed.flatMap(x => [x, ...x.includes(',') ? x.split(',') : []]).filter(x => x && !x.startsWith('-'))], options);
         if (!lister && producerWords.length !== 1) pipeline = 'a pipeline hands a mutating cmdlet paths the parser cannot see';

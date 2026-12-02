@@ -105,6 +105,10 @@ test('F28 a POSIX short-flag cluster is not read as a PowerShell -Path parameter
   // The same class: a cluster that ends in a flag taking the target directory, and rsync's -t, which is --times.
   blocked(sh(root, 'cp -pt docs/ /tmp/fake/decisions'), 'DELETION GUARD', 'cp -pt names the target directory');
   blocked(sh(root, 'rsync -t /tmp/x/ docs/'), 'DELETION GUARD', 'rsync -t is no target directory');
+  // A t after a letter that takes a value is that value (-S SUFFIX, install -o OWNER), so the last operand is still the destination.
+  blocked(sh(root, 'cp -St evil.json .claude/settings.json'), 'RUNTIME INTEGRITY GUARD', 'cp -St: the suffix is t');
+  blocked(sh(root, 'cp -bSt x docs/decisions/x.md'), 'DELETION GUARD', 'cp -bSt: the suffix is t');
+  each(['install -oroot x hooks/lib.mjs', 'install -gstaff x hooks/lib.mjs'], c => asked(sh(root, c), 'editing the governance hooks', c));
   asked(sh(root, 'rsync -pa x.mjs hooks/lib.mjs'), 'HOOK INTEGRITY GUARD', 'rsync -pa onto a hook');
   asked(ps(root, 'rsync -pa x.mjs hooks/lib.mjs'), 'HOOK INTEGRITY GUARD', 'PowerShell: rsync is a native program');
   // A PowerShell cmdlet and its aliases still bind abbreviated parameters.
@@ -171,8 +175,9 @@ test('F37 a path piped into a PowerShell mutating cmdlet is judged as its operan
   blocked(ps(root, "'.claude/skills/eidolon' | ri -Recurse"), 'RUNTIME INTEGRITY GUARD', 'PowerShell: the installed skill');
   each(['Get-Content list.txt | ri -Recurse', "Select-String -Path src/a.ts -Pattern x | ForEach-Object { $_.Path } | Remove-Item"],
     c => asked(ps(root, c), 'RUNTIME INTEGRITY GUARD', 'PowerShell: ' + c));
-  each(["'src/a.ts' | ri", 'Get-ChildItem build | Remove-Item -Recurse', "gci src -Filter x.log | ri", "'x' | Out-File build/out.txt", 'Get-ChildItem src | Select-Object Name'],
-    c => silent(ps(root, c), 'PowerShell: ' + c));
+  // Only a cmdlet binds piped input to a path; a native program such as sed or perl reads it as text.
+  each(["'src/a.ts' | ri", 'Get-ChildItem build | Remove-Item -Recurse', "gci src -Filter x.log | ri", "'x' | Out-File build/out.txt", 'Get-ChildItem src | Select-Object Name',
+    "git log | sed 's/a/b/'", "Get-Content src/a.ts | sed -n '1,5p'", "Get-Content src/a.ts | perl -pe 's/a/b/'"], c => silent(ps(root, c), 'PowerShell: ' + c));
 });
 
 test('F55 command prefixes run the command after them, and an unknown prefix of a delete asks about a protected parent', t => {
