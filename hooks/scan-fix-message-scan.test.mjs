@@ -102,6 +102,9 @@ test('F76: git told to open an editor or run a hook on its message keeps the mes
     "git -c trailer.x.cmd=sh commit --allow-empty --trailer x=.git/COMMIT_EDITMSG -m 'rm -rf docs/fixes'",
     "git commit --allow-empty --trailer x=.git/COMMIT_EDITMSG -m 'rm -rf docs/fixes'",
     "git -c core.editor=sh commit --allow-empty -m 'rm -rf docs/fixes' -[e]",
+    // git notes -c reedits a blob in the editor, together with the -m text
+    "git -c core.editor=sh notes add -m 'rm -rf docs/fixes' -c HEAD:README.md",
+    "git -c core.editor=sh notes add -m 'rm -rf docs/fixes' --reedit-message=HEAD:README.md",
   ]) {
     assert.ok(withoutMessage(command).includes('rm -rf docs/fixes'), command);
     blocked(sh(root, command), 'DELETION GUARD', command);
@@ -112,7 +115,8 @@ test('F76: PowerShell words the scan read as one keep the message: a glued quote
   const root = repo(t), msg = "'Remove-Item -Recurse docs/fixes'", editor = 'git -c core.editor=sh commit --allow-empty -m ' + msg;
   // PowerShell reads 'x'-e as two words and 'x',-e as an array of two, so git gets -e; a lone carriage return ends a
   // statement there (and is a word character to bash); an en dash, em dash or horizontal bar starts a parameter
-  for (const command of [editor + '-e', editor + ',-e', editor + '\r -e',
+  // the same holds for any quoted word with text after its closing quote, and for a comma after a bare word
+  for (const command of [editor + '-e', editor + ',-e', editor + '\r -e', editor + " 'README.md'-e", editor + ' README.md,-e', editor + ' "a b"-e',
     "git commit -m 'a'\riex 'function git { iex $args[2] }'\rgit commit -m " + msg,
     ...[0x2013, 0x2014, 0x2015].map(n => editor + ' ' + String.fromCharCode(n) + 'e')]) {
     assert.ok(withoutMessage(command).includes('Remove-Item'), JSON.stringify(command));

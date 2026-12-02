@@ -61,16 +61,19 @@ export function commitMessageOf(cmd, cwd) {
 // command, at a lone carriage return, at git config and at a git option it cannot read. Before any of those, a
 // function, an alias, eval, a trap, a PATH change or a config hook can make git run the message, or hand it to a shell
 // (sh -c 'eval "$3"' git commit -m '...'); a command after the commit cannot change the git that already ran, so a
-// message before it still goes. Within one git command an edit or trailer flag (-e, -em, --ed, --trailer, quoted or
-// not), a word with a $, a glob character or a leading @ (any of which can become one), or a hook.* or trailer.* config
-// option makes git run the message: no message of that command goes, and if one already went, the whole command is
-// kept, as it is when the scan stops later in that command. A span also stays when text follows its closing quote.
+// message before it still goes. Within one git command an edit, reedit or trailer flag (-e, -em, --ed, notes -c,
+// --trailer, quoted or not), a word with a $, a glob character, a comma or a leading @, a quoted word with text after
+// its closing quote (PowerShell splits the last two, so each of these can become a flag), or a hook.* or trailer.*
+// config option makes git run the message: no message of that command goes, and if one already went, the whole command
+// is kept, as it is when the scan stops later in that command. A span also stays when text follows its closing quote.
+// The flags are the spellings known here, not a proof that git has no other way to run the message.
 // shortcut: a git defined or configured before this command line (a shell profile, a sourced file, a git config run by
 // an earlier tool call) is not seen here; the commit-quality guard owns persistent git config.
 const MESSAGE_OPEN = /(?:--message=?|-[a-zA-Z]*m)[ \t]*(['"])/y;
-// once quotes are removed, git's --edit (-e, a short cluster with e before any m such as -ae or -em, --e abbreviated) or
-// --trailer (--tr abbreviated), whose configured command runs while COMMIT_EDITMSG holds the message
-const EDIT_FLAG = /^-(?:-e|-tr|[a-ln-zA-Z]*e)/;
+// once quotes are removed, git's --edit (-e, a short cluster with e before any m such as -ae or -em, --e abbreviated),
+// the --reedit-message of git notes (-c, --ree abbreviated), which opens the editor on the -m text too, or --trailer
+// (--tr abbreviated), whose configured command runs while COMMIT_EDITMSG holds the message
+const EDIT_FLAG = /^-(?:-e|-tr|-ree|[a-ln-zA-Z]*[ce])/;
 // git's subcommand is the first word after git that is not a global option or an option's value (git -C commit
 // checkout is a checkout in a folder named commit)
 const GIT_OPTION_WITH_VALUE = /(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source)(?=[\s;&|(){}]|$)/y;
@@ -177,7 +180,7 @@ export function withoutMessage(cmd) {
         if (close < 0 || (quote === '"' && /[\\$`]/.test(s.slice(open + 1, close))) || !wordEnds(close + 1)) return keepRest();
         out += " "; i = close + 1; dropped = true; continue;
       }
-      if (gitMessage && (EDIT_FLAG.test(word.replace(/['"]/g, "")) || /[$*?[]|^@/.test(word))) {
+      if (gitMessage && (EDIT_FLAG.test(word.replace(/['"]/g, "")) || /[$*?[,]|^@/.test(word))) {
         if (dropped) return s;
         runs = true;
       }
@@ -185,6 +188,11 @@ export function withoutMessage(cmd) {
     if (c === "'" || c === '"') {
       const close = s.indexOf(c, i + 1);
       if (close < 0 || (c === '"' && /[\\`]|\$[({'"]/.test(s.slice(i + 1, close)))) return keepRest();
+      // PowerShell makes the text after a closing quote a word of its own: 'README.md'-e hands git -e
+      if (gitMessage && !wordEnds(close + 1)) {
+        if (dropped) return s;
+        runs = true;
+      }
       out += s.slice(i, close + 1); i = close + 1; continue;
     }
     if (c === "<" && next === "<") {
