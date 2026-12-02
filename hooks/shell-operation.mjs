@@ -349,8 +349,8 @@ const INTERPRETER = /^(?:node|nodejs|bun|deno|python[\d.]*|py|perl|ruby|pwsh|pow
 const INLINE_FLAG = /^(?:-[a-zA-Z]*[ecp]|--eval|--print|-command|\/\/?[ck])(?:=|$)/i;
 // cmd's /c and /k, and the //c and //k that Git Bash needs to keep MSYS from rewriting the switch into a path.
 const CMD_RUN = /^\/\/?[ck]$/i;
-// eval, iex and Invoke-Expression run their operands as code.
-const EVALS = /^(?:eval|iex|invoke-expression)$/;
+// eval, iex and Invoke-Expression run their operands as code, and so does trap when the signal comes (on EXIT, at the end).
+const EVALS = /^(?:eval|iex|invoke-expression|trap)$/;
 export function inlineBodies(source, language) {
   return shellCommands(source, language).flatMap(({words, heredoc}) => {
     const w = words.slice(executable(words)), name = exeName(w[0] || '');
@@ -389,22 +389,27 @@ const IONICE_VALUE = /^(?:-c|-n|-p|-P|-u|--class|--classdata|--pid)$/;
 const SUDO_VALUE = /^(?:-u|-g|-h|-p|-C|-D|-r|-t|-T|-U|--user|--group|--host|--prompt|--close-from|--chdir|--role|--type|--other-user)$/;
 const XARGS_VALUE = /^(?:-I|-n|-P|-d|-E|-L|-s|-a|-l|--max-args|--max-procs|--delimiter|--eof|--arg-file|--max-lines|--max-chars|--replace)$/;
 // Index of the command word: past assignments, shell keywords, and the wrappers that run what follows
-// (env with its flags, sudo, time, nice, xargs, timeout, stdbuf, winpty, flock, ionice, unbuffer, chronic, command, exec, cmd /c).
+// (env with its flags, sudo, time, nice, xargs, timeout, stdbuf, winpty, flock, ionice, unbuffer, chronic, command, exec, cmd /c,
+// setsid, doas, coproc and busybox). The options of command, exec and time (command -p, exec -a NAME, time -p, GNU time -f FORMAT)
+// come before the command they run.
 export function executable(words) {
   let at = 0;
   for (;;) {
     const w = words[at]; if (w === undefined) return at;
     const name = exeName(w);
-    if (ASSIGNMENT.test(w) || KEYWORD.test(w) || /^(?:command|exec|nohup|builtin)$/.test(name)) at++;
+    if (ASSIGNMENT.test(w) || (KEYWORD.test(w) && w !== 'time') || /^(?:nohup|builtin)$/.test(name)) at++;
     // A cmd body with a caret escape or a %VAR% or !VAR! expansion stays whole: cmd rewrites it, so bodySteps asks about it.
     else if (name === 'cmd' && CMD_RUN.test(words[at + 1] ?? '') && !words.slice(at + 2).some(x => /[\^%!]/.test(x)) && (words.length > at + 3 || !/\s/.test(words[at + 2] ?? ''))) at += 2;
-    else if (/^(?:env|sudo|nice|xargs|timeout|stdbuf|winpty|flock|ionice|unbuffer|chronic)$/.test(name)) {
-      const valued = {env: ENV_VALUE, sudo: SUDO_VALUE, xargs: XARGS_VALUE, timeout: TIMEOUT_VALUE, stdbuf: STDBUF_VALUE, flock: FLOCK_VALUE, ionice: IONICE_VALUE, nice: /^-n$/}[name] ?? /(?!)/;
+    else if (/^(?:env|sudo|nice|xargs|timeout|stdbuf|winpty|flock|ionice|unbuffer|chronic|command|exec|time|setsid|doas|coproc|busybox)$/.test(name)) {
+      const valued = {env: ENV_VALUE, sudo: SUDO_VALUE, xargs: XARGS_VALUE, timeout: TIMEOUT_VALUE, stdbuf: STDBUF_VALUE, flock: FLOCK_VALUE, ionice: IONICE_VALUE, nice: /^-n$/,
+        exec: /^-a$/, time: /^(?:-f|-o|--format|--output)$/, doas: /^(?:-u|-C)$/}[name] ?? /(?!)/;
       at++;
       while (words[at] !== undefined && words[at].startsWith('-') && words[at] !== '--') at += valued.test(words[at]) ? 2 : 1;
       if (words[at] === '--') at++;
       // timeout takes a duration and flock a lock file before the command
       if (/^(?:timeout|flock)$/.test(name) && words[at] !== undefined) at++;
+      // coproc NAME { ...; } names the coprocess before the group it runs
+      if (name === 'coproc' && words[at + 1] === '{') at++;
     } else return at;
   }
 }
@@ -560,6 +565,8 @@ function rebound(source, language, commands) {
 function bodyOf(w) {
   const name = exeName(w[0] ?? '');
   if (name === 'eval') return {text: w.slice(1).join(' '), language: 'bash'};
+  // trap BODY SIGNAL...: with one operand it only resets that signal.
+  if (name === 'trap') {const ops = w.slice(1).filter(x => x !== '--' && !/^-[lp]+$/.test(x)); return ops.length > 1 ? {text: ops[0], language: 'bash'} : null;}
   if (/^(?:iex|invoke-expression)$/.test(name)) return {text: w.slice(1).join(' '), language: 'powershell'};
   if (name === 'cmd') {
     const k = w.findIndex((x, i) => i > 0 && CMD_RUN.test(x));
@@ -781,13 +788,15 @@ function callTargets(call, literals, kind) {
 }
 // Steps for code: the command lines its exec calls spell (judged as shell commands) and the facts of the scan itself.
 // `inline` marks an interpreter's inline body, where a mutation with no literal target for a worker means "use the Write tool".
-function scanSteps(text, kind, current, ctx, inline) {
+// `netOnly` keeps only the [IO.File]:: and [IO.Directory]:: calls and their protected facts: the pass over a PowerShell command line,
+// whose cmdlets, redirections and git the shell parse already judges.
+function scanSteps(text, kind, current, ctx, inline, netOnly = false) {
   let scan; try {scan = scanCode(text, kind);} catch (e) {return [];}
-  const {code, literals, calls} = scan, out = [], language = kind === 'ps' ? 'powershell' : 'bash', root = ctx.root ?? current;
+  const {code, literals} = scan, calls = netOnly ? scan.calls.filter(c => c.name.includes('::')) : scan.calls, out = [], language = kind === 'ps' ? 'powershell' : 'bash', root = ctx.root ?? current;
   const fileCalls = calls.filter(c => !c.exec), execCalls = calls.filter(c => c.exec);
   // PowerShell runs git as a bare statement; the same parse as a shell line covers it.
   const commands = execCalls.map(c => markersOf(c.args, literals).map(l => l.replace(/\x03/g, '$__v')).join(' '));
-  if (kind === 'ps') for (const m of text.matchAll(/(?:^|[\s;&|(])(git(?:\.exe)?[ \t]+[^\n;|]*)/gi)) commands.push(m[1]);
+  if (kind === 'ps' && !netOnly) for (const m of text.matchAll(/(?:^|[\s;&|(])(git(?:\.exe)?[ \t]+[^\n;|]*)/gi)) commands.push(m[1]);
   if (!fileCalls.length && !commands.length) return [];
   for (const command of commands) {
     if (!command.trim()) continue;
@@ -824,7 +833,9 @@ function scanSteps(text, kind, current, ctx, inline) {
     if (token !== undefined) facts.push({kind: 'opaque', op: null, verb: 'script', mutation: true, value: token, opaque: false, reason: `a script names ${token} in a way the parser cannot resolve`});
   }
   if (inline && bare) facts.push({kind: 'bare', op: 'write', verb: 'script', mutation: true, value: '', opaque: false, allOnly: true, reason: 'an inline body changes a file whose path is not a literal in the command'});
-  if (facts.length) out.push(factStep(current, facts));
+  // shortcut: the command-line pass gives the lane check nothing (a content argument such as 'x' would read as a path); upgrade with argument roles per .NET method.
+  const kept = netOnly ? facts.filter(f => !f.allOnly) : facts;
+  if (kept.length) out.push(factStep(current, kept));
   return out;
 }
 
@@ -890,29 +901,106 @@ function decodeEncoded(value) {
   return /[\x00-\x08\x0e-\x1f\uFFFD]/.test(text) ? null : text;
 }
 const within = (path, root) => {const r = relative(canonicalPath(resolve(root)), path); return r === '' || (r !== '..' && !r.startsWith('..' + sep) && !isAbsolute(r));};
-// A script file the command runs: {file, hint} for one under the project root, {outside} for one elsewhere, {npm: name} for an npm script, else null.
+// What npm, pnpm or yarn runs from a package.json: {npm: script, dirs, ask}. A directory option (npm --prefix or -C, pnpm --dir or -C,
+// yarn --cwd, pnpm -w for the workspace root) or an npm workspace given as a directory says where the script is read. Every workspace,
+// a pnpm filter or recursive run, a workspace named by its package name and yarn workspaces ask: the parser does not resolve them.
+const PM_VALUE = /^(?:--prefix|--cwd|--dir|-C|--workspace|-w|--filter|-F|--loglevel|--registry|--userconfig|--cache)$/;
+function packageRun(name, a, current, root) {
+  const end = a.includes('--') ? a.indexOf('--') : a.length, words = [], dirs = []; let ask = null;
+  const workspace = value => {if (existsSync(join(resolve(current, value), 'package.json'))) dirs.push(value); else ask = `the ${name} workspace ${value} is not a directory with a package.json, so the parser cannot read its script`;};
+  for (let k = 0; k < end; k++) {
+    const m = /^(--?[A-Za-z][\w-]*)(?:=(.*))?$/s.exec(a[k]);
+    if (!m) {words.push(a[k]); continue;}
+    const value = m[2] ?? (PM_VALUE.test(m[1]) && !(m[1] === '-w' && name !== 'npm') ? a[++k] : undefined);
+    if (value !== undefined && /[$`]/.test(value) && /^(?:--prefix|--cwd|--dir|-C)$/.test(m[1])) ask = `${name} runs the script of a directory held in a variable, which the parser cannot read`;
+    else if (value !== undefined && /^(?:--prefix|--cwd|--dir|-C)$/.test(m[1])) dirs.push(value);
+    else if (value !== undefined && name === 'npm' && /^(?:--workspace|-w)$/.test(m[1])) workspace(value);
+    else if (name === 'pnpm' && /^(?:-w|--workspace-root)$/.test(m[1])) dirs.push(root);
+    else if (/^(?:--workspaces|-ws)$/.test(m[1]) || (name === 'pnpm' && /^(?:--filter|-F|--recursive|-r)$/.test(m[1]))) ask = `${name} runs the script in several packages, which the parser does not resolve`;
+  }
+  let [sub, ...rest] = words;
+  if (name === 'yarn' && sub === 'workspaces') ask = 'yarn runs the script in every workspace, which the parser does not resolve';
+  if (name === 'yarn' && sub === 'workspace' && rest[0] !== undefined) {workspace(rest[0]); [sub, ...rest] = rest.slice(1);}
+  let script;
+  if (/^(?:run|run-script|rum|urn)$/.test(sub ?? '')) script = rest[0];
+  else if (/^(?:test|t|tst)$/.test(sub ?? '')) script = 'test';
+  else if (/^(?:start|stop|restart)$/.test(sub ?? '')) script = sub;
+  else if (name !== 'npm' && sub) script = sub;
+  return script ? {npm: script, dirs, ask} : ask ? {opaque: ask} : null;
+}
+// What bun runs: bun run NAME and a bare bun NAME run the package.json script NAME before a file of that name, and bun run falls back
+// to any program on the PATH (bun run rm -rf x), so a name that is neither asks; bun install and its kin run the install lifecycle
+// scripts. {operand} is a file to read as a script; null when bun runs nothing from the project (bun test, bun build, bun x).
+const BUN_VALUE = /^(?:--cwd|--env-file|--config|-c|--filter|-F|--preload|-r|--require|--import|--define|-d|--loader|-l|--tsconfig-override|--conditions)$/;
+const BUN_BUILTIN = /^(?:test|x|repl|exec|link|unlink|pm|outdated|publish|patch|patch-commit|audit|info|why|build|init|create|c|upgrade|feedback|completions|discord|help)$/;
+function bunRun(a, current, root) {
+  const dirs = []; let k = 0, ask = null;
+  const options = () => {
+    for (; k < a.length && /^-./.test(a[k]); k++) {
+      const m = /^(--?[A-Za-z][\w-]*)(?:=(.*))?$/s.exec(a[k]); if (!m) continue;
+      if (/^(?:-e|--eval|-p|--print)$/.test(m[1])) return false; // an inline body, which interpreterBody reads
+      const value = m[2] ?? (BUN_VALUE.test(m[1]) ? a[++k] : undefined);
+      if (m[1] === '--cwd' && value !== undefined) dirs.push(value);
+      if (/^(?:--filter|-F|--workspaces)$/.test(m[1])) ask = 'bun runs the script in the workspaces a filter names, which the parser does not resolve';
+    }
+    return true;
+  };
+  if (!options()) return null;
+  let sub = a[k++]; const run = sub === 'run';
+  if (run) {if (!options()) return null; sub = a[k++];}
+  if (sub === undefined) return null;
+  if (!run && /^(?:install|i|add|a|remove|rm|update)$/.test(sub)) return {npm: ['install', 'prepare'], dirs, ask};
+  if (!run && BUN_BUILTIN.test(sub)) return null;
+  const base = dirs.length ? resolve(current, dirs.at(-1)) : current, found = packageScripts(base, root, sub);
+  if (found && (found.has || found.unreadable)) return {npm: sub, dirs, ask};
+  if (existsSync(resolve(base, sub))) return {operand: resolve(base, sub)};
+  return {opaque: `bun runs ${sub}, which is neither a package.json script nor a file in the project, so it may be any program`};
+}
+// python -m NAME (also -mNAME, or a flag cluster ending in m): the module name, or undefined when the command runs no module.
+function pythonModule(a) {
+  for (let k = 0; k < a.length; k++) {
+    const x = a[k];
+    if (!x.startsWith('-') || x === '-' || x === '--') return undefined;
+    if (x.startsWith('--')) {if (x === '--check-hash-based-pycs') k++; continue;}
+    for (let j = 1; j < x.length; j++) {
+      if (x[j] === 'm') return x.slice(j + 1) || a[k + 1];
+      if (x[j] === 'c') return undefined; // an inline body
+      if (/[WXQ]/.test(x[j])) {if (j + 1 === x.length) k++; break;}
+    }
+  }
+  return undefined;
+}
+// The files python -m NAME runs from the working directory, which python puts first on sys.path: each parent imported on the way (its
+// __init__.py, or a module of that name, which runs before the import of what follows fails), then NAME.py, or NAME/__init__.py and
+// NAME/__main__.py. None there: an installed module, which is not read.
+function moduleFiles(mod, current, root) {
+  if (!/^\w+(?:\.\w+)*$/.test(mod)) return null;
+  const parts = mod.split('.'), leaf = join(current, ...parts), files = [];
+  for (let i = 1; i < parts.length; i++) {const p = join(current, ...parts.slice(0, i)); files.push(join(p, '__init__.py'), p + '.py');}
+  files.push(leaf + '.py', join(leaf, '__init__.py'), join(leaf, '__main__.py'));
+  const list = files.filter(f => {try {return statSync(f).isFile();} catch {return false;}}).map(f => canonicalPath(f)).map(f => within(f, root) ? {file: f, hint: 'py'} : {outside: f});
+  return list.length ? {list} : null;
+}
+// A script file the command runs: {file, hint} for one under the project root, {outside} for one elsewhere, {npm: name} for an npm script,
+// {list} for several, {opaque: reason} for a run the parser cannot place, else null.
 function scriptTarget(w, language, current, root) {
   const name = exeName(w[0] ?? ''), a = w.slice(1);
-  if (/^(?:npm|pnpm|yarn)$/.test(name)) {
-    let k = 0; while (a[k]?.startsWith('-')) k += /^(?:--prefix|--workspace|--cwd|-w)$/.test(a[k]) ? 2 : 1;
-    const sub = a[k]; let script;
-    if (/^(?:run|run-script|rum|urn)$/.test(sub ?? '') || (name === 'yarn' && sub === 'run')) {let j = k + 1; while (a[j]?.startsWith('-')) j++; script = a[j];}
-    else if (/^(?:test|t|tst)$/.test(sub ?? '')) script = 'test';
-    else if (/^(?:start|stop|restart)$/.test(sub ?? '')) script = sub;
-    else if (name !== 'npm' && sub && !sub.startsWith('-')) script = sub;
-    return script ? {npm: script} : null;
-  }
+  if (/^(?:npm|pnpm|yarn)$/.test(name)) return packageRun(name, a, current, root);
   let operand, hint = null;
   const kind = interpKind(name);
-  if (kind === 'sh') {hint = 'sh'; operand = operandOf(a, /^(?:-o|-O|--rcfile|--init-file)$/, /^-(?:[a-zA-Z]*c[a-zA-Z]*|s)$/);}
+  if (name === 'bun') {const t = bunRun(a, current, root); if (!t?.operand) return t; operand = t.operand; hint = 'js';}
+  else if (kind === 'sh') {hint = 'sh'; operand = operandOf(a, /^(?:-o|-O|--rcfile|--init-file)$/, /^-(?:[a-zA-Z]*c[a-zA-Z]*|s)$/);}
   else if (name === 'source' || (w[0] === '.' && w.length > 1)) {hint = language === 'powershell' ? 'ps' : 'sh'; operand = a[0];}
   else if (name === 'deno') {if (a[0] !== 'run') return null; hint = 'js'; operand = operandOf(a.slice(1), /^(?:--import-map|--config|-c|--cert|--lock)$/, /^--(?:eval|help|version)$/);}
   else if (kind === 'js') {
-    hint = 'js'; const rest = name === 'bun' && a[0] === 'run' ? a.slice(1) : a;
-    if (name === 'bun' && /^(?:test|install|add|remove|x|pm|create|init|upgrade|build|i)$/.test(rest[0] ?? '')) return null;
-    operand = operandOf(rest, /^(?:-r|--require|--import|--loader|--experimental-loader|--env-file|--conditions|-C|--input-type|--title|--stack-size)$/, /^(?:-e|-p|-pe|-ep|--eval|--print|--test|--check|-c|-i|--interactive|-v|--version|-h|--help)(?:=.*)?$/);
+    hint = 'js';
+    operand = operandOf(a, /^(?:-r|--require|--import|--loader|--experimental-loader|--env-file|--conditions|-C|--input-type|--title|--stack-size)$/, /^(?:-e|-p|-pe|-ep|--eval|--print|--test|--check|-c|-i|--interactive|-v|--version|-h|--help)(?:=.*)?$/);
   }
-  else if (kind === 'py') {hint = 'py'; operand = operandOf(a, /^-[WXQ]$/, /^-(?:[a-zA-Z]*[cm]|V|-version|-help)$/);}
+  else if (kind === 'py') {
+    hint = 'py'; const mod = pythonModule(a);
+    if (mod !== undefined) return moduleFiles(mod, current, root);
+    operand = operandOf(a, /^-[WXQ]$/, /^-(?:[a-zA-Z]*[cm]|V|-version|-help)$/);
+  }
   else if (kind === 'ps') {
     hint = 'ps';
     const f = a.findIndex(x => /^-f(?:ile)?$/i.test(x));
@@ -961,7 +1049,7 @@ function packageScripts(current, root, name) {
     if (existsSync(file)) {
       try {
         const scripts = JSON.parse(readScript(file)).scripts;
-        if (scripts && typeof scripts === 'object') return {dir: d, list: ['pre' + name, name, 'post' + name].map(n => scripts[n]).filter(s => typeof s === 'string')};
+        if (scripts && typeof scripts === 'object') return {dir: d, has: typeof scripts[name] === 'string', list: ['pre' + name, name, 'post' + name].map(n => scripts[n]).filter(s => typeof s === 'string')};
       } catch {return {dir: d, list: [], unreadable: true};}
       return {dir: d, list: []};
     }
@@ -969,16 +1057,23 @@ function packageScripts(current, root, name) {
   }
 }
 function scriptSteps(target, current, pending, ctx) {
+  if (target.list) return target.list.flatMap(t => scriptSteps(t, current, pending, ctx));
+  if (target.opaque) return [opaqueStep(current, target.opaque)];
   if (target.outside) return [factStep(current, [{kind: 'outside-script', op: null, verb: '', mutation: false, value: target.outside, opaque: false, path: target.outside}])];
   if (target.npm) {
-    const found = packageScripts(current, ctx.root, target.npm);
-    if (!found) return [];
-    if (found.unreadable) return [opaqueStep(current, 'package.json cannot be read, so the npm script it names cannot be judged')];
-    const out = [];
-    // pre and post scripts run one after another, so only the first starts before anything has run.
-    for (const [n, body] of found.list.entries()) {
-      try {out.push(...steps(body, found.dir, 'bash', {...ctx, quiet: !n && ctx.quiet}).map(s => ({...s, pending: s.pending || pending, inner: true})));}
-      catch (e) {if (e instanceof ShellParseError) out.push(opaqueStep(current, 'an npm script the parser cannot read')); else throw e;}
+    const out = target.ask ? [opaqueStep(current, target.ask)] : [];
+    // shortcut: the working directory's package.json is read too when an option names another one, whichever the manager reads; upgrade
+    // with each manager's own option order if that ever asks or blocks wrongly.
+    for (const dir of new Set([current, ...(target.dirs ?? []).map(d => resolve(current, d))])) for (const name of [].concat(target.npm)) {
+      const found = packageScripts(dir, ctx.root, name);
+      if (!found) continue;
+      if (found.unreadable) {out.push(opaqueStep(current, 'package.json cannot be read, so the npm script it names cannot be judged')); continue;}
+      // pre and post scripts run one after another, so only the first starts before anything has run.
+      for (const body of found.list) {
+        const first = !out.length && ctx.quiet;
+        try {out.push(...steps(body, found.dir, 'bash', {...ctx, quiet: first}).map(s => ({...s, pending: s.pending || pending, inner: true})));}
+        catch (e) {if (e instanceof ShellParseError) out.push(opaqueStep(current, 'an npm script the parser cannot read')); else throw e;}
+      }
     }
     return out;
   }
@@ -1028,13 +1123,21 @@ function steps(source, cwd, language, ctx = {}) {
       continue;
     }
     if (!segment.and) {places = mergePlaces([...places, ...fallback], root); fallback = [];}
-    const words = expandWrapperStrings(segment.words).map(x => x.replace(/\$(?:\{(\w+)\}|(\w+))/g, (m, a, b) => vars[key(a ?? b)] ?? m));
+    const subst = x => x.replace(/\$(?:\{(\w+)\}|(\w+))/g, (m, a, b) => vars[key(a ?? b)] ?? m);
+    const words = expandWrapperStrings(segment.words).map(subst);
     if (ps) {
-      // $name = 'literal' (spaced or glued): remember a literal value, forget anything else.
-      const spaced = /^\$(\w+)$/.exec(segment.words[0] ?? '') && segment.words[1] === '=' && segment.words.length === 3 ? [/^\$(\w+)$/.exec(segment.words[0])[1], words[2]] : null;
-      const glued = !spaced && segment.words.length === 1 ? /^\$(\w+)=(.*)$/s.exec(segment.words[0]) : null;
-      const assign = spaced ?? (glued && [glued[1], glued[2]]);
-      if (assign) {if (/[$`(]/.test(assign[1])) delete vars[key(assign[0])]; else vars[key(assign[0])] = assign[1]; continue;}
+      // $name = value (spaced or glued): one literal value is remembered; any other value is forgotten, and the words after the = are
+      // code PowerShell runs ($null = [IO.File]::Delete(...), $x = Remove-Item docs), judged next as a command of their own. A statement
+      // longer than one value word is still judged whole too, as before, so a protected name in it reaches the net ($f = Get-Item x).
+      const spaced = /^\$(\w+)$/.exec(segment.words[0] ?? ''), glued = /^\$(\w+)=(.*)$/s.exec(segment.words[0] ?? '');
+      const assign = spaced && segment.words[1] === '=' ? [spaced[1], words.slice(2)] : glued ? [glued[1], [subst(glued[2]), ...words.slice(1)].filter(x => x !== '')] : null;
+      if (assign) {
+        const [name, value] = assign;
+        if (value.length === 1 && !/[$`(]/.test(value[0])) {vars[key(name)] = value[0]; continue;}
+        delete vars[key(name)];
+        if (value.length) commands.splice(commands.indexOf(segment) + 1, 0, {...segment, words: value, and: true});
+        if (value.length < 2) continue;
+      }
     }
     const at = executable(words), prefix = words.slice(0, at); let w = words.slice(at);
     if (!w.length) {prefix.filter(x => ASSIGNMENT.test(x)).forEach(remember); continue;}
@@ -1055,7 +1158,8 @@ function steps(source, cwd, language, ctx = {}) {
     }
     if (ps ? PS_CD.test(w[0]) : BASH_CD.test(w[0])) {
       redirections();
-      const wrapped = prefix.some(x => !ASSIGNMENT.test(x) && !KEYWORD.test(x) && !/^(?:command|builtin)$/.test(x));
+      // An option of command or time (command -p cd x) runs cd in this shell too.
+      const wrapped = prefix.some(x => !ASSIGNMENT.test(x) && !KEYWORD.test(x) && !/^(?:command|builtin)$/.test(x) && !x.startsWith('-'));
       if (wrapped || segment.term === '&' || (!ps && (segment.piped || segment.term === '|'))) continue;
       const moves = places.map(p => moveDirectory(p, w, ps, language, root, bound));
       if (!(quiet && moves.every(m => m.sure))) fallback = mergePlaces([...fallback, ...places], root);
@@ -1080,7 +1184,7 @@ function steps(source, cwd, language, ctx = {}) {
       }
     }
     for (const {current, pending} of new Map(places.map(p => [p.current + '\0' + p.pending, p])).values()) {
-      out.push({w, prefix, current, pending, depth, language, bound, exported: [...exported], piped: segment.piped, opaque: segment.opaque, xargs: prefix.some(x => exeName(x) === 'xargs'), xargsFile: prefix.some(x => /^(?:-a.*|--arg-file(?:=.*)?)$/.test(x))});
+      out.push({w, prefix, current, pending, depth, language, bound, exported: [...exported], piped: segment.piped, opaque: segment.opaque, xargs: prefix.some(x => exeName(x) === 'xargs'), xargsFile: prefix.some(x => /^(?:-a.*|--arg-file(?:=.*)?)$/.test(x)), heredoc: segment.heredocText !== undefined});
       const body = bodyOf(w); if (body) out.push(...bodySteps(body, current, pending, inner));
       const name = exeName(w[0] ?? '');
       if (PS_NAME.test(name)) {
@@ -1095,6 +1199,9 @@ function steps(source, cwd, language, ctx = {}) {
       if (depth < 2) {const script = scriptTarget(w, language, current, root); if (script) out.push(...scriptSteps(script, current, pending, inner));}
     }
   }
+  // A [IO.File]:: or [IO.Directory]:: call anywhere in a PowerShell line (after =, in a pipeline, in a script block) is judged by its
+  // literal targets, as in a .ps1 file; its first word gives no verb the walk above can model.
+  if (ps) out.push(...scanSteps(source, 'ps', resolve(cwd), {root}, false, true));
   return out;
 }
 // A parsed git option or environment variable that points core.hooksPath somewhere else, or swaps the
@@ -1372,7 +1479,7 @@ function kindAt(absolute, rootAbs, lexical, op, parents) {
   return op === 'delete' || parents ? containsProtected(absolute, rootAbs) : null;
 }
 const MUTATING = /^(?:rm|mv|cp|chmod|rmdir|del|erase|truncate|shred|unlink|tee|sed|perl|remove-item|move-item|copy-item|set-content|add-content|out-file|clear-content|rename-item|ri|mi|sc|ac)$/;
-const DELETING = /^(?:rm|rmdir|rd|del|erase|unlink|shred|truncate|remove-item|ri)$/;
+const DELETING = /^(?:rm|rmdir|rd|del|erase|unlink|shred|truncate|remove-item|ri|rimraf)$/;
 const MOVING = /^(?:mv|move|move-item|mi|rename-item|rni|ren|rename)$/;
 const COPYING = /^(?:cp|copy|copy-item|cpi|install|rsync|xcopy|robocopy)$/;
 const LINKING = /^(?:ln|link)$/;
@@ -1381,9 +1488,11 @@ const SETTING = /^(?:set-content|sc|clear-content|clc|out-file)$/;
 const APPENDING = /^(?:add-content|ac)$/;
 const ATTRIBUTE = /^(?:chmod|chown|chgrp|icacls|attrib|takeown|setfacl|chattr|set-itemproperty|sp|set-acl)$/;
 const CMD_FAMILY = /^(?:copy|xcopy|robocopy|icacls|attrib|takeown|move|ren|rename|del|erase|rd|mklink)$/;
-const TARGET_DIR = /^(?:cp|mv|ln|install|rsync|copy-item|move-item)$/;
-// Verbs whose operands are read, run or printed; naming a protected path to them is not a mutation.
-const INERT = /^(?:cat|ls|dir|grep|egrep|fgrep|rg|head|tail|less|more|wc|diff|cmp|stat|file|echo|printf|test|\[|\[\[|type|which|where|cd|pushd|popd|pwd|node|nodejs|python[\d.]*|py|bash|sh|zsh|pwsh|powershell|deno|bun|npm|npx|pnpm|yarn|cargo|go|make|get-content|gc|get-childitem|gci|select-string|sls|get-item|gi|test-path|resolve-path|get-filehash|sha256sum|md5sum|shasum|cut|tr|jq|du|basename|dirname|realpath|readlink|date|sleep|true|false|source|\.|write-host|write-output|jest|vitest|mocha|pytest|shellcheck|git)$/;
+// The verbs whose -t names the target directory (rsync's -t is --times).
+const TARGET_DIR = /^(?:cp|mv|ln|install|copy-item|move-item)$/;
+// Verbs whose operands are read, run or printed; naming a protected path to them is not a mutation. Build and test runners (go build -o,
+// pytest --junitxml) and package runners (npx, npm exec, yarn, bun) are not on it: they write files or hand operands to programs that do.
+const INERT = /^(?:cat|ls|dir|grep|egrep|fgrep|rg|head|tail|less|more|wc|diff|cmp|stat|file|echo|printf|test|\[|\[\[|type|which|where|cd|pushd|popd|pwd|node|nodejs|python[\d.]*|py|bash|sh|zsh|pwsh|powershell|get-content|gc|get-childitem|gci|select-string|sls|get-item|gi|test-path|resolve-path|get-filehash|sha256sum|md5sum|shasum|cut|tr|jq|du|basename|dirname|realpath|readlink|date|sleep|true|false|source|\.|write-host|write-output|shellcheck|git)$/;
 const REDIRECT = /^(?:\d*|&)(<>|>>|>\||>|<<<|<<|<)(.*)$/;
 // A PowerShell parameter, possibly abbreviated (-Dest, -LiteralP), as the kind of path it carries.
 const PS_PARAM = {path: 'path', literalpath: 'path', filepath: 'path', pspath: 'path', destination: 'destination', destinationpath: 'destination', target: 'target'};
@@ -1394,18 +1503,23 @@ function psParam(name) {
   return null;
 }
 const PS_VALUE = /^-(?:value|name|newname|encoding|filter|include|exclude|itemtype|stream|attributes|type|width|depth|inputobject)$/i;
-// Split a verb's arguments into positional operands, named path parameters, and the operands after `--`.
-function parseArgs(verb, args) {
+// The PowerShell cmdlets and the aliases and functions for them among the modeled verbs: PowerShell binds their parameters by name
+// and abbreviation. A native program (rsync, ln, chmod, robocopy) reads its own flags, so -pa there is a flag cluster, not -Path.
+const PS_CMDLET = /-|^(?:rm|rmdir|rd|del|erase|ri|mv|move|mi|ren|rni|cp|copy|cpi|mkdir|md|ni|sc|clc|ac|sp|tee)$/;
+// Split a verb's arguments into positional operands, named path parameters, and the operands after `--`. `ps` reads PowerShell parameters.
+function parseArgs(verb, args, ps = false) {
   const pos = [], named = [], after = []; let dd = false, scripted = false, m;
   for (let k = 0; k < args.length; k++) {
-    const a = args[k], p = /^-([A-Za-z]+)(?:[:=](.+))?$/.exec(a), kind = p && psParam(p[1]);
+    const a = args[k], p = ps && /^-([A-Za-z]+)(?:[:=](.+))?$/.exec(a), kind = p && psParam(p[1]);
     if (dd) after.push(a);
     else if (a === '--') dd = true;
     else if (kind) {if (p[2] !== undefined) named.push({param: kind, value: p[2]}); else if (args[k + 1] !== undefined) named.push({param: kind, value: args[++k]});}
     else if (TARGET_DIR.test(verb) && (a === '-t' || a === '--target-directory') && args[k + 1] !== undefined) named.push({param: 'dir', value: args[++k]});
+    // A short-flag cluster ending in t (cp -pt DIR) or with the directory glued (cp -tDIR) names the target directory too.
+    else if (!ps && /^(?:cp|mv|ln|install)$/.test(verb) && (m = /^-[a-zA-Z]*t(.*)$/.exec(a)) && (m[1] || args[k + 1] !== undefined)) named.push({param: 'dir', value: m[1] || args[++k]});
     else if ((m = /^--target-directory=(.+)$/.exec(a))) named.push({param: 'dir', value: m[1]});
     else if (/^(?:sed|perl)$/.test(verb) && /^(?:-e|-f|--expression|--file)$/.test(a)) {k++; scripted = true;}
-    else if (PS_VALUE.test(a)) k++;
+    else if (ps && PS_VALUE.test(a)) k++;
     else if (a.startsWith('-') && a.length > 1) continue;
     else if (CMD_FAMILY.test(verb) && /^\/[A-Za-z?][\w:]*$/.test(a)) continue;
     else pos.push(a);
@@ -1427,13 +1541,83 @@ function optionValue(args, shorts, longs) {
 }
 // A short-flag cluster (-xzf, or the dashless first word of tar) that holds `letter`.
 const cluster = (args, letter) => args.some((a, k) => (/^-[A-Za-z]+$/.test(a) || (k === 0 && /^[A-Za-z]+$/.test(a))) && a.replace(/^-/, '').includes(letter));
+// sed's arguments as GNU getopt reads them, anywhere before --: -e SCRIPT and --expression, -f FILE and --file, -l N take a value (glued
+// or the next word; a long option may be cut short, --expr=), -i takes an optional glued suffix (BSD's -i '' is read as that suffix), and
+// with no -e or -f the first operand is the script.
+function sedArgs(args) {
+  const scripts = [], files = [], operands = []; let inPlace = false, dd = false;
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k];
+    if (dd || a === '-' || !a.startsWith('-')) {operands.push(a); continue;}
+    if (a === '--') {dd = true; continue;}
+    const m = /^--([\w-]+)(?:=(.*))?$/s.exec(a), is = (full, min) => !!m && m[1].length >= min && full.startsWith(m[1]);
+    if (is('expression', 1) || is('file', 2) || is('line-length', 1)) {const v = m[2] ?? args[++k]; if (v !== undefined && !is('line-length', 1)) (is('file', 2) ? files : scripts).push(v); continue;}
+    if (is('in-place', 1)) {inPlace = true; continue;}
+    if (m) continue;
+    if (a === '-i' && args[k + 1] === '') {inPlace = true; k++; continue;}
+    for (let j = 1; j < a.length; j++) {
+      if (a[j] === 'i') {inPlace = true; break;}
+      if (/[efl]/.test(a[j])) {const v = j + 1 < a.length ? a.slice(j + 1) : args[++k]; if (v !== undefined && a[j] !== 'l') (a[j] === 'f' ? files : scripts).push(v); break;}
+    }
+  }
+  if (!scripts.length && !files.length && operands.length) scripts.push(operands.shift());
+  return {scripts, files, operands, inPlace};
+}
+// What a sed script does beyond printing, as GNU sed reads it: the files its w and W commands and the w flag of s write, whether its e
+// command or the e flag of s runs a shell command, and `unknown` when some part is not a form this reader knows. With `expanded` (the
+// command may expand variables), a $ other than a $ address also counts as unknown: $x, ${x}, $(...) or a backtick there could spell
+// a w or an e command.
+function sedScript(text, expanded = true) {
+  const writes = [], dollars = new Set(), n = text.length; let i = 0, runs = false, unknown = false;
+  const blanks = () => {while (i < n && /[ \t]/.test(text[i])) i++;};
+  const line = () => {const e = text.indexOf('\n', i), s = text.slice(i, e < 0 ? n : e); i = e < 0 ? n : e; return s;};
+  // A regex or replacement ends at the next unescaped delimiter; a newline first leaves it unclosed.
+  const part = d => {for (; i < n && text[i] !== '\n'; i++) {if (text[i] === '\\') i++; else if (text[i] === d) {i++; return true;}} return false;};
+  const address = () => {
+    if (/\d/.test(text[i] ?? '')) {while (i < n && /[\d~]/.test(text[i])) i++; return true;}
+    if (text[i] === '$') {dollars.add(i++); return true;}
+    if (text[i] !== '/' && text[i] !== '\\') return false;
+    const d = text[i] === '/' ? '/' : text[i + 1]; i += text[i] === '/' ? 1 : 2;
+    if (!d || d === '\n' || !part(d)) unknown = true;
+    while (i < n && /[IM]/.test(text[i])) i++;
+    return true;
+  };
+  while (i < n && !unknown) {
+    while (i < n && /[\s;]/.test(text[i])) i++;
+    if (i >= n) break;
+    if (address()) {blanks(); if (text[i] === ',') {i++; blanks(); if (/[+~]/.test(text[i] ?? '')) {i++; while (i < n && /\d/.test(text[i])) i++;} else if (!address()) unknown = true;}}
+    blanks(); while (text[i] === '!') {i++; blanks();}
+    const c = text[i++] ?? '';
+    if (c === '{' || c === '}') continue;
+    if (c === '#') {line(); continue;}
+    if (/[aic]/.test(c)) {while (line().endsWith('\\') && i < n) i++; continue;} // its text runs to the end of the line, on past a trailing backslash
+    if (c === 'r' || c === 'R') {line(); continue;}
+    if (c === 'w' || c === 'W') {blanks(); const f = line(); if (f) writes.push(f); continue;}
+    if (c === 'e') {runs = true; line(); continue;}
+    if (c === 's' || c === 'y') {
+      const d = text[i++];
+      if (!d || /[\n\\]/.test(d) || !part(d) || !part(d)) {unknown = true; break;}
+      while (c === 's' && i < n && /[gpiImMe\d]/.test(text[i])) if (text[i++] === 'e') runs = true;
+      if (c === 's' && text[i] === 'w') {i++; blanks(); const f = line(); if (f) writes.push(f); continue;}
+    }
+    else if (/[:btT]/.test(c)) {blanks(); while (i < n && !/[\s;}]/.test(text[i])) i++;} // a label
+    else if (/[lLqQ]/.test(c)) {blanks(); while (i < n && /\d/.test(text[i])) i++;}
+    else if (c === 'v') {while (i < n && !/[\s;}]/.test(text[i])) i++;}
+    else if (!/[=dDgGhHnNpPxzF]/.test(c)) {unknown = true; break;}
+    blanks();
+    if (i < n && !/[;\n}#]/.test(text[i])) unknown = true;
+  }
+  if (expanded) for (let j = text.indexOf('$'); j >= 0; j = text.indexOf('$', j + 1)) if (!dollars.has(j) && /[\w{(`@*#?!$-]/.test(text[j + 1] ?? '')) unknown = true;
+  return {writes: writes.filter(f => !NULL_DEVICE.test(f)), runs, unknown};
+}
 // What a find -exec command does to the files it is handed: delete, attr, write, null for a read, 'opaque' for a verb nobody modeled.
 const IN_PLACE = /^(?:-[a-zA-Z]*i[a-zA-Z.]*|--in-place(?:=.*)?)$/;
 function execOp(run) {
   const name = exeName(run[0] ?? '');
   if (DELETING.test(name) || MOVING.test(name)) return 'delete';
   if (ATTRIBUTE.test(name)) return 'attr';
-  if (/^(?:sed|perl)$/.test(name)) return run.some(a => IN_PLACE.test(a)) ? 'write' : null;
+  if (name === 'sed') {const s = sedArgs(run.slice(1)), r = sedScript(s.scripts.join('\n')); return r.writes.length || r.runs || r.unknown || s.files.length ? 'opaque' : s.inPlace ? 'write' : null;}
+  if (name === 'perl') return run.some(a => IN_PLACE.test(a)) ? 'write' : null;
   if (COPYING.test(name) || LINKING.test(name) || CREATING.test(name) || SETTING.test(name) || APPENDING.test(name) || /^(?:tee|dd|sh|bash|zsh|dash|ksh|pwsh|powershell|cmd)$/.test(name)) return 'write';
   return INERT.test(name) || /^(?:awk|gawk)$/.test(name) ? null : 'opaque';
 }
@@ -1448,8 +1632,9 @@ function unzipArchive(args) {
   for (let k = 0; k < args.length; k++) {if (/^-[dx]$/.test(args[k])) {k++; continue;} if (!args[k].startsWith('-')) return args[k];}
   return undefined;
 }
-function pathEntries(verb, args) {
-  const {pos, named, after} = parseArgs(verb, args), out = [];
+// `ps`: the verb is a PowerShell cmdlet, so its parameters are PowerShell's; `expanded`: the command may expand variables (step.opaque).
+function pathEntries(verb, args, {ps = false, expanded = true} = {}) {
+  const {pos, named, after} = parseArgs(verb, args, ps), out = [];
   const pick = kind => named.filter(n => n.param === kind).map(n => n.value);
   const paths = [...pos, ...after, ...pick('path')], dest = pick('destination'), dir = pick('dir'), target = pick('target');
   const add = (list, op, extra) => list.forEach(value => out.push({value, op, ...extra}));
@@ -1521,7 +1706,15 @@ function pathEntries(verb, args) {
   }
   else if (ATTRIBUTE.test(verb)) add(paths, 'attr');
   else if (verb === 'tee') add(paths, args.some(x => /^(?:-[a-z]*a[a-z]*|--append)$/.test(x)) ? 'append' : 'write');
-  else if (/^(?:sed|perl)$/.test(verb)) {if (args.some(x => /^(?:-[a-zA-Z]*i[a-zA-Z.]*|--in-place(?:=.*)?)$/.test(x))) add(paths, 'write');}
+  else if (verb === 'sed') {
+    // sed writes its operands with -i, and the files its script names with w, W and s///w; e and s///e run a shell command.
+    const s = sedArgs(args), r = sedScript(s.scripts.join('\n'), expanded);
+    if (s.inPlace) add(s.operands, 'write');
+    add(r.writes, 'write');
+    if (r.runs) out.push({opaque: 'a sed script runs a shell command (its e command or the e flag of s)'});
+    else if (s.files.length || r.unknown) out.push({opaque: s.files.length ? 'sed reads its script from a file the parser does not read' : 'a sed script the parser cannot read, or one that holds a variable'});
+  }
+  else if (verb === 'perl') {if (args.some(x => IN_PLACE.test(x))) add(paths, 'write');}
   else if (SETTING.test(verb)) add(paths, args.some(x => /^-append$/i.test(x)) ? 'append' : 'write');
   else if (APPENDING.test(verb)) add(paths, 'append');
   else if (verb === 'dd') add(args.filter(x => x.startsWith('of=')), 'write');
@@ -1583,9 +1776,16 @@ function flagValues(flag) {
 }
 const STDIN_RUNNER = /^(?:bash|sh|zsh|dash|ksh|pwsh|powershell|node|nodejs|python[\d.]*|py|perl|ruby)$/;
 const FILE_MUTATORS = [MUTATING, DELETING, MOVING, COPYING, LINKING, CREATING, SETTING, APPENDING, ATTRIBUTE];
+// PowerShell cmdlets whose output is paths: what they name (Get-ChildItem docs) is what a cmdlet piped after them is handed.
+const PS_LISTER = /^(?:get-childitem|gci|ls|dir|get-item|gi|resolve-path|rvpa|get-location|gl|pwd)$/;
+// A cmdlet with no positional operand and no -Path or -LiteralPath takes its path from the pipeline.
+const noPathOperand = (verb, args) => {const {pos, named, after} = parseArgs(verb, args, true); return !pos.length && !after.length && !named.some(n => n.param === 'path');};
+// The paths a listing cmdlet names, read with PowerShell's parameter rules (the value of -Filter or -Include is no path).
+const listedPaths = (verb, args) => {const {pos, named, after} = parseArgs(verb, args, true); return [...pos, ...after, ...named.filter(n => n.param === 'path').map(n => n.value)];};
 // Executions whose code or targets no argument shows: a string run as code, an awk system() call, an encoded
-// PowerShell command, an interpreter fed by a pipe, and xargs reading its operands from a file.
-function executionReason(verb, args, step, hereString) {
+// PowerShell command, an interpreter fed by a pipe, and xargs reading its operands from a file, from standard input (`stdin`: a
+// heredoc, a here-string or a < redirect) or from a pipe that is not a `literal` echo of its arguments.
+function executionReason(verb, args, step, hereString, stdin, literal) {
   if (/^(?:iex|invoke-expression)$/.test(verb)) return 'a string is executed as code';
   if (/^(?:awk|gawk|mawk|nawk)$/.test(verb) && args.some(a => /\bsystem\s*\(/.test(a))) return 'an awk program runs shell commands';
   if (/^(?:pwsh|powershell)$/.test(verb) && args.some(a => /^-e(?:c|n[a-z]*)?(?:[:=].*)?$/i.test(a)) && (decodeEncoded(encodedValue(args)) === null || (step.depth ?? 0) >= 3)) return 'an encoded PowerShell command cannot be read';
@@ -1599,7 +1799,12 @@ function executionReason(verb, args, step, hereString) {
   if ((step.piped || hereString) && STDIN_RUNNER.test(verb)
     && (operands.includes('-') || !operands.some(a => !a.startsWith('-')) || (/^(?:bash|sh|zsh|dash|ksh)$/.test(verb) && operands.some(a => /^-[a-zA-Z]*s[a-zA-Z]*$/.test(a)))))
     return 'a pipe or here-string feeds a shell or interpreter that reads its program from standard input';
-  if (step.xargsFile && FILE_MUTATORS.some(re => re.test(verb))) return 'xargs reads the operands of a mutating verb from a file';
+  if (step.xargs && FILE_MUTATORS.some(re => re.test(verb))) {
+    if (step.xargsFile) return 'xargs reads the operands of a mutating verb from a file';
+    if (step.heredoc || stdin) return 'xargs reads the operands of a mutating verb from a heredoc, a here-string or a redirected file';
+    // A literal echo prints its operands, which are handed on in shellPathFacts; any other producer prints what no argument shows.
+    if (step.piped && !literal) return 'xargs reads the operands of a mutating verb from the output of a command, which the parser cannot see';
+  }
   return null;
 }
 // ---- Archive contents. An extraction can write every path its entries name, so a local archive is listed first.
@@ -1664,36 +1869,51 @@ function archiveVerdict(file, verb, destination, rootAbs, dir) {
 // A fact of kind 'opaque' (with a `reason`) marks a mutation the parser cannot place: a glob, brace or
 // variable operand that could reach a protected path, a patch, or an unmodeled verb naming one.
 export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language = 'bash', all = false) {
-  const facts = [], rootAbs = canonicalPath(resolve(root)); let previous = [];
+  // previous, producer, producerArgs, producerWords: the operands, the verb, the arguments and the words of the command before this one,
+  // which a pipe may feed it.
+  const facts = [], rootAbs = canonicalPath(resolve(root)); let previous = [], producer = '', producerArgs = [], producerWords = [];
   for (const step of steps(source, cwd, language, {root: rootAbs})) {
     const {w, current, pending} = step;
     if (step.facts) {for (const f of step.facts) if (all || !f.allOnly) facts.push({...f, cwd: current}); continue;}
     if (step.unparsed) {facts.push({kind: 'opaque', op: null, verb: '', mutation: true, value: '', cwd: current, opaque: true, reason: 'an inline shell body the parser cannot read or that nests another body'}); continue;}
-    let verb = '', args = [], entries, hereString = false; const targets = [];
+    // The step's own language decides how an operand is spelled (a decoded PowerShell body inside a bash command is PowerShell), and a
+    // home the command may rebind makes a leading ~ unknown.
+    const lang = step.language ?? language, home = step.bound?.has('HOME') || step.bound?.has('*') ? null : homedir(), how = {language: lang, home};
+    let verb = '', args = [], entries, hereString = false, pipeline = null; const targets = [];
     for (let k = 0; k < w.length; k++) {
       const m = REDIRECT.exec(w[k]); if (m && m[1] === '<<<') hereString = true;
       if (m) {
         const target = m[2] || w[++k];
         if (target !== undefined && target[0] !== '&') targets.push({value: target, redirect: m[1], op: m[1] === '<>' ? 'write' : m[1][0] !== '>' ? null : m[1] === '>>' ? 'append' : 'write'});
-      } else if (!verb) verb = exeName(w[k]);
+      }
+      // A PowerShell expression ([IO.File]::WriteAllText(...), $x.Delete(), $(...)) is no program: its last path segment is no verb.
+      else if (!verb) verb = lang === 'powershell' && /^[\[(@$]|::/.test(w[k]) ? w[k] : exeName(w[k]);
       else args.push(w[k]);
     }
     let dir = current;
+    const options = {ps: lang === 'powershell' && PS_CMDLET.test(verb), expanded: !!step.opaque};
     if (verb === 'git') {
       let git; try {git = resolveGit(w, current, [...step.exported, ...step.prefix.filter(x => ASSIGNMENT.test(x))]);} catch (e) {if (step.fragment && e instanceof ShellParseError) continue; throw e;}
       dir = git.inv.directory; args = git.rest;
       // A shell alias runs a command line nobody parsed.
       entries = git.sub === undefined ? [] : git.shell ? [{opaque: 'the git alias "' + git.shell.name + '" is a shell alias, so what it runs cannot be judged'}] : gitEntries(git.sub, git.rest, dir);
     } else {
-      entries = pathEntries(verb, args);
-      // ponytail: xargs-fed operands are unknown, so a piped xargs verb inherits its producer's operands; upgrade path is a sandbox.
-      if (step.xargs && step.piped && entries && !entries.length) entries = pathEntries(verb, [...args, ...previous]);
+      entries = pathEntries(verb, args, options);
+      // ponytail: xargs-fed operands are unknown, so a piped xargs verb inherits its producer's operands, split at blanks as xargs splits
+      // them; upgrade path is a sandbox.
+      if (step.xargs && step.piped && entries && !entries.length) entries = pathEntries(verb, [...args, ...previous.flatMap(x => x.split(/\s+/)).filter(Boolean)], options);
+      // PowerShell binds piped input to a cmdlet's -Path, so a mutating cmdlet with no path operand changes what its producer names: the
+      // paths a listing cmdlet names (the working directory when it names none) or a lone word ('docs', 'a','b'). Any other producer asks.
+      if (lang === 'powershell' && step.piped && entries && FILE_MUTATORS.some(re => re.test(verb)) && noPathOperand(verb, args)) {
+        const lister = PS_LISTER.test(producer), listed = lister && listedPaths(producer, producerArgs), fed = lister ? (listed.length ? listed : ['.']) : producerWords;
+        entries = pathEntries(verb, [...args, ...fed.flatMap(x => [x, ...x.includes(',') ? x.split(',') : []]).filter(x => x && !x.startsWith('-'))], options);
+        if (!lister && producerWords.length !== 1) pipeline = 'a pipeline hands a mutating cmdlet paths the parser cannot see';
+      }
     }
-    previous = args.filter(a => !a.startsWith('-'));
+    // Only echo prints its own arguments, and only with no escape for it to read (no -e, no backslash): printf rewrites them.
+    const stdin = targets.some(t => /^(?:<|<>|<<<)$/.test(t.redirect)), literal = producer === 'echo' && !producerArgs.some(a => /^-[a-zA-Z]*e|\\/.test(a));
+    previous = args.filter(a => !a.startsWith('-')); producer = verb; producerArgs = args; producerWords = w;
     const mutation = MUTATING.test(verb) || targets.some(t => t.op);
-    // The step's own language decides how an operand is spelled (a decoded PowerShell body inside a bash command is PowerShell), and a
-    // home the command may rebind makes a leading ~ unknown.
-    const lang = step.language ?? language, home = step.bound?.has('HOME') || step.bound?.has('*') ? null : homedir(), how = {language: lang, home};
     const nowhere = parse(rootAbs).root; // the lane prefix of an operand that may land anywhere
     const push = (value, op, {link, opaque, hard, nodest, parents, archive} = {}) => {
       if (opaque) {facts.push({kind: 'opaque', op: null, verb, mutation: true, value: '', cwd: dir, opaque: step.opaque, reason: opaque}); return;}
@@ -1765,15 +1985,21 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
     for (const e of entries ?? []) {push(e.value, e.op, e); handled.add(e.value);}
     for (const t of targets) push(t.value, t.op);
     for (const a of args) if (!handled.has(a) && !a.startsWith('-')) push(a, null);
-    const executes = executionReason(verb, args, step, hereString);
+    const executes = executionReason(verb, args, step, hereString, stdin, literal) ?? pipeline;
     if (executes) push('', null, {opaque: executes});
-    // The net: an unmodeled verb whose arguments name git or a protected path.
+    // The net: an unmodeled verb whose arguments name git or a protected path. An argument that names a delete or move verb (an unknown
+    // prefix such as strace rm -r docs, or a runner such as npx rimraf@5 docs), or pytest's --basetemp, which empties its directory, makes
+    // a parent of a protected location count too.
     if (entries === null && !INERT.test(verb)) {
-      const call = /\(|::/.test(w[0]) && NAMES_PROTECTED.test(w[0]);
-      const named = args.some(a => !a.startsWith('-') && !handled.has(a) && cleanOperand(a, lang) && protectedKind(a, dir, rootAbs, null, false, how));
+      const deletes = args.some(a => /^--basetemp(?:=|$)/.test(a) || [DELETING, MOVING].some(re => re.test(exeName(a).replace(/(?!^)@[^@]*$/, ''))));
+      const op = deletes ? 'delete' : null;
+      // A PowerShell [Type]::Method(...) or method call: each argument is judged where this step runs (a Delete or Move also at a parent).
+      const callOp = /::\s*(?:Delete|Move|Replace)\b|\.(?:Delete|MoveTo)\s*\(/i.test(w[0]) ? 'delete' : op;
+      const call = /\(|::/.test(w[0]) && (NAMES_PROTECTED.test(w[0]) || [w[0], ...args].join(' ').split(/[\s(),]+/).slice(1).some(p => cleanOperand(p, lang) && protectedKind(p, dir, rootAbs, callOp, false, how)));
+      const named = args.some(a => !a.startsWith('-') && !handled.has(a) && cleanOperand(a, lang) && protectedKind(a, dir, rootAbs, op, false, how));
       const script = args.some(a => /\s/.test(a) && NAMES_PROTECTED.test(a));
       // A flag's value: `--output=hooks/x`, `--out:x` or a glued short flag such as `-sohooks/x`.
-      const flagged = args.some(a => a.startsWith('-') && flagValues(a).some(v => protectedKind(v, dir, rootAbs, null, false, how)));
+      const flagged = args.some(a => a.startsWith('-') && flagValues(a).some(v => protectedKind(v, dir, rootAbs, op, false, how)));
       // git as a word of its own, or at the start of a command string (su -c "git commit"); prose that mentions git does not count.
       const wraps = args.some(a => /^(?:.*[\/\\])?git(?:\.exe)?$/i.test(a) || /(?:^|[;&|])\s*git(?:\.exe)?\s/i.test(a));
       if (call || named || script || flagged || wraps) push('', null, {opaque: 'a verb the parser does not model names git or a protected path'});
