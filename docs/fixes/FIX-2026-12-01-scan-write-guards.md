@@ -101,3 +101,23 @@ decide inside or outside by where a path leads, not by how it is written.
 - `hooks/README.md` still describes the old verdicts in the write evaluator table (the settings guard now also asks,
   the runtime guard blocks `.git` and an alias spelling, a worker's outside-root write to a protected shape blocks,
   `.claude/hooks/` is a hook folder) and does not list the new test file; it is outside this change.
+
+## Addendum: a link whose target is not there yet
+
+Added on 2026-12-01, after a review of commit cb8ee25. `canonicalPath` keeps the absent tail of a path as written,
+and `existsSync` follows links, so a link outside the root whose target inside it does not exist yet (a link in the
+temp folder pointing at `<root>/.claude/settings.local.json`) still read as outside the root: the controller and a
+worker with no lane got no verdict, and the write through the link created the file in the project. Outside the root
+the same shape hid a protected target, an innocent file name linked to a `.gitconfig` that is not there yet.
+
+The new `linkedPath` in `hooks/confined-path.mjs` follows such a link to where the write lands, up to eight links (a
+deeper chain counts as inside the root, so it is refused). `leadsInside` and `rawTarget` use it; `canonicalPath`, which
+the shell parser imports, is unchanged. `hooks/scan-fix-write-guards.test.mjs` now covers a folder link (a junction on
+Windows, which needs no privilege), a file link into the project and a file link to an outside git config; the two
+file-link cases run where the system lets the test make a file link, and this Windows machine does. The folder-link and
+git-config assertions failed with `linkedPath` switched off and pass with it; the file link into the project was shown
+silent on cb8ee25 by a probe through `guard-write.mjs`. Suite after the change: 527 tests, 527 pass, 0 fail, 0 skipped,
+and the five gates print PASS.
+
+Only Windows ran these tests here. The `/proc/self/root` and case-variant spellings and the POSIX branches of the new
+tests were not run on this machine; the continuous integration workflow runs the suite on Linux and macOS.

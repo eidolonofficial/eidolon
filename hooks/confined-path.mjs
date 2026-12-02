@@ -1,5 +1,5 @@
 // Resolve a tool path inside the project root; refuses escapes and symlinks.
-import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 // The error for a path spelled outside the root that still leads inside it. It is not an escape: the write lands in the project.
@@ -13,12 +13,23 @@ export function canonicalPath(path) {
   try { return join(realpathSync.native(parent), ...rest); } catch { return path; }
 }
 
-// True when a path outside the root by its spelling leads inside it: its real spelling is inside (a link or junction, an 8.3
-// short name, a volume GUID path, /proc/self/root), or one of its real ancestors is the root directory by device and inode
-// (an administrative share such as \\localhost\C$, a drive mapped to one, a bind mount, a case variant).
+// Where a write through a path lands: canonicalPath, except that a link in the absent tail (a link whose target does not
+// exist yet, which the write would create) is followed, up to eight links deep. Null for a deeper chain.
+export function linkedPath(path, hops = 8) {
+  for (let p = path, rest = []; dirname(p) !== p && !existsSync(p); rest.unshift(basename(p)), p = dirname(p)) {
+    let to = null; try { if (lstatSync(p).isSymbolicLink()) to = readlinkSync(p); } catch { /* not there */ }
+    if (to !== null) return hops ? linkedPath(join(resolve(canonicalPath(dirname(p)), to), ...rest), hops - 1) : null;
+  }
+  return canonicalPath(path);
+}
+
+// True when a path outside the root by its spelling leads inside it: where it lands is inside (a link or junction, one whose
+// target is not there yet, an 8.3 short name, a volume GUID path, /proc/self/root), or one of its real ancestors is the root
+// directory by device and inode (an administrative share such as \\localhost\C$, a drive mapped to one, a bind mount, a case
+// variant). A chain of links too deep to follow counts as inside.
 function leadsInside(root, path, inside) {
-  const real = canonicalPath(path);
-  if (inside(root, real)) return true;
+  const real = linkedPath(path);
+  if (real === null || inside(root, real)) return true;
   let id; try { id = statSync(root, {bigint: true}); } catch { return false; }
   if (!id.ino) return false; // no inode numbers on this file system, so identity cannot be compared
   for (let dir = real; ; dir = dirname(dir)) {

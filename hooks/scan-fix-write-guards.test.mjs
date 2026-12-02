@@ -82,6 +82,15 @@ test('F46 a worker without a lane is blocked from an outside-root Write to a pro
     asked(wr(root, join(other, p), '[core]\n'), 'RUNTIME INTEGRITY GUARD', 'controller: ' + p);
   }
   blocked(wr(root, join(other, 'docs/decisions/x.md'), 'x', LANED), 'WRITE LANE GUARD', 'a worker with a lane still hears it from the lane guard');
+  // An innocent name that links to a git config file not there yet is judged where the write lands.
+  let fileLink = true;
+  mkdirSync(join(other, 'home'));
+  try { symlinkSync(join(other, 'home', '.gitconfig'), join(other, 'innocent.txt'), 'file'); } catch { fileLink = false; }
+  t.diagnostic('a file link could be made: ' + fileLink);
+  if (fileLink) {
+    blocked(wr(root, join(other, 'innocent.txt'), '[core]\n\tfsmonitor = x\n', UNLANED), 'RUNTIME INTEGRITY GUARD', 'worker with no lane, a link to a git config not there yet');
+    asked(wr(root, join(other, 'innocent.txt'), '[core]\n'), 'RUNTIME INTEGRITY GUARD', 'controller, the same link');
+  }
   silent(wr(root, join(other, 'notes/plan.md'), 'x', UNLANED), 'an outside write of no protected shape stays unjudged for a worker with no lane');
   silent(wr(root, join(other, 'notes/plan.md'), 'x'), 'and for the controller');
 });
@@ -130,6 +139,20 @@ test('F42 F49 F80 F94 another spelling of the project root is not outside it: ev
   blocked(wr(root, join(docs, 'decisions', 'x.md'), 'rewritten\n', UNLANED), 'RUNTIME INTEGRITY GUARD', 'an alias of docs/');
   blocked(run(root, 'append-only-record-guard.mjs', write(join(docs, 'decisions', 'x.md'), 'rewritten\n')), 'APPEND-ONLY RECORD GUARD', 'the record guard on its own, an alias of docs/');
   assert.equal(readFileSync(join(root, 'docs', 'decisions', 'x.md'), 'utf8'), 'original\n', 'nothing was written');
+  // A link outside the root whose target inside it is not there yet: a write through it creates that file. A folder link
+  // (a junction on Windows) needs no privilege; a file link needs one on Windows, so that case runs where the link can be made.
+  const folder = join(base, 'dangling-folder-link');
+  symlinkSync(join(root, 'hooks', 'not-yet'), folder, WIN ? 'junction' : 'dir');
+  blocked(wr(root, join(folder, 'x.mjs'), 'x', UNLANED), 'RUNTIME INTEGRITY GUARD', 'worker with no lane, a folder link to a folder not there yet');
+  const file = join(base, 'dangling-file-link');
+  let fileLink = true;
+  try { symlinkSync(join(root, '.claude', 'settings.local.json'), file, 'file'); } catch { fileLink = false; }
+  t.diagnostic('a file link outside the root could be made: ' + fileLink);
+  if (fileLink) {
+    blocked(wr(root, file, '{"disableAllHooks":true}'), 'RUNTIME INTEGRITY GUARD', 'controller, a file link to a settings file not there yet');
+    blocked(wr(root, file, '{}', UNLANED), 'RUNTIME INTEGRITY GUARD', 'worker with no lane, the same link');
+    assert.equal(existsSync(join(root, '.claude', 'settings.local.json')), false, 'nothing was created');
+  }
   // A path that is really outside stays unjudged.
   silent(wr(root, join(base, 'outside.txt'), 'x'), 'controller Write outside the root');
   silent(wr(root, join(base, 'outside.txt'), 'x', UNLANED), 'worker with no lane, outside the root');
