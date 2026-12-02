@@ -55,8 +55,25 @@ export function commitMessageOf(cmd, cwd) {
 // as in the shell. At the first construct the two shells could read differently, or that can run a command (a
 // backslash, a backtick, $( ${ $' $", a comment, %, a here-string, any other heredoc, or a quote left open), it stops
 // and keeps the rest as written: a -m inside another string, or after a comment, is never read as a message.
+// The text is inert only when the real git gets it and does not run it. So git counts only as the first word of a
+// simple command, spelled git or git.exe with no path, and the scan also stops at the first word of a simple command
+// that is neither git nor cd (cd x && git commit is the usual form, and cd runs nothing), at a ( { or } inside a
+// command, at a lone carriage return, at git config and at a git option it cannot read. Before any of those, a
+// function, an alias, eval, a trap, a PATH change or a config hook can make git run the message, or hand it to a shell
+// (sh -c 'eval "$3"' git commit -m '...'); a command after the commit cannot change the git that already ran, so a
+// message before it still goes. Within one git command an edit, reedit or trailer flag (-e, -em, --ed, notes -c,
+// --trailer, quoted or not), a word with a $, a glob character, a comma or a leading @, a quoted word with text after
+// its closing quote (PowerShell splits the last two, so each of these can become a flag), or a hook.* or trailer.*
+// config option makes git run the message: no message of that command goes, and if one already went, the whole command
+// is kept, as it is when the scan stops later in that command. A span also stays when text follows its closing quote.
+// The flags are the spellings known here, not a proof that git has no other way to run the message.
+// shortcut: a git defined or configured before this command line (a shell profile, a sourced file, a git config run by
+// an earlier tool call) is not seen here; the commit-quality guard owns persistent git config.
 const MESSAGE_OPEN = /(?:--message=?|-[a-zA-Z]*m)[ \t]*(['"])/y;
-const WORD_GIT = /(?:\S*\/)?git(?:\.exe)?(?=[\s;&|(){}]|$)/y;
+// once quotes are removed, git's --edit (-e, a short cluster with e before any m such as -ae or -em, --e abbreviated),
+// the --reedit-message of git notes (-c, --ree abbreviated), which opens the editor on the -m text too, or --trailer
+// (--tr abbreviated), whose configured command runs while COMMIT_EDITMSG holds the message
+const EDIT_FLAG = /^-(?:-e|-tr|-ree|[a-ln-zA-Z]*[ce])/;
 // git's subcommand is the first word after git that is not a global option or an option's value (git -C commit
 // checkout is a checkout in a folder named commit)
 const GIT_OPTION_WITH_VALUE = /(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source)(?=[\s;&|(){}]|$)/y;
@@ -97,11 +114,16 @@ function wrapperEnd(s, open) {
 }
 export function withoutMessage(cmd) {
   const s = String(cmd);
-  // PowerShell reads the typographic quotes U+2018 to U+201E as quotes and bash does not, so a command holding one
-  // keeps its messages.
-  if (/[\u2018-\u201E]/.test(s)) return s;
-  let out = "", i = 0, sawGit = false, expectSub = false, skipValue = false, gitMessage = false, gitCommit = false, pending = null;
-  const keepRest = () => out + s.slice(i);
+  // PowerShell reads the typographic quotes U+2018 to U+201E as quotes, and U+2013 to U+2015 as the dash of a
+  // parameter (an en dash and e is -e to it), and bash reads neither, so a command holding one keeps its messages.
+  if (/[\u2013-\u2015\u2018-\u201E]/.test(s)) return s;
+  // head: the next word is the first of a simple command; runs: this git command may run its message; dropped: a span
+  // of this git command already went
+  let out = "", i = 0, head = true, expectSub = false, skipValue = false, gitMessage = false, gitCommit = false, pending = null;
+  let runs = false, dropped = false;
+  const keepRest = () => dropped ? s : out + s.slice(i);
+  // a span goes only when its word ends at the closing quote: PowerShell reads 'x'-e as two words and 'x',-e as an array
+  const wordEnds = (j) => j >= s.length || /[\s;&|(){}]/.test(s[j]);
   while (i < s.length) {
     const c = s[i], next = s[i + 1] ?? "";
     if (c === "\n" && pending) {
@@ -109,40 +131,68 @@ export function withoutMessage(cmd) {
       if (end < 0) return keepRest();
       out += "\n"; i = end; pending = null; continue;
     }
-    if (/[;&|\n(){}]/.test(c)) { out += c; i++; sawGit = expectSub = skipValue = gitMessage = gitCommit = false; continue; }
+    // a lone carriage return ends a statement in PowerShell and is part of a word to bash
+    if (c === "\r" && next !== "\n") return keepRest();
+    // the & of 2>&1, <&3 or &>file is part of a redirection to bash and separates nothing (PowerShell reads 2>&1 the
+    // same way and cannot parse the other two)
+    if (/[;&|\n(){}]/.test(c) && !(c === "&" && (/[<>]/.test(s[i - 1] ?? "") || next === ">"))) {
+      // inside a command, ( { or } is a process substitution, a subexpression, a script block, a literal brace or the ()
+      // of a function definition, and the command can go on after it (git commit -m '...' {} -e)
+      if (!head && /[({}]/.test(c)) return keepRest();
+      out += c; i++; head = true; expectSub = skipValue = gitMessage = gitCommit = runs = dropped = false; continue;
+    }
     if ((i === 0 || /[\s;&|(){}]/.test(s[i - 1])) && !/\s/.test(c)) {
-      WORD_GIT.lastIndex = i;
-      if (!sawGit && WORD_GIT.test(s)) sawGit = expectSub = true;
+      WORD.lastIndex = i;
+      const word = WORD.exec(s)[0];
+      if (head) {
+        head = false;
+        if (/^git(?:\.exe)?$/.test(word)) expectSub = true;
+        else if (word !== "cd") return keepRest();
+      }
       else if (expectSub) {
-        WORD.lastIndex = i;
-        if (!PLAIN_WORD.test(WORD.exec(s)[0])) expectSub = false;
+        if (/^(?:--config-env=)?(?:hook|trailer)\./i.test(word)) runs = true;
+        if (!PLAIN_WORD.test(word)) return keepRest();
         else if (skipValue) skipValue = false;
         else if (c === "-") {
           GIT_OPTION_WITH_VALUE.lastIndex = GIT_FLAG.lastIndex = i;
           skipValue = GIT_OPTION_WITH_VALUE.test(s);
-          if (!skipValue && !GIT_FLAG.test(s)) expectSub = false;
+          if (!skipValue && !GIT_FLAG.test(s)) return keepRest();
         }
         else {
           expectSub = false;
           WORD_SUB.lastIndex = i;
           const w = WORD_SUB.exec(s);
           if (w) { gitMessage = true; gitCommit = w[0] === "commit"; }
+          else if (word === "config") return keepRest();
         }
       }
       MESSAGE_OPEN.lastIndex = i;
       const m = c === "-" && gitMessage && MESSAGE_OPEN.exec(s);
       if (m) {
+        if (runs || EDIT_FLAG.test(m[0])) return keepRest();
         const open = MESSAGE_OPEN.lastIndex - 1, quote = m[1];
         const wrapped = quote === '"' ? wrapperEnd(s, open) : -1;
-        if (wrapped > 0) { out += " "; i = wrapped; continue; }
+        if (wrapped > 0) {
+          if (!wordEnds(wrapped)) return keepRest();
+          out += " "; i = wrapped; dropped = true; continue;
+        }
         const close = s.indexOf(quote, open + 1);
-        if (close < 0 || (quote === '"' && /[\\$`]/.test(s.slice(open + 1, close)))) return keepRest();
-        out += " "; i = close + 1; continue;
+        if (close < 0 || (quote === '"' && /[\\$`]/.test(s.slice(open + 1, close))) || !wordEnds(close + 1)) return keepRest();
+        out += " "; i = close + 1; dropped = true; continue;
+      }
+      if (gitMessage && (EDIT_FLAG.test(word.replace(/['"]/g, "")) || /[$*?[,]|^@/.test(word))) {
+        if (dropped) return s;
+        runs = true;
       }
     }
     if (c === "'" || c === '"') {
       const close = s.indexOf(c, i + 1);
       if (close < 0 || (c === '"' && /[\\`]|\$[({'"]/.test(s.slice(i + 1, close)))) return keepRest();
+      // PowerShell makes the text after a closing quote a word of its own: 'README.md'-e hands git -e
+      if (gitMessage && !wordEnds(close + 1)) {
+        if (dropped) return s;
+        runs = true;
+      }
       out += s.slice(i, close + 1); i = close + 1; continue;
     }
     if (c === "<" && next === "<") {
@@ -150,8 +200,8 @@ export function withoutMessage(cmd) {
       QUOTED_HEREDOC.lastIndex = i;
       const h = QUOTED_HEREDOC.exec(s);
       // only one heredoc on the line, quoted, fed to git commit: the shell reads every body in turn
-      if (!h || pending || !gitCommit) return keepRest();
-      pending = { tag: h[3], dash: h[1] === "-" };
+      if (!h || pending || !gitCommit || runs) return keepRest();
+      pending = { tag: h[3], dash: h[1] === "-" }; dropped = true;
       out += h[0]; i = QUOTED_HEREDOC.lastIndex; continue;
     }
     if (c === "\\" || c === "`" || c === "#" || c === "%" || (c === "$" && /[({'"]/.test(next)) || (c === "@" && /['"]/.test(next))) return keepRest();
