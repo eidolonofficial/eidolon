@@ -74,6 +74,10 @@ function positionals(args, valued) {
   }
   return out;
 }
+// git hands the word after an option that takes a value to that option, a -- included (rebase -x --, cherry-pick -X --), and reads the
+// words after it as options again, so an option word after the first -- may be one git applies: an --onto, or a revision-walk option.
+const AFTER_DASHES = 'an option after a -- that may be the value of the option before it';
+const optionAfterDashes = args => { const end = args.indexOf('--'); return end >= 0 && args.slice(end + 1).some(a => a.startsWith('-')); };
 const NO_TARGET = /^--(?:abort|continue|skip|quit|edit-todo|show-current-patch)$/;
 // cherry-pick's and revert's own options, which git reads by their exact names; every other option word goes to the revision walk.
 const PICK_OPTION = /^(?:--(?:no-)?(?:cleanup|commit|edit|signoff|mainline|rerere-autoupdate|strategy|strategy-option|gpg-sign|ff|allow-empty|allow-empty-message|keep-redundant-commits|reference)(?:=[^]*)?|--empty(?:=[^]*)?|-[nesxr]*(?:[mXS][^]*)?)$/;
@@ -102,10 +106,8 @@ function treeTarget(op, cwd) {
     // value (-x --onto=HEAD) or be cancelled by --no-onto. The branch ends as the onto commit plus the replayed commits, so HEAD is compared
     // with each onto commit itself (an older one undoes HEAD's own protected changes), and with every positional, or the upstream when there
     // is none, which git uses when no --onto holds (an abbreviated valued option such as --exe can move which word is the upstream).
-    // git hands the word after an option that takes a value to that option, a -- included (-x --, --exe --, -s --, -C --), and reads the
-    // words after it as options again, so an option word after the first -- may be an --onto: the onto commit is then unknown.
-    const end = args.indexOf('--');
-    if (end >= 0 && args.slice(end + 1).some(a => a.startsWith('-'))) return {unresolved: 'an option after a -- that may be the value of the option before it'};
+    // The scan below stops at the first --, so an option word after it (-x -- --onto=X) leaves the onto commit unknown.
+    if (optionAfterDashes(args)) return {unresolved: AFTER_DASHES};
     const ontos = [];
     for (let k = 0; k < args.length && args[k] !== '--'; k++) { const m = /^--o(?:n(?:to?)?)?(?:=([^]*))?$/.exec(args[k]); if (m) ontos.push(m[1] ?? args[++k] ?? ''); }
     if (ontos.includes('')) return {unresolved: 'an --onto with no commit'};
@@ -117,6 +119,7 @@ function treeTarget(op, cwd) {
     // An option word that is not one of their own (--not, --all, --do-walk) goes to the revision walk, and a negated or parent-set revision
     // (^A B, B^@, B^-, B^!) makes the picks a range; the guard does not list a range's commits, so both ask.
     const end = args.indexOf('--');
+    if (optionAfterDashes(args)) return {unresolved: AFTER_DASHES}; // -X -- --not HEAD walks a range
     if (args.slice(0, end < 0 ? args.length : end).some(a => a.startsWith('-') && !PICK_OPTION.test(a))) return {unresolved: 'a revision-walk option, so a range of commits'};
     const picks = positionals(args, /^(?:-m|--mainline|-X|--strategy|--strategy-option|--cleanup)$/); // -s takes no value, -S only a glued one
     if (!picks.length) return {unresolved: '(no commit named)'};

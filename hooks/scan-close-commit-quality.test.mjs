@@ -94,6 +94,14 @@ test('item 2: a -- that may be the value of the rebase option before it does not
   c => asked(sh(r, c), /cannot be resolved here|would change protected files.*hooks\/lib\.mjs/, c));
   each(['git rebase -- side-src', 'git rebase --onto=side-src HEAD', 'git rebase --onto side-src -- HEAD', 'git rebase --continue', 'git rebase --skip', 'git merge --abort',
     'git cherry-pick --continue', 'git revert --quit'], c => silent(sh(r, c), c));
+  // cherry-pick and revert read their own options before the first -- too, so a revision-walk option after a -- that is an option's value
+  // turns the picks into a range (F52's fixture: side-two changes a hook, then src, and main has a src-only commit).
+  const p = repo(t);
+  p.branch('side-two', {'hooks/lib.mjs': '// changed\n'}, {'src/a.ts': 'export const b = 2;\n'});
+  p.commit('src only', {'src/a.ts': 'export const a = 1;\n'});
+  each(['git cherry-pick -X -- side-two --not HEAD', 'git revert --strategy-option -- side-two --not HEAD', 'git cherry-pick --strategy -- --do-walk side-two',
+    'git cherry-pick -m -- side-two --not HEAD', 'git cherry-pick --cleanup -- --branches=side-two'], c => asked(sh(p, c), UNRESOLVED, c));
+  each(['git cherry-pick side-two', 'git cherry-pick -X theirs -- side-two', 'git revert -- side-two'], c => silent(sh(p, c), c + ' (the tip commit alone changes only src)'));
 });
 
 test('item 3: reset --hard, --merge and --keep ask in every prefix git accepts', t => {

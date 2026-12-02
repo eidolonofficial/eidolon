@@ -18,7 +18,10 @@ At 81feb6f, through the wired `guard-bash.mjs` in a throwaway repository where b
    guard took the `--onto=...` word after the `--` for an upstream it could not resolve. Found in review of the first commit, the same
    mechanism with a control word: `git rebase -x --continue side-hooks`, `git rebase -s --abort --onto=side-hooks HEAD` and
    `git merge -m --abort side-hooks` passed, since any `--continue`, `--abort`, `--skip` or `--quit` made the guard skip the whole-tree
-   check, although there it is the value of the option before it and the command runs.
+   check, although there it is the value of the option before it and the command runs. Found in review of the second commit, the same
+   mechanism in cherry-pick and revert, whose own-option check also stopped at the first `--`: with F52's fixture (`side-two` changes a
+   hook, then src), `git cherry-pick -X -- side-two --not HEAD`, `git cherry-pick --strategy -- --do-walk side-two` and
+   `git revert --strategy-option -- side-two --not HEAD` passed, although git picks the whole range.
 3. `git reset --hard side-hooks`, `--keep side-hooks`, `--merge side-hooks` and their prefixes asked only that the command overwrites the
    worktree; reset was not one of the whole-tree commands, so the ask never listed the protected files the reset would change. The
    prefix half of the item (`--h`, `--ha`, `--har`, `--me`, `--mer`, `--merg`, `--k`, `--ke`, `--kee`) already asked.
@@ -37,9 +40,10 @@ At 81feb6f, through the wired `guard-bash.mjs` in a throwaway repository where b
 ## Cause
 
 The guard read these commands by lists and spellings narrower than git's and PowerShell's: the push-past-checks block named only
-send-pack; the rebase onto scan treated the first `--` as the end of the options; the whole-tree list left out reset; nothing looked
-for a brace in the subcommand word; merge's list of options that take a separate value held `-S` and `--gpg-sign`; and the PowerShell
-setter list held only the config and git-dir names, with the env: drive spelled without a separator.
+send-pack; the rebase onto scan and the cherry-pick and revert option check treated the first `--` as the end of the options, and any
+control word as one that ends the command's work, though either may be the value of the option before it; the whole-tree list left out
+reset; nothing looked for a brace in the subcommand word; merge's list of options that take a separate value held `-S` and
+`--gpg-sign`; and the PowerShell setter list held only the config and git-dir names, with the env: drive spelled without a separator.
 
 ## Fix
 
@@ -47,11 +51,11 @@ All in `hooks/commit-quality-guard.mjs`. One line per item:
 
 - Item 1, fixed: `git http-push` blocks with the send-pack message, naming the subcommand. Test `item 1: git http-push updates remote
   refs past every push check, so it blocks as send-pack does`.
-- Item 2, fixed: a rebase with an option word after its first `--` returns unresolved, which asks (fail closed: the guard does not need
-  every valued option of every git version, since only an option word after a consumed `--` can be an `--onto` the scan missed). A
-  control word skips the whole-tree check only when it is the first argument or follows a word that is no option, so one that may be an
-  option's value is judged with the rest of the command. Test `item 2: a -- that may be the value of the rebase option before it does
-  not hide an --onto after it`.
+- Item 2, fixed: a rebase, cherry-pick or revert with an option word after its first `--` returns unresolved, which asks (one helper,
+  `optionAfterDashes`; fail closed: the guard does not need every valued option of every git version, since only an option word after
+  a consumed `--` can be an `--onto` or a revision-walk option the checks missed). A control word skips the whole-tree check only when
+  it is the first argument or follows a word that is no option, so one that may be an option's value is judged with the rest of the
+  command. Test `item 2: a -- that may be the value of the rebase option before it does not hide an --onto after it`.
 - Item 3, prefix half already-fixed by 7d56eff (`opt()` matches every prefix), whole-tree half fixed: reset joins the whole-tree
   commands; with `--hard`, `--merge` or `--keep` by any prefix (one helper, `RESETS_TREE`, now serves the discard ask too) HEAD is
   compared with each commit named, and a commit that changes a protected file asks with the file list. Tests `item 3: reset --hard,
@@ -81,7 +85,10 @@ Seen while closing these items and left open, since no item covers them (each co
 `-`, so the `@{-1}` mapping in `treeTarget` never runs and rebase is compared with the upstream instead; `git push {-f,origin} main`
 passes, since a brace group in an argument hides the force flag from the parsed words, which no longer show the quotes that decide
 whether bash expands it; and `{git,checkout,side-hooks}` passes, since the parser does not see git inside a brace word. The remote
-helpers (`git remote-https` and the like), which take push commands on stdin, were not checked.
+helpers (`git remote-https` and the like), which take push commands on stdin, were not checked. `hooks/README.md` was not edited and
+now describes less than the code: row 5 (line 108) lacks the http-push block, reset among the compared commands, the brace ask and
+the new setter names; `commit_quality` (lines 180 to 184) lacks the brace ask; `git_config` (lines 229 to 231) lacks the new names; and
+`tree_commands` (line 458) still says only that reset without `--hard` is not compared.
 
 ## Verification
 
@@ -90,7 +97,9 @@ pass 2, fail 6; items 1, 2, 3 (whole tree), 4, 5 and 7 failed at their first exp
 A per-command probe of both guards confirmed every listed exploit was silent before (item 3 asked with the discard reason only) and
 blocks or asks now, and that the controls stay silent. The control-word cases of item 2 and the `$env:` read controls of item 7 were
 added after the first commit, 507824b; against that commit's guard the test file gave tests 8, pass 6, fail 2 (items 2 and 7, at
-`git rebase -x --continue side-hooks` and at the `New-Item` read). Against the fixed guard: tests 8, pass 8, fail 0. The full suite,
+`git rebase -x --continue side-hooks` and at the `New-Item` read). The cherry-pick and revert cases of item 2 were added after the
+second commit, e5e0754; against its guard: tests 8, pass 7, fail 1 (item 2, at `git cherry-pick -X -- side-two --not HEAD`). Against
+the base guard the final test file gives tests 8, pass 2, fail 6, and against the fixed guard tests 8, pass 8, fail 0. The full suite,
 `node --test "hooks/*.test.mjs" "scripts/*.test.mjs"`, gave tests 625, pass 625, fail 0, skipped 0, and selfcheck, audit,
 hooks-readme-check, persona-lint and `emit-agents --check` printed PASS. Not checked: a live Claude Code session, PowerShell on Linux
 or macOS, and real git runs of the exploit commands (the tests never execute what the guard judges; git's handling of a `--` after an
@@ -100,6 +109,7 @@ option that takes a value follows `get_arg` in parse-options.c, and the earlier 
 ## What would catch it earlier
 
 A table of every git subcommand that updates refs on another repository (push, send-pack, http-push, the remote helpers) checked
-against the block list. For each guarded subcommand, a generated case per option that takes a value, followed by `--` and then the
-option the guard looks for. And a rule that every list of options that take a separate value is checked against git's own usage text
+against the block list. For each guarded subcommand, a generated case per option that takes a value, followed by `--` or a control
+word and then the option or commit the guard looks for. And a rule that every list of options that take a separate value is checked
+against git's own usage text
 (`git merge -h` prints `--[no-]gpg-sign[=<key-id>]`, an optional value that only a glued `=` can give).
