@@ -97,26 +97,26 @@ function backtickBody(source, at, quoted) {
 }
 // A redirection operator with no target glued to it: its target is the next word.
 const BARE_REDIRECT = /^(?:\d*|&|\{\w+\}|\*)(?:<>|>>|>\||>&|<&|<<<|>|<)$/;
-// The builtins whose name[ ] operands bash reads as array subscripts, as it does for an assignment in command position.
-const DECLARE = /^(?:declare|typeset|local|export|readonly)$/;
+// The words after which bash reads name[ ] as an array subscript: assignments and the reserved words that start a command.
+const BEFORE_SUBSCRIPT = /^(?:[A-Za-z_]\w*(?:\[.*\])?\+?=.*|then|do|else|elif|if|while|until|!|\{|time)$/s;
 // Each command is {words, opaque, piped}. Subshell parentheses end the surrounding command and start a new one. A $( ), a
 // backtick, a <( ) or >( ), an extglob @( ) and a PowerShell ( ) expression stay in the word they appear in: their bodies are
-// read as commands of their own, placed before the command that holds the word (the shell runs them first), and the word keeps
-// their text with a $ in it, so the judges treat it as a variable they cannot place (a <( ) or >( ) becomes the /dev/fd path
-// bash passes). Subshells and substitutions leave a
-// {words: [], marker: 'open' | 'close'} pair around the commands inside them, so a caller can scope a `cd` to the subshell it
-// ran in. In PowerShell a command that follows the call operator & carries call: true. Redirections move to the end of their
-// command's words, so neither an operator nor its target is read as the verb or as an operand.
-export function shellCommands(source, language = 'bash') {
+// read as commands of their own, placed before the command that holds the word (before its whole pipeline, as the shell expands
+// them first), and the word keeps their text with a $ in it, so the judges treat it as a variable they cannot place (a <( ) or
+// >( ) becomes the /dev/fd path bash passes). Subshells and substitutions leave a {words: [], marker: 'open' | 'close'} pair
+// around the commands inside them, so a caller can scope a `cd` to the subshell it ran in. In PowerShell a command that follows
+// the call operator & carries call: true. Redirections move to the end of their command's words, so neither an operator nor
+// its target is read as the verb or as an operand. `nested` marks a backtick body, which is read on its own.
+export function shellCommands(source, language = 'bash', nested = false) {
   if (typeof source !== 'string' || source.length > 1048576) throw new ShellParseError('Invalid shell command');
   const ps = language === 'powershell';
   const commands = [], heredocs = [], frames = [];
   // `kept` is each word with the backslashes bash drops put back (`drops` marks where in `token`); `redirs` holds [word, kept] pairs.
   let words = [], kept = [], redirs = [], token = '', drops = [], active = false, quote = '', opaque = false, pipeIn = false, callOp = false;
   // redir: the word began with a redirection operator; operator: the last character read was an unquoted < or >; target: the next
-  // word is a redirection's target; literal: the word holds a quoted or escaped character; caseDepth: case statements open here,
-  // whose pattern) closes nothing; paren: the index of the last ( that opened something, to tell (( and $(( from a subshell.
-  let redir = false, operator = false, target = false, literal = false, caseDepth = 0, paren = -1;
+  // word is a redirection's target; literal: the word holds a quoted or escaped character; paren: the index of the last ( that
+  // opened something, to tell (( and $(( from a subshell; pipeStart: where in `commands` the current pipeline began.
+  let redir = false, operator = false, target = false, literal = false, paren = -1, pipeStart = 0;
   const top = () => frames[frames.length - 1];
   const arith = () => !!top()?.arith;
   const append = (text, quoted = false) => {token += text; active = true; operator = false; if (quoted) literal = true;};
@@ -125,20 +125,34 @@ export function shellCommands(source, language = 'bash') {
       const k = drops.reduceRight((s, p) => s.slice(0, p) + '\\' + s.slice(p), token);
       if (redir || target) {redirs.push([token, k]); target = redir && BARE_REDIRECT.test(token);}
       else {
-        if (!ps && !literal && /^(?:case|esac)$/.test(token) && executable(words) === words.length) caseDepth = Math.max(0, caseDepth + (token === 'case' ? 1 : -1));
+        // ponytail: a case statement inside a substitution or a subshell is refused, not followed: its pattern) would have to be
+        // told from the ) that closes them. Upgrade path: a case state machine.
+        if (!ps && !literal && token === 'case' && (nested || frames.length)) throw new ShellParseError('A case statement inside a substitution or a subshell');
         words.push(token); kept.push(k);
       }
     }
     token = ''; drops = []; active = false; redir = false; operator = false; literal = false;
   };
+  // Move commands[from..] to `to`, the start of the pipeline the current command belongs to, so a producer stays next to the
+  // command it feeds. A pending heredoc keeps the command it belongs to.
+  const hoist = (from, to) => {
+    if (to >= from) return;
+    const block = commands.splice(from);
+    commands.splice(to, 0, ...block);
+    for (const h of heredocs) if (h.owner >= from) h.owner -= from - to; else if (h.owner >= to) h.owner += block.length;
+  };
   const end = () => {
     word();
     const all = [...words, ...redirs.map(r => r[0])];
     if (all.length) {
+      if (!pipeIn) pipeStart = commands.length;
       const keptAll = [...kept, ...redirs.map(r => r[1])];
       // bash drops these backslashes, but a cmd /c path was always judged with them kept: that reading is judged too, in its own scope
-      if (keptAll.some((x, n) => x !== all[n]) && words.some((x, n) => exeName(x) === 'cmd' && executable(words.slice(0, n)) === n))
+      if (keptAll.some((x, n) => x !== all[n]) && words.some((x, n) => exeName(x) === 'cmd' && executable(words.slice(0, n)) === n)) {
+        const from = commands.length;
         commands.push({words: [], marker: 'open'}, {words: keptAll, opaque, piped: pipeIn}, {words: [], marker: 'close'});
+        if (pipeIn) hoist(from, pipeStart);
+      }
       for (const h of heredocs) if (h.owner === -1) h.owner = commands.length;
       commands.push({words: all, opaque, piped: pipeIn, ...callOp && {call: true}}); pipeIn = false; callOp = false;
     }
@@ -150,23 +164,25 @@ export function shellCommands(source, language = 'bash') {
   const open = (at, prefix, text) => {
     const owned = heredocs.filter(h => h.owner === -1);
     owned.forEach(h => {h.owner = -2;});
-    frames.push({kind: 'sub', at, prefix, text, owned, words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, redir, target, literal, caseDepth});
+    frames.push({kind: 'sub', at, prefix, text, owned, start: commands.length, words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, redir, target, literal, pipeStart});
     commands.push({words: [], marker: 'open'});
     words = []; kept = []; redirs = []; token = ''; drops = []; active = false; quote = ''; opaque = false; pipeIn = false; callOp = false;
-    redir = false; operator = false; target = false; literal = false; caseDepth = 0;
+    redir = false; operator = false; target = false; literal = false; pipeStart = commands.length;
   };
   const close = at => {
     end();
     const f = frames.pop();
     commands.push({words: [], marker: 'close'});
     f.owned.forEach(h => {h.owner = -1;});
-    ({words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, redir, target, literal, caseDepth} = f);
+    ({words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, redir, target, literal, pipeStart} = f);
+    if (pipeIn) hoist(f.start, pipeStart);
     append(f.text ?? f.prefix + source.slice(f.at, at + 1), !!quote); opaque = true;
   };
   // A backtick body is read whole (bash finds its end first) and parsed on its own.
   const tick = at => {
-    const [body, last] = backtickBody(source, at, quote === '"');
-    commands.push({words: [], marker: 'open'}, ...shellCommands(body, 'bash'), {words: [], marker: 'close'});
+    const [body, last] = backtickBody(source, at, quote === '"'), from = commands.length;
+    commands.push({words: [], marker: 'open'}, ...shellCommands(body, 'bash', true), {words: [], marker: 'close'});
+    if (pipeIn) hoist(from, pipeStart);
     append('$' + source.slice(at, last + 1), !!quote); opaque = true;
     return last;
   };
@@ -216,10 +232,6 @@ export function shellCommands(source, language = 'bash') {
       if (next === undefined) {append(c, true); continue;}
       const [text, last] = psEscape(source, i); append(text, true); i = last; continue;
     }
-    // The & of 2>&1, >&2 and <&3 and the | of >| belong to their operator, and &> and &>> start one.
-    if (c === '&' && operator) {append(c); continue;}
-    if (c === '|' && !ps && operator && token.endsWith('>')) {append(c); continue;}
-    if (c === '&' && !ps && next === '>') {word(); append(c); continue;}
     if (!ps && c === '$' && next === "'") {const [text, close] = ansiC(source, i + 1); append(text, true); i = close; continue;}
     if (c === '$' && next === '(') {
       // A PowerShell call operator whose target is a $( ) subexpression runs whatever the subexpression returns.
@@ -227,20 +239,23 @@ export function shellCommands(source, language = 'bash') {
       open(i, ''); paren = i + 1; i++; continue;
     }
     if (!ps && c === '`') {i = tick(i); continue;}
-    // Inside ${ }, $[ ] and an assignment's name[ ] subscript bash reads arithmetic and words, so a << there is a shift and a #
-    // is no comment.
+    // ${ }, $[ ] and the name[ ] subscript of an assignment are read the way bash reads them: as one word, with arithmetic
+    // and patterns inside, so a << there is a shift, a # no comment, and a blank, ;, & or parenthesis a character. ${ ends at
+    // the first }, while [ ] nest. Only quotes, escapes and nested expansions keep their meaning; bash refuses an unclosed one.
     if (!ps && c === '$' && (next === '{' || next === '[')) {append(c + next); frames.push({kind: next === '{' ? '}' : ']', arith: true, depth: 1}); i++; continue;}
-    if (!ps && c === '[' && !literal && /^[A-Za-z_]\w*$/.test(token) && (executable(words) === words.length || DECLARE.test(words[executable(words)] ?? ''))) {
+    if (!ps && c === '[' && !literal && /^[A-Za-z_]\w*$/.test(token) && words.every(w => BEFORE_SUBSCRIPT.test(w))) {
       append(c); frames.push({kind: ']', arith: true, depth: 1}); continue;
     }
-    const f = top(), inner = f?.kind === '}' || f?.kind === ']';
-    if (inner && (c === f.kind || c === (f.kind === '}' ? '{' : '['))) {
-      if (c !== f.kind) f.depth++;
-      else if (--f.depth === 0) frames.pop();
-      append(c); continue;
+    const f = top();
+    if (f?.kind === '}' || f?.kind === ']') {
+      if (f.kind === ']' && c === '[') f.depth++;
+      else if (c === f.kind && --f.depth === 0) frames.pop();
+      append(c); opaque = true; continue;
     }
-    // A parenthesis inside them is a character: it opens no subshell and closes none (bash refuses an unclosed one anyway).
-    if (!ps && inner && (c === '(' || c === ')')) {append(c); continue;}
+    // The & of 2>&1, >&2 and <&3 and the | of >| belong to their operator, and &> and &>> start one.
+    if (c === '&' && operator) {append(c); continue;}
+    if (c === '|' && !ps && operator && token.endsWith('>')) {append(c); continue;}
+    if (c === '&' && !ps && next === '>') {word(); append(c); continue;}
     if (!ps && c === '(') {
       // <( ), >( ) and an extglob @( ) are words: the command around them goes on, as for $( ). A process substitution is the
       // pipe bash names /dev/fd/N; an extglob keeps only the literal prefix before its @, so the judges cannot place it.
@@ -250,12 +265,10 @@ export function shellCommands(source, language = 'bash') {
       }
       // (( and $(( are arithmetic, and so is a ( inside them.
       const math = paren === i - 1 || arith();
-      mark('open'); frames.push({kind: 'paren', arith: math, caseDepth}); caseDepth = 0; paren = i; continue;
+      mark('open'); frames.push({kind: 'paren', arith: math}); paren = i; continue;
     }
     if (!ps && c === ')') {
-      word();
-      if (caseDepth > 0) {end(); continue;} // the end of a case pattern: the arm's first command starts next
-      if (f?.kind === 'paren') {mark('close'); caseDepth = frames.pop().caseDepth; continue;}
+      if (f?.kind === 'paren') {mark('close'); frames.pop(); continue;}
       if (f?.kind === 'sub') {close(i); continue;}
       mark('close'); continue;
     }

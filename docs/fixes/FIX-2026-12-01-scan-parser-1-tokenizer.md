@@ -58,8 +58,10 @@ and carries the finding id in its name.
   frame stack sets the surrounding word and command aside while the body is read as commands of its own; the body
   commands come first, in an open and close marker pair, and the word resumes with the substitution's text in it.
   That text carries a `$`, so the judges treat the operand as a variable they cannot place (a mutation of it asks).
-  A process substitution becomes the `/dev/fd/63` path bash passes. A case pattern's `)` inside a substitution
-  closes nothing, as in bash. An unterminated substitution raises `ShellParseError`, which asks.
+  A process substitution becomes the `/dev/fd/63` path bash passes. When the word is in a command that a pipe
+  feeds, the body moves before the whole pipeline, so `ls docs | xargs rm -r$(true)` still hands `docs` to the
+  xargs command. The word `case` inside a substitution or a subshell raises `ShellParseError` (an ask): a case
+  pattern's `)` cannot be told there from the `)` that closes them. So does an unterminated substitution.
 - F2 (test F2): the same frames open inside double quotes, so a quoted substitution's body is parsed and judged.
   A backtick body is read whole with the backslashes bash removes first, then parsed on its own.
 - F3 (test F3): the comment branch stops before the newline, so the newline is processed and the pending heredocs
@@ -82,9 +84,13 @@ and carries the finding id in its name.
 - F25 (test F25): the `&` of `>&` and `<&` stays in its operator, `&>` and `&>>` start one, and the `|` of `>|`
   stays only after an unquoted `>`. Redirections and their targets move to the end of the command's words, so
   `git 2>&1 commit` reads `commit` as the subcommand. A quoted `">x"` is not a redirection.
-- F26 (test F26): `$((`, `((`, `$[`, `${` and an assignment's `name[` (in command position or after `declare`,
-  `typeset`, `local`, `export` or `readonly`) open an arithmetic frame in which `<<` is a shift and `#` is no
-  comment. A parenthesis inside `${ }` or `$[ ]` is a character, so it no longer ends an enclosing subshell's scope.
+- F26 (test F26): `$((` and `((` open an arithmetic frame in which `<<` is a shift and `#` is no comment.
+  `${ }`, `$[ ]` and the `name[ ]` subscript of an assignment (only where every earlier word is an assignment or a
+  reserved word, not after `env`, `sudo` or `declare`) are read as bash reads them: one word, ended by the first `}`
+  for `${` and by the matching `]` for brackets, inside which a blank, `;`, `&`, `<<`, `#` or parenthesis is a
+  character; quotes, escapes and nested expansions keep their meaning. Bash refuses an unclosed one. These rules
+  were checked against Git Bash (`${x//{/}` ends at the first `}`, `$[a[1]+2]` nests, `declare a[1<<2]=3` and
+  `env a[1<<2]` are heredocs).
 - F29 (test F29): bash mode drops an unquoted backslash before any character in every word. The parser used to
   keep those backslashes in arguments, and `cmd /c copy src\a.ts .claude\settings.local.json` blocked only
   because of that; for a `cmd` command that reading is still judged, as a scoped duplicate before the bash
@@ -96,9 +102,12 @@ and carries the finding id in its name.
 - F59 (test F59): `bodyOf` skips the options bash and sh accept after `-c` (`-x`, `+e`, `-o VALUE`, `--`, `-`)
   and takes the first other word as the command string.
 
-No existing test was changed. Deliberate verdict changes: `cd $(git rev-parse --show-toplevel) && rm -rf docs`
-now asks instead of blocking, as the quoted form already did (the `cd` target is unknown, so `docs` after it
-cannot be placed); `eval "$(ssh-agent -s)"`, `bash -c "echo $HOME"` and a PowerShell `cmd /c "echo 50%"` now ask.
+No existing test was changed. Deliberate verdict changes, all from block to ask or from silent to ask:
+`cd $(git rev-parse --show-toplevel) && rm -rf docs` asks, as the quoted form already did (the `cd` target is
+unknown, so `docs` after it cannot be placed); `rm -rf docs$(true)` asks (the operand is no longer split at the
+`$(`); a `case` inside a substitution or a subshell asks, for example `(cd /tmp; case x in esac); rm -rf docs`,
+which blocked before; and `eval "$(ssh-agent -s)"`, `bash -c "echo $HOME"` and a PowerShell `cmd /c "echo 50%"`
+now ask.
 
 Parts of the recommendations that belong to other files are not done here: sending a path-shaped or unmodeled
 verb through the unmodeled-verb net (F1) and treating a parent of a protected location as protected in that net
@@ -116,9 +125,11 @@ name nets (F2) is in `runtime-integrity-guard.mjs`. Each finding's exploit is cl
   (326 before, plus the 15 new tests).
 - `selfcheck`, `eidolon-audit`, `hooks-readme-check` and `persona-lint` print PASS. `emit-agents --check` could not
   run: this branch's base commit (71cd118) has no `scripts/emit-agents.mjs` and no `agents/` directory.
-- A probe of 48 everyday and edge commands through the wired hook (heredoc commit messages, `2>&1 | tee`,
-  `<( )` with `diff`, `case` in a substitution, PowerShell `$( )` in strings) gave the verdicts above and no
-  other change against the original tokenizer.
+- A differential run of 170 commands (the exploits above, everyday commands such as heredoc commit messages,
+  `2>&1 | tee`, `<( )` with `diff`, `for f in $(ls src)` and PowerShell `$( )` in strings, and adversarial ones
+  aimed at the new frames) through the wired hook, once with the original `shell-operation.mjs` and once with the
+  fixed one: 68 verdicts changed, none of them to a silent allow. The changes that are not from silent to a gate
+  are the six from block to ask listed under Fix.
 
 Open, found while testing and not part of these findings (the verdict is the same before and after this fix):
 `$(echo rm) -rf docs` and `$X -rf docs` (a command word the parser cannot resolve); PowerShell

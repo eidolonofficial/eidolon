@@ -66,11 +66,15 @@ test('F1 an unquoted $( ) or backtick stays inside its word, so the operands aft
   gated(sh(root, `cp <(cat .eidolon/scratch/evil.mjs) ${HOOK}`), 'cp from a process substitution onto a hook');
   blocked(sh(root, 'rm -rf <(true) docs'), 'DELETION GUARD', 'rm past a process substitution');
   asked(sh(root, 'shopt -s extglob\nrm -rf @(docs)'), 'RUNTIME INTEGRITY GUARD', 'an extglob operand');
-  // A case pattern's ) inside a substitution closes nothing, as in bash; the arm after it is a command.
-  blocked(sh(root, 'x=$(case a in a) rm -rf docs;; esac)'), 'DELETION GUARD', 'a case arm inside a substitution');
-  blocked(sh(root, 'echo $(case a in a) echo hi;; esac) && rm -rf docs'), 'DELETION GUARD', 'the substitution ends where bash ends it');
+  // A substitution in an xargs command does not come between the producer and the command it feeds.
+  each(['ls docs | xargs rm -r$(true)', 'ls docs | xargs rm -r`true`', 'ls docs | xargs rm -r"$(true)"'], c => blocked(sh(root, c), 'DELETION GUARD', c));
+  // A case pattern's ) cannot be told from the ) that closes a substitution or a subshell, so the word case there asks, wherever
+  // bash might read it as the reserved word.
+  each(['x=$(case a in a) rm -rf docs;; esac)', 'echo $(case a in a) echo hi;; esac) && rm -rf docs', '(cd /tmp; case x in esac); rm -rf docs',
+    '(cd docs; case x in x) ;; esac; rm decisions/x.md)', 'echo `case a in a) rm -rf docs;; esac`', '(cd /tmp; x=1 case); rm -rf docs'],
+  c => asked(sh(root, c), 'could not parse this command', c));
   each(['echo $(date) > src/build.txt', 'd=$(mktemp -d)', 'echo $(git rev-parse HEAD)', 'x=$(cd docs && pwd); rm decisions/x.md', 'diff <(sort src/a.ts) <(sort src/a.ts)',
-    'echo $(case a in a) echo hi;; esac)', "echo \"$(echo 'a)b')\"", 'exec > >(tee -a src/build.log) 2>&1'], c => silent(sh(root, c), c));
+    "echo \"$(echo 'a)b')\"", 'exec > >(tee -a src/build.log) 2>&1', 'case $x in a) echo hi;; esac'], c => silent(sh(root, c), c));
   asked(sh(root, 'echo $(oops'), 'could not parse this command', 'an unterminated substitution asks');
 });
 
@@ -164,9 +168,12 @@ test('F26 an arithmetic << is a shift, not a heredoc opener', t => {
   const root = repo(t);
   blocked(sh(root, 'echo $((1<<2))\ngit commit --no-verify -m x'), 'COMMIT QUALITY GUARD', '$(( )) shift then a hook-skipping commit');
   each(['echo $((1<<2))\nrm -r docs', '((x=1<<2))\nrm -r docs', 'echo $[1<<2]\nrm -r docs', 'echo ${a[1<<2]}\nrm -r docs\n2]}', 'a[1<<2]=3\nrm -r docs\n2]=3',
-    'echo "$((1<<2))"\nrm -r docs', 'echo $(( (1<<2) ))\nrm -r docs', 'echo ${#x}; rm -r docs', 'declare -a a[1<<2]=3\nrm -r docs\n2]=3',
-    // a [ that opens no subscript (an argument) changes nothing: the subshell after it is still a command
-    'echo a[; (rm -r docs)',
+    'echo "$((1<<2))"\nrm -r docs', 'echo $(( (1<<2) ))\nrm -r docs', 'echo ${#x}; rm -r docs', 'x[1]=2 y[2<<1]=3\nrm -r docs\n1]=3',
+    'echo ${x:-a;1<<2}\nrm -r docs\n2}',
+    // a [ that opens no subscript (an argument, or after env, sudo or timeout) changes nothing: the subshell after it is a command
+    'echo a[; (rm -r docs)', 'env a[; (rm -rf docs)', 'sudo a[; (rm -rf docs)', 'timeout 5 a[; (rm -rf docs)',
+    // ${ ends at the first }, so what follows it is read as commands again
+    'echo ${x//{/}; (rm -rf docs)',
     // a ) inside ${ } is a character: it does not end the subshell, so the cd into docs still applies to the rm
     '(cd docs; echo ${x:-)}; rm decisions/x.md)'], c => blocked(sh(root, c), 'DELETION GUARD', c));
   each(['echo $((1<<2))', 'x=$((16#ff)); echo $x', "cat <<'EOF' > src/x.txt\n$((1<<2))\nEOF"], c => silent(sh(root, c), c));
