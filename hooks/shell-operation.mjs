@@ -98,8 +98,21 @@ function backtickBody(source, at, quoted) {
 }
 // A redirection operator with no target glued to it: its target is the next word.
 const BARE_REDIRECT = /^(?:\d*|&|\{\w+\}|\*)(?:<>|>>|>\||>&|<&|<<<|>|<)$/;
-// The words after which bash reads name[ ] as an array subscript: assignments and the reserved words that start a command.
-const BEFORE_SUBSCRIPT = /^(?:[A-Za-z_]\w*(?:\[.*\])?\+?=.*|then|do|else|elif|if|while|until|!|\{|time)$/s;
+// Where bash reads name[ ] as an array subscript: where an assignment may stand. `lead` is what the words read so far allow: 'start' where
+// a command may begin (a reserved word or an assignment may come next), 'time' right after time (whose -p and -- may come next), 'timeopt'
+// after time -p (whose -- may come next), 'coproc' after coproc (the word after it, a name, leaves a command able to begin), 'assign' after
+// an assignment (only assignments may come next), and '' after any other word. A reserved word counts only unquoted and only before any
+// assignment; an assignment only when its name and = are unquoted (its value may be quoted). `quotedAt` is the index of the word's first
+// quoted or escaped character, or -1.
+function nextLead(lead, w, quotedAt) {
+  const plain = quotedAt < 0, m = lead ? /^[A-Za-z_]\w*(?:\[.*\])?\+?=/s.exec(w) : null;
+  if (m && (plain || m[0].length <= quotedAt)) return 'assign';
+  if (lead === 'coproc') return 'start';
+  if (!plain || !lead || lead === 'assign') return '';
+  if (w === 'time' || w === 'coproc') return w;
+  if (lead === 'time' && w === '-p') return 'timeopt';
+  return (KEYWORD.test(w) && w !== 'time') || (/^time(?:opt)?$/.test(lead) && w === '--') ? 'start' : '';
+}
 // Each command is {words, opaque, piped}. Subshell parentheses end the surrounding command and start a new one. A $( ), a
 // backtick, a <( ) or >( ), an extglob @( ) and a PowerShell ( ) expression stay in the word they appear in: their bodies are
 // read as commands of their own, placed before the command that holds the word (before its whole pipeline, as the shell expands
@@ -120,9 +133,17 @@ export function shellCommands(source, language = 'bash', nested = false) {
   // word is a redirection's target; literal: the word holds a quoted or escaped character; paren: the index of the last ( that
   // opened something, to tell (( and $(( from a subshell; pipeStart: where in `commands` the current pipeline began.
   let redir = false, operator = false, target = false, literal = false, paren = -1, pipeStart = 0;
+  // quotedAt: where in `token` its first quoted or escaped character stands outside a ${ } or a subscript (-1 for none); lead: see nextLead.
+  let quotedAt = -1, lead = 'start';
   const top = () => frames[frames.length - 1];
   const arith = () => !!top()?.arith;
-  const append = (text, quoted = false) => {token += text; active = true; operator = false; if (quoted) literal = true;};
+  const append = (text, quoted = false) => {
+    if (quoted && quotedAt < 0 && top()?.kind !== '}' && top()?.kind !== ']') quotedAt = token.length;
+    token += text; active = true; operator = false; if (quoted) literal = true;
+  };
+  // Whether a command read now runs inside a ( ) subshell that a pipe feeds: it reads that pipe though no | stands before it.
+  // shortcut: a $( ) body is not followed, though it reads its command's input too; upgrade when a guard must judge one a pipe feeds.
+  const fedNow = () => {for (let k = frames.length - 1; k >= 0; k--) if (frames[k].kind === 'paren' || frames[k].kind === 'sub') return !!frames[k].fed; return false;};
   const word = () => {
     if (active) {
       const k = drops.reduceRight((s, p) => s.slice(0, p) + '\\' + s.slice(p), token);
@@ -131,10 +152,10 @@ export function shellCommands(source, language = 'bash', nested = false) {
         // ponytail: a case statement inside a substitution or a subshell is refused, not followed: its pattern) would have to be
         // told from the ) that closes them. Upgrade path: a case state machine.
         if (!ps && !literal && token === 'case' && (nested || frames.length)) throw new ShellParseError('A case statement inside a substitution or a subshell');
-        words.push(token); kept.push(k);
+        words.push(token); kept.push(k); lead = nextLead(lead, token, quotedAt);
       }
     }
-    token = ''; drops = []; active = false; redir = false; operator = false; literal = false;
+    token = ''; drops = []; active = false; redir = false; operator = false; literal = false; quotedAt = -1;
   };
   // Move commands[from..] to `to`, the start of the pipeline the current command belongs to, so a producer stays next to the
   // command it feeds. A pending heredoc keeps the command it belongs to.
@@ -149,17 +170,20 @@ export function shellCommands(source, language = 'bash', nested = false) {
     const all = [...words, ...redirs.map(r => r[0])];
     if (all.length) {
       if (!pipeIn) pipeStart = commands.length;
+      // A command inside a subshell that a pipe feeds reads that pipe (piped), though it runs in the subshell's shell, not in a pipeline
+      // process of its own (fed), so a cd there still moves the subshell.
+      const fed = !pipeIn && fedNow(), pipe = {piped: pipeIn || fed, ...fed && {fed: true}};
       const keptAll = [...kept, ...redirs.map(r => r[1])];
       // bash drops these backslashes, but a cmd /c path was always judged with them kept: that reading is judged too, in its own scope
       if (keptAll.some((x, n) => x !== all[n]) && words.some((x, n) => exeName(x) === 'cmd' && executable(words.slice(0, n)) === n)) {
         const from = commands.length;
-        commands.push({words: [], marker: 'open'}, {words: keptAll, opaque, piped: pipeIn}, {words: [], marker: 'close'});
+        commands.push({words: [], marker: 'open'}, {words: keptAll, opaque, ...pipe}, {words: [], marker: 'close'});
         if (pipeIn) hoist(from, pipeStart);
       }
       for (const h of heredocs) if (h.owner === -1) h.owner = commands.length;
-      commands.push({words: all, opaque, piped: pipeIn, ...callOp && {call: true}, ...andIf && {and: true}}); pipeIn = false; callOp = false; andIf = false;
+      commands.push({words: all, opaque, ...pipe, ...callOp && {call: true}, ...andIf && {and: true}}); pipeIn = false; callOp = false; andIf = false;
     }
-    words = []; kept = []; redirs = []; target = false; opaque = false;
+    words = []; kept = []; redirs = []; target = false; opaque = false; lead = 'start';
   };
   const mark = marker => {end(); commands.push({words: [], marker});};
   // A substitution's body: the word and the command around it are set aside, with the heredocs they opened, until `close`, which
@@ -167,17 +191,17 @@ export function shellCommands(source, language = 'bash', nested = false) {
   const open = (at, prefix, text) => {
     const owned = heredocs.filter(h => h.owner === -1);
     owned.forEach(h => {h.owner = -2;});
-    frames.push({kind: 'sub', at, prefix, text, owned, start: commands.length, words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, andIf, redir, target, literal, pipeStart});
+    frames.push({kind: 'sub', at, prefix, text, owned, start: commands.length, words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, andIf, redir, target, literal, pipeStart, quotedAt, lead});
     commands.push({words: [], marker: 'open'});
     words = []; kept = []; redirs = []; token = ''; drops = []; active = false; quote = ''; opaque = false; pipeIn = false; callOp = false; andIf = false;
-    redir = false; operator = false; target = false; literal = false; pipeStart = commands.length;
+    redir = false; operator = false; target = false; literal = false; pipeStart = commands.length; quotedAt = -1; lead = 'start';
   };
   const close = at => {
     end();
     const f = frames.pop();
     commands.push({words: [], marker: 'close'});
     f.owned.forEach(h => {h.owner = -1;});
-    ({words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, andIf, redir, target, literal, pipeStart} = f);
+    ({words, kept, redirs, token, drops, active, quote, opaque, pipeIn, callOp, andIf, redir, target, literal, pipeStart, quotedAt, lead} = f);
     if (pipeIn) hoist(f.start, pipeStart);
     append(f.text ?? f.prefix + source.slice(f.at, at + 1), !!quote); opaque = true;
   };
@@ -246,7 +270,7 @@ export function shellCommands(source, language = 'bash', nested = false) {
     // and patterns inside, so a << there is a shift, a # no comment, and a blank, ;, & or parenthesis a character. ${ ends at
     // the first }, while [ ] nest. Only quotes, escapes and nested expansions keep their meaning; bash refuses an unclosed one.
     if (!ps && c === '$' && (next === '{' || next === '[')) {append(c + next); frames.push({kind: next === '{' ? '}' : ']', arith: true, depth: 1}); i++; continue;}
-    if (!ps && c === '[' && !literal && /^[A-Za-z_]\w*$/.test(token) && words.every(w => BEFORE_SUBSCRIPT.test(w))) {
+    if (!ps && c === '[' && !literal && /^[A-Za-z_]\w*$/.test(token) && lead) {
       append(c); frames.push({kind: ']', arith: true, depth: 1}); continue;
     }
     const f = top();
@@ -268,23 +292,29 @@ export function shellCommands(source, language = 'bash', nested = false) {
       }
       // (( and $(( are arithmetic, and so is a ( inside them.
       const math = paren === i - 1 || arith();
-      mark('open'); frames.push({kind: 'paren', arith: math}); paren = i; continue;
+      // A subshell is one command of the pipeline it stands in: its commands start pipelines of their own inside it, and each reads the
+      // pipe that feeds it (`fed`). When it closes, the pipeline it stands in is the current one again, so a substitution in a command it
+      // feeds moves before the subshell, not into it: to the start of that pipeline, or to the subshell's own open marker.
+      mark('open'); frames.push({kind: 'paren', arith: math, fed: pipeIn || fedNow(), pipeStart: pipeIn ? pipeStart : commands.length - 1});
+      pipeIn = false; pipeStart = commands.length; paren = i; continue;
     }
     if (!ps && c === ')') {
-      if (f?.kind === 'paren') {mark('close'); frames.pop(); continue;}
+      if (f?.kind === 'paren') {mark('close'); frames.pop(); pipeStart = f.pipeStart; pipeIn = false; continue;}
       if (f?.kind === 'sub') {close(i); continue;}
       mark('close'); continue;
     }
     if (ps && c === '(') {
-      // A method call ($x.Trim(), [IO.File]::Delete()) keeps its parentheses in the word; any other ( ) or @( ) is an expression
-      // argument of its own, which PowerShell evaluates.
-      if (active && token !== '@' && /^[$\[]/.test(token)) {append(c); frames.push({kind: 'method'}); continue;}
+      // Only the parenthesis of a method call joins its word: the one right after a member name ($x.Trim(), [IO.File]::Delete(),
+      // $(...).Foo()). Any other ( ) or @( ) is an expression argument of its own, which PowerShell evaluates and the parser reads as
+      // commands: a cast's ([void](...)), an index's ($a[(...)]), and one among a method's arguments ($x.Foo((...)), $x.Foo(1,(...))).
+      // A method call is a value PowerShell computes, so its command is opaque, as one holding $( ) is.
+      if (active && /^[$\[]/.test(token) && /(?:\.|::)[A-Za-z_]\w*$/.test(token)) {append(c); frames.push({kind: 'method'}); opaque = true; continue;}
       if (token === '@' && !literal) {token = ''; active = false;} // @( ) is an expression like ( ), not a literal @
       if (active) word();
       if (callOp && !words.length && !active) commands.push({words: [], marker: 'call'});
       open(i, '$'); continue;
     }
-    if (ps && c === ')' && f?.kind === 'method') {frames.pop(); append(c); continue;}
+    if (ps && c === ')' && f?.kind === 'method') {frames.pop(); append(c); opaque = true; continue;}
     if (ps && c === ')' && f?.kind === 'sub') {close(i); continue;}
     if (/[;|&\n]/.test(c)) {
       const before = commands.length, doubled = (c === '&' || c === '|') && (next === c || source[i - 1] === c);
@@ -323,6 +353,8 @@ export function shellCommands(source, language = 'bash', nested = false) {
   }
   if (quote) throw new ShellParseError('Unterminated shell quote');
   if (frames.some(f => f.kind === 'sub')) throw new ShellParseError('Unterminated command substitution');
+  // bash refuses an unclosed ${ or subscript; reading the rest of the line as one word would hide the commands in it.
+  if (frames.some(f => f.kind === '}' || f.kind === ']')) throw new ShellParseError('An unclosed ${ or array subscript');
   end(); return commands;
 }
 // The bodies of $( ) and backtick substitutions. They are executed text the tokenizer cannot attribute,
@@ -352,10 +384,32 @@ const INLINE_FLAG = /^(?:-[a-zA-Z]*[ecp]|--eval|--print|-command|\/\/?[ck])(?:=|
 const CMD_RUN = /^\/\/?[ck]$/i;
 // eval, iex and Invoke-Expression run their operands as code, and so does trap when the signal comes (on EXIT, at the end).
 const EVALS = /^(?:eval|iex|invoke-expression|trap)$/;
+// The command line a package runner hands to a shell, as {text, unplaced}, or null: bun exec SCRIPT (Bun Shell) and yarn exec COMMAND
+// (the words after exec), the value of npx -c or --call and of npm exec (or x) -c or --call, and the words after pnpm exec or dlx -c or
+// --shell-mode. `unplaced`: an option of the runner (--cwd, --prefix, --dir, -C) moves where it may run, so the line cannot be placed.
+function runnerBody(w) {
+  const name = exeName(w[0] ?? ''), a = w.slice(1); let unplaced = false;
+  // Past the runner's option at a[k] and its value; an option that moves where the runner runs is noted.
+  const option = (k, valued) => {const moves = /^(?:--cwd|--prefix|--dir|-C)(?:=|$)/.test(a[k]); unplaced ||= moves; return valued.test(a[k]) || (moves && !a[k].includes('=')) ? k + 1 : k;};
+  // The index after the runner's subcommand, past its own options, or -1 when the subcommand is not one of `subs`.
+  const after = (subs, valued) => {let k = 0; for (; k < a.length && /^-./.test(a[k]); k++) k = option(k, valued); return subs.test(a[k] ?? '') ? k + 1 : -1;};
+  const body = text => text ? {text, unplaced} : null;
+  if (name === 'bun' || name === 'yarn') {const k = after(/^exec$/, name === 'bun' ? BUN_VALUE : PM_VALUE); return k > 0 ? body(a.slice(k).join(' ')) : null;}
+  const k = name === 'npx' ? 0 : name === 'npm' ? after(/^(?:exec|x)$/, PM_VALUE) : name === 'pnpm' ? after(/^(?:exec|dlx)$/, PM_VALUE) : -1;
+  if (k < 0) return null;
+  const call = name === 'pnpm' ? /^(?:-c|--shell-mode)$/ : /^(?:-c|--call)(?:=([^]*))?$/;
+  for (let j = k; j < a.length && /^-./.test(a[j]) && a[j] !== '--'; j++) {
+    const m = call.exec(a[j]);
+    if (m) return body(name === 'pnpm' ? a.slice(j + 1).join(' ') : m[1] ?? a[j + 1]);
+    j = /^(?:-p|--package)$/.test(a[j]) ? j + 1 : option(j, NEVER);
+  }
+  return null;
+}
 export function inlineBodies(source, language) {
   return shellCommands(source, language).flatMap(({words, heredoc}) => {
-    const w = words.slice(executable(words)), name = exeName(w[0] || '');
+    const w = words.slice(executable(words)), name = exeName(w[0] || ''), runner = runnerBody(w);
     if (EVALS.test(name)) return [w.slice(1).join(' ')];
+    if (runner) return [runner.text];
     if (!INTERPRETER.test(name)) return [];
     return [...w.some(x => INLINE_FLAG.test(x)) || (name === 'deno' && w[1] === 'eval') ? [w.slice(1).join(' ')] : [], ...heredoc ? [heredoc] : []];
   });
@@ -568,8 +622,9 @@ function rebound(source, language, commands) {
 // a nested body and one that cannot be parsed become an unparsed step, which is an opaque fact: their text is settled only when
 // they run.
 function bodyOf(w) {
-  const name = exeName(w[0] ?? '');
+  const name = exeName(w[0] ?? ''), runner = runnerBody(w);
   if (name === 'eval') return {text: w.slice(1).join(' '), language: 'bash'};
+  if (runner) return {text: runner.text, language: 'bash', unplaced: runner.unplaced};
   // trap BODY SIGNAL...: with one operand it only resets that signal.
   if (name === 'trap') {const ops = w.slice(1).filter(x => x !== '--' && !/^-[lp]+$/.test(x)); return ops.length > 1 ? {text: ops[0], language: 'bash'} : null;}
   if (/^(?:iex|invoke-expression)$/.test(name)) return {text: w.slice(1).join(' '), language: 'powershell'};
@@ -598,7 +653,8 @@ const opaqueStep = (current, reason) => factStep(current, [{kind: 'opaque', op: 
 function bodySteps(body, current, pending, ctx = {}) {
   const {text, language} = body;
   if (!text || [text, unescaped(text)].some(b => NAMES_PROTECTED.test(b) || AUTHORITY_TEXT.test(b) || GIT_WORD.test(b))) return [];
-  if (/[$`]/.test(text) || (body.cmd && /[\^%!]/.test(text))) return [unparsedStep(current, pending)];
+  // A runner's line whose place an option moves (`unplaced`) is unparsed too: where its paths point is not known.
+  if (/[$`]/.test(text) || (body.cmd && /[\^%!]/.test(text)) || body.unplaced) return [unparsedStep(current, pending)];
   try {
     if ((ctx.depth ?? 0) > 2 || inlineBodies(text, language).length) throw new ShellParseError('A shell body nests another body');
     return steps(text, current, language, ctx).map(s => ({...s, pending: s.pending || pending, inner: true}));
@@ -937,7 +993,7 @@ function packageRun(name, a, current, root) {
 // to any program on the PATH (bun run rm -rf x), so a name that is neither asks; bun install and its kin run the install lifecycle
 // scripts. {operand} is a file to read as a script; null when bun runs nothing from the project (bun test, bun build, bun x).
 const BUN_VALUE = /^(?:--cwd|--env-file|--config|-c|--filter|-F|--preload|-r|--require|--import|--define|-d|--loader|-l|--tsconfig-override|--conditions)$/;
-const BUN_BUILTIN = /^(?:test|x|repl|exec|link|unlink|pm|outdated|publish|patch|patch-commit|audit|info|why|build|init|create|c|upgrade|feedback|completions|discord|help)$/;
+const BUN_BUILTIN = /^(?:test|x|repl|link|unlink|pm|outdated|publish|patch|patch-commit|audit|info|why|build|init|create|c|upgrade|feedback|completions|discord|help)$/;
 function bunRun(a, current, root) {
   const dirs = []; let k = 0, ask = null;
   const options = () => {
@@ -955,6 +1011,7 @@ function bunRun(a, current, root) {
   if (run) {if (!options()) return null; sub = a[k++];}
   if (sub === undefined) return null;
   if (!run && /^(?:install|i|add|a|remove|rm|update)$/.test(sub)) return {npm: ['install', 'prepare'], dirs, ask};
+  if (!run && sub === 'exec') return null; // bun exec runs its script in Bun Shell: bodyOf reads it as a shell command line
   if (!run && BUN_BUILTIN.test(sub)) return null;
   const base = dirs.length ? resolve(current, dirs.at(-1)) : current, found = packageScripts(base, root, sub);
   if (found && (found.has || found.unreadable)) return {npm: sub, dirs, ask};
@@ -1119,7 +1176,11 @@ function steps(source, cwd, language, ctx = {}) {
   let places = [{current: resolve(cwd), pending: '', oldpwd: null, dirs: []}], fallback = [], quiet = ctx.quiet ?? true;
   const key = x => ps ? x.toLowerCase() : x;
   const remember = x => {vars[x.slice(0, x.indexOf('='))] = x.slice(x.indexOf('=') + 1);};
+  let before = null;
   for (const segment of commands) {
+    // The command a pipe feeds this one from (`feed` on its steps): the command right before it, when a | joins them. After a subshell's
+    // close, or for a command inside a subshell, there is none: what reaches the pipe is more than one command's output.
+    const feeder = segment.piped && before && !before.marker && before.term === '|' ? before : null; before = segment;
     if (segment.marker === 'call') {out.push(opaqueStep(places[0].current, 'a call-operator target the parser cannot resolve')); continue;}
     if (segment.marker === 'open') {stack.push({places, fallback, vars: {...vars}, exported: [...exported]}); continue;}
     if (segment.marker === 'close') {
@@ -1152,7 +1213,8 @@ function steps(source, cwd, language, ctx = {}) {
     // A command the walk consumes (a declaration, an export, a cd) still opens its redirections, where the shell is before it runs:
     // they are judged as a step of their own.
     const redirections = () => {
-      const r = []; for (let k = 1; k < w.length; k++) {const m = REDIRECT.exec(w[k]); if (m) {r.push(w[k]); if (!m[2] && w[k + 1] !== undefined) r.push(w[++k]);}}
+      // A bare >& takes the next word too: a file it writes, or the descriptor it copies.
+      const r = []; for (let k = 1; k < w.length; k++) {const m = REDIRECT.exec(w[k]); if (m) {r.push(w[k]); if ((!m[2] || (m[1] === '>' && m[2] === '&')) && w[k + 1] !== undefined) r.push(w[++k]);}}
       if (r.length) for (const {current, pending} of new Map(places.map(p => [p.current + '\0' + p.pending, p])).values())
         out.push({w: [w[0], ...r], prefix, current, pending, depth, language, bound, exported: [...exported], piped: segment.piped, opaque: segment.opaque});
     };
@@ -1168,7 +1230,8 @@ function steps(source, cwd, language, ctx = {}) {
       redirections();
       // An option of command or time (command -p cd x) runs cd in this shell too.
       const wrapped = prefix.some(x => !ASSIGNMENT.test(x) && !KEYWORD.test(x) && !/^(?:command|builtin)$/.test(x) && !x.startsWith('-'));
-      if (wrapped || segment.term === '&' || (!ps && (segment.piped || segment.term === '|'))) continue;
+      // A cd inside a subshell that a pipe feeds (`fed`) moves that subshell, which the open and close markers scope.
+      if (wrapped || segment.term === '&' || (!ps && ((segment.piped && !segment.fed) || segment.term === '|'))) continue;
       const moves = places.map(p => moveDirectory(p, w, ps, language, root, bound));
       if (!(quiet && moves.every(m => m.sure))) fallback = mergePlaces([...fallback, ...places], root);
       places = mergePlaces(moves.flatMap(m => m.places), root);
@@ -1192,7 +1255,7 @@ function steps(source, cwd, language, ctx = {}) {
       }
     }
     for (const {current, pending} of new Map(places.map(p => [p.current + '\0' + p.pending, p])).values()) {
-      out.push({w, prefix, current, pending, depth, language, bound, exported: [...exported], piped: segment.piped, opaque: segment.opaque, xargs: prefix.some(x => exeName(x) === 'xargs'), xargsFile: prefix.some(x => /^(?:-a.*|--arg-file(?:=.*)?)$/.test(x)), heredoc: segment.heredocText !== undefined});
+      out.push({w, prefix, current, pending, depth, language, bound, exported: [...exported], piped: segment.piped, opaque: segment.opaque, xargs: prefix.some(x => exeName(x) === 'xargs'), xargsFile: prefix.some(x => /^(?:-a.*|--arg-file(?:=.*)?)$/.test(x)), heredoc: segment.heredocText !== undefined, seg: segment, feed: feeder});
       const body = bodyOf(w); if (body) out.push(...bodySteps(body, current, pending, inner));
       const name = exeName(w[0] ?? '');
       if (name === 'git') out.push(...gitStringSteps(w, [...exported, ...prefix.filter(x => ASSIGNMENT.test(x))], current, inner));
@@ -1597,9 +1660,10 @@ const lc = p => process.platform === 'win32' ? p.toLowerCase() : p;
 const withSep = p => p.endsWith(sep) ? p : p + sep;
 const containsProtected = (dir, root) => LOCATIONS.find(([loc]) => lc(resolve(root, loc)).startsWith(lc(withSep(resolve(dir)))))?.[1] ?? null;
 // Could text that starts with `lit` and then varies reach a protected location? A literal ending in a
-// separator (or nothing) is a whole directory prefix; otherwise its last segment is partial.
-const couldReach = (lit, dir, root) => {
-  if (lit.startsWith('$')) return true;
+// separator (or nothing) is a whole directory prefix; otherwise its last segment is partial. An operand (`value`) that starts with a
+// variable or a substitution may expand to any path, wherever the shell is.
+const couldReach = (lit, dir, root, value = lit) => {
+  if (value.startsWith('$')) return true;
   const abs = resolve(dir, lit);
   return LOCATIONS.some(([loc]) => lc(resolve(root, loc)).startsWith(lc(lit === '' || /\/$/.test(lit) ? withSep(abs) : abs)));
 };
@@ -2101,8 +2165,8 @@ function archiveVerdict(file, verb, destination, rootAbs, dir) {
 // variable operand that could reach a protected path, a patch, or an unmodeled verb naming one.
 export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language = 'bash', all = false) {
   // previous, producer, producerArgs, producerWords: the operands, the verb, the arguments and the words of the command before this one,
-  // which a pipe may feed it.
-  const facts = [], rootAbs = canonicalPath(resolve(root)); let previous = [], producer = '', producerArgs = [], producerWords = [];
+  // which a pipe may feed it. seen: the verb and arguments of each command, for the command its pipe feeds (a step's `feed`).
+  const facts = [], rootAbs = canonicalPath(resolve(root)), seen = new Map(); let previous = [], producer = '', producerArgs = [], producerWords = [];
   for (const step of steps(source, cwd, language, {root: rootAbs})) {
     const {w, current, pending} = step;
     if (step.facts) {for (const f of step.facts) if (all || !f.allOnly) facts.push({...f, cwd: current}); continue;}
@@ -2110,17 +2174,20 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
     // The step's own language decides how an operand is spelled (a decoded PowerShell body inside a bash command is PowerShell), and a
     // home the command may rebind makes a leading ~ unknown.
     const lang = step.language ?? language, home = step.bound?.has('HOME') || step.bound?.has('*') ? null : homedir(), how = {language: lang, home};
-    let verb = '', args = [], entries, hereString = false, pipeline = null; const targets = [];
+    let verb = '', args = [], entries, hereString = false, pipeline = null, command = ''; const targets = [];
     for (let k = 0; k < w.length; k++) {
       const m = REDIRECT.exec(w[k]); if (m && m[1] === '<<<') hereString = true;
       if (m) {
-        const target = m[2] || w[++k];
+        let target = m[2] || w[++k];
+        // >&WORD and >& WORD copy a descriptor only when WORD is a number or -; any other WORD is a file they write, as &> does.
+        if (m[1] === '>' && target?.[0] === '&') {const file = target.slice(1) || w[++k]; target = file === undefined || /^(?:\d+|-)$/.test(file) ? undefined : file;}
         if (target !== undefined && target[0] !== '&') targets.push({value: target, redirect: m[1], op: m[1] === '<>' ? 'write' : m[1][0] !== '>' ? null : m[1] === '>>' ? 'append' : 'write'});
       }
       // A PowerShell expression ([IO.File]::WriteAllText(...), $x.Delete(), $(...)) is no program: its last path segment is no verb.
-      else if (!verb) verb = lang === 'powershell' && /^[\[(@$]|::/.test(w[k]) ? w[k] : exeName(w[k]);
+      else if (!verb) {command = w[k]; verb = lang === 'powershell' && /^[\[(@$]|::/.test(w[k]) ? w[k] : exeName(w[k]);}
       else args.push(w[k]);
     }
+    if (step.seg && !seen.has(step.seg)) seen.set(step.seg, {verb, args});
     let dir = current;
     const options = {ps: lang === 'powershell' && PS_CMDLET.test(verb), expanded: !!step.opaque};
     if (verb === 'git') {
@@ -2137,8 +2204,10 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
     } else {
       entries = pathEntries(verb, args, options);
       // ponytail: xargs-fed operands are unknown, so a piped xargs verb inherits its producer's operands, split at blanks as xargs splits
-      // them; upgrade path is a sandbox.
-      if (step.xargs && step.piped && entries && !entries.length) entries = pathEntries(verb, [...args, ...previous.flatMap(x => x.split(/\s+/)).filter(Boolean)], options);
+      // them; upgrade path is a sandbox. The command its pipe feeds it from (`feed`) gives them in every place the shell may be in; the
+      // step before it is the fallback.
+      const handed = step.feed ? seen.get(step.feed)?.args.filter(a => !a.startsWith('-')) : undefined;
+      if (step.xargs && step.piped && entries && !entries.length) entries = pathEntries(verb, [...args, ...(handed ?? previous).flatMap(x => x.split(/\s+/)).filter(Boolean)], options);
       // PowerShell binds piped input to a cmdlet's -Path, so a mutating cmdlet with no path operand changes what its producer names: the
       // paths a listing cmdlet names (the working directory when it names none) or a lone word ('docs', 'a','b'). Any other producer asks.
       // Only a cmdlet binds piped input to -Path; a native program (sed, perl) reads it as text.
@@ -2148,8 +2217,11 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
         if (!lister && producerWords.length !== 1) pipeline = 'a pipeline hands a mutating cmdlet paths the parser cannot see';
       }
     }
-    // Only echo prints its own arguments, and only with no escape for it to read (no -e, no backslash): printf rewrites them.
-    const stdin = targets.some(t => /^(?:<|<>|<<<)$/.test(t.redirect)), literal = producer === 'echo' && !producerArgs.some(a => /^-[a-zA-Z]*e|\\/.test(a));
+    // Only echo prints its own arguments, and only with no escape for it to read (no -e, no backslash): printf rewrites them. And only when
+    // that echo is the whole left side of the pipe (`feed`): a group, a subshell, an eval, a shell body or a script whose last command is an
+    // echo prints more than that echo's words.
+    const feeding = step.feed ? seen.get(step.feed) : undefined;
+    const stdin = targets.some(t => /^(?:<|<>|<<<)$/.test(t.redirect)), literal = feeding?.verb === 'echo' && !feeding.args.some(a => /^-[a-zA-Z]*e|\\/.test(a));
     previous = args.filter(a => !a.startsWith('-')); producer = verb; producerArgs = args; producerWords = w;
     const mutation = MUTATING.test(verb) || targets.some(t => t.op);
     const nowhere = parse(rootAbs).root; // the lane prefix of an operand that may land anywhere
@@ -2201,11 +2273,16 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
           return;
         }
         if (!['write', 'append', 'delete', 'attr'].includes(op)) return;
-        // The lane check needs the literal prefix: the directory the operand names before its first glob character or variable.
-        if (all) facts.push({kind: 'glob', op, verb, value, cwd: dir, opaque: step.opaque, prefix: why || rebinds ? nowhere : resolve(dir, eff.slice(0, slash + 1) || '.')});
-        kind = lit ? protectedKind(lit, dir, rootAbs, null, false, how) : null;
+        // The lane check needs the literal prefix: the directory the operand names before its first glob character or variable. An operand
+        // that starts with a variable or a substitution has none: it may name any path, wherever the shell is.
+        const loose = eff.startsWith('$');
+        if (all) facts.push({kind: 'glob', op, verb, value, cwd: dir, opaque: step.opaque, prefix: why || rebinds || loose ? nowhere : resolve(dir, eff.slice(0, slash + 1) || '.')});
+        // A delete whose whole tail is one variable, one substitution or stars, which may expand to nothing, deletes what the literal
+        // prefix alone names (rm -rf docs$X, docs$(...), docs*); a tail with literal text in it (./*.log, docs$X.bak) cannot.
+        const bare = /^(?:\*+|\$[A-Za-z_]\w*|\$\{[^}]*\}|\$\(.*\)|\$`.*`)$/s.test(eff.slice(cut));
+        kind = lit ? protectedKind(lit, dir, rootAbs, op === 'delete' && bare ? 'delete' : null, false, how) : null;
         if (!kind && op === 'delete' && /^\*+$/.test(eff.slice(slash + 1))) kind = protectedKind(eff.slice(0, slash + 1) || '.', dir, rootAbs, 'delete', false, how);
-        opaqueKind = !kind && (couldReach(lit, dir, rootAbs) || rebinds || !!why);
+        opaqueKind = !kind && (couldReach(lit, dir, rootAbs, eff) || rebinds || !!why);
         if (!kind && !opaqueKind) return;
         if (opaqueKind) {facts.push({kind: 'opaque', op: null, verb, mutation: true, value, cwd: dir, opaque: step.opaque, reason: why ?? (rebinds ? 'a temp-directory variable the command rebinds, so it may name any path' : 'a glob, brace or variable operand that could reach a protected path')}); return;}
       } else {
@@ -2225,6 +2302,8 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
     for (const a of args) if (!handled.has(a) && !a.startsWith('-')) push(a, null);
     const executes = executionReason(verb, args, step, hereString, stdin, literal) ?? pipeline;
     if (executes) push('', null, {opaque: executes});
+    // A command word the shell expands ($X, $(...), a backtick) runs a program the parser cannot name, so with operands it may change them.
+    if (lang !== 'powershell' && /[$`]/.test(command) && args.length) push('', null, {opaque: 'the command word is a variable or a substitution the parser cannot resolve, and it is given operands'});
     // The net: an unmodeled verb whose arguments name git or a protected path. An argument that names a delete or move verb (an unknown
     // prefix such as strace rm -r docs, or a runner such as npx rimraf@5 docs), or pytest's --basetemp, which empties its directory, makes
     // a parent of a protected location count too.
