@@ -83,9 +83,10 @@ export function evalRuntimeIntegrity(j) {
       // The fact's own op decides: a read-only source named to a mutating verb (cp settings.json /tmp/x) is not a change to it.
       if (facts.some(f=>f.op&&f.kind==='authority')) return block('This shell operation changes managed agent authority. Use a separate reviewed update outside the agent.');
       // Writing, appending to, truncating or deleting through a second name rewrites the record, hook or authority file behind it.
+      // A /dev/fd/N path that is not open (bash passes one for <( )) stats as EBADF on macOS: no file there, like ENOENT.
       for (const f of facts) {
         if (!['write','append','delete'].includes(f.op)||!f.path) continue;
-        try {if (statSync(f.path).isFile()&&statSync(f.path).nlink>1) return block('This shell operation writes a file that has more than one hard link, so it could rewrite a record, a hook or an authority file under another name. Use operator-reviewed maintenance.');} catch (e) {if (e.code!=='ENOENT'&&e.code!=='ENOTDIR') throw e;}
+        try {if (statSync(f.path).isFile()&&statSync(f.path).nlink>1) return block('This shell operation writes a file that has more than one hard link, so it could rewrite a record, a hook or an authority file under another name. Use operator-reviewed maintenance.');} catch (e) {if (e.code!=='ENOENT'&&e.code!=='ENOTDIR'&&e.code!=='EBADF') throw e;}
       }
       const unsafe=facts.find(f=>f.kind==='unsafe');
       if (unsafe) return block('This extraction is unsafe: '+unsafe.reason+'. Extract it somewhere that cannot reach a protected path, or list and review the archive first.');
