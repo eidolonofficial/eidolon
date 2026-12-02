@@ -1,18 +1,19 @@
 // Preserve the complete historical byte prefix, not only a size heuristic.
 import {runHook, emitVerdict} from './lib.mjs';
 import {relative, posix} from 'node:path';
-import {proposedFile, fileTarget, policyRoot, outsideRoot, rawTarget} from './operation.mjs';
+import {proposedFile, fileTarget, policyRoot, outsideRoot, rawTargets} from './operation.mjs';
 const RECORD = /(?:^|[\/\\])docs[\/\\](?:fixes|insights|decisions)[\/\\]|(?:^|[\/\\])DECISIONS?\.md$/i;
 // The record test runs on the resolved path, so "docs/./decisions/x.md" and "docs//decisions/x.md"
 // are the record. A path that cannot be confined (another spelling of a place in the project, a symlink, a malformed
-// name) is tested by its normalized spelling and by the real path it leads to.
+// name) is tested by its normalized spelling, its real spelling and the real path it leads to; one that leads through a
+// chain of links too deep to follow (a null landing) may be a record, so it is judged as one and fails closed.
 function recordPaths(j) {
   try { return [relative(policyRoot(j), fileTarget(j))]; }
-  catch { return [posix.normalize(String(j.tool_input?.file_path || j.tool_input?.path || '').replace(/\\/g, '/')), rawTarget(j)]; }
+  catch { return [posix.normalize(String(j.tool_input?.file_path || j.tool_input?.path || '').replace(/\\/g, '/')), ...rawTargets(j)]; }
 }
 export function evalAppendOnlyRecord(j) {
   if (!['Write','Edit'].includes(j.tool_name) || outsideRoot(j)) return null;
-  if (!recordPaths(j).some(p => RECORD.test(p))) return null;
+  if (!recordPaths(j).some(p => p === null || RECORD.test(p))) return null;
   const block = why => ({kind:'block',label:'APPEND-ONLY RECORD GUARD',why});
   try {
     const {before,after,present} = proposedFile(j);

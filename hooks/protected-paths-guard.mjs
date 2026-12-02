@@ -19,7 +19,7 @@ const PROTECTED = [
   /\.claude[\/\\]settings\.json/i,               // the hook wiring
   /references[\/\\]persona-template\.md/i,       // the persona template
 ];
-const DESTRUCTIVE = /\b(rm|rmdir|del|Remove-Item|truncate|shred|unlink)\b/i;
+const DESTRUCTIVE = /\b(rm|rmdir|del|Remove-Item|truncate|shred|unlink|ri|rd|erase)\b/i; // ri, rd and erase: PowerShell aliases of Remove-Item
 
 // Pure verdict for one payload.
 export const evalProtectedPaths = tolerant((j) => {
