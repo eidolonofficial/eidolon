@@ -57,12 +57,13 @@ starts with a dash to its own `git diff` without `--end-of-options`.
 
 ## Fix
 
-All in `hooks/commit-quality-guard.mjs`. Two small helpers follow git's rules: `opt` matches a long option by its whole name or an
-unambiguous prefix (minimum lengths taken from `git <cmd> --git-completion-helper-all`), and `cluster` walks a short cluster up to the
-first option that takes a value. Every existing exact-spelling check is kept and the new forms are added to it. The only commands that
-asked before and can now pass are ones the old option lists misread: `git cherry-pick -s <commit>` and `git rebase --update-refs
-<upstream>` asked as unresolved because the commit was taken for an option value; they are now compared with that commit, and ask when it
-changes a protected file.
+All in `hooks/commit-quality-guard.mjs`. Two small helpers follow git's rules: `opt` matches a long option by its whole name or any prefix
+of it (git takes an unambiguous prefix and refuses an ambiguous one, and its option tables differ between versions, so every prefix
+counts; no prefix of a guarded option is another option's full name), and `cluster` walks a short cluster up to the first option that
+takes a value. Every existing exact-spelling check is kept and the new forms are added to it. The only commands that asked before and can
+now pass are ones the old option lists misread: `git cherry-pick -s <commit>`, `git cherry-pick -S <commit>`, `git revert --gpg-sign
+<commit>` and `git rebase --update-refs <upstream>` asked as unresolved because the commit was taken for an option value; they are now
+compared with that commit, and ask when it changes a protected file.
 
 - F19 (test `F19 ...`): the whole-tree check runs for every actor. A worker with a lane is still blocked by the lane guard, which runs
   first; a worker with no lane now gets the controller's ask.
@@ -90,9 +91,10 @@ changes a protected file.
   `--gpg-sign` no longer hide the pick after them.
 - F71 (test `F71 ...`): checkout is a pathspec restore only when operands follow the `--`, for both the protected-file check and the
   forced-checkout ask; switch takes no pathspec, so a `--` never exempts it.
-- F74 (test `F74 ...`): `--prune` (from `--pru`) and `--delete` (from `--de`) ask like `--delete`.
+- F74 (test `F74 ...`): `--prune` and `--delete` by any prefix ask like `--delete`.
 - F75 (test `F75 ...`): the discard asks take `--force` (checkout, clean, checkout-index), `--discard-changes`, `--hard`, `--merge`,
-  `--keep`, `--include-untracked`, `--all` and read-tree `--reset` by prefix.
+  `--keep`, `--include-untracked`, `--all` and read-tree `--reset` by any prefix, so `git stash --a` asks on a git whose stash push has
+  no `--auto-advance`.
 - F86 (test `F86 ...`): a revision that starts with a dash is unresolved and asks before any git call sees it, and the diff call passes
   `--end-of-options` before the revisions.
 
@@ -109,7 +111,8 @@ holds `-S` and `--gpg-sign`, which take only a glued value, so `git merge -S a b
 fail 11, each failing at its finding's exploit command; F86 shows DECISIONS.md rewritten to the diff listing. Against the fixed guard:
 tests 11, pass 11, fail 0. Each verdict is checked by its reason text, so an ask raised for another reason does not pass a case. The
 decoy cases (the decoy forms listed under F20, the `--repo` cases of F24 and the `-s` cases of F52) were found in review after the first
-commit, 3daa5d3; they were added to those tests, failed against that commit's guard, and pass now. The full
+commit, 3daa5d3; they were added to those tests, failed against that commit's guard, and pass now. So were `git stash --a` and
+`git stash --i` in F75, after the prefix minimums read from git 2.56 proved specific to that build; they failed against 22ed5be. The full
 suite, `node --test "hooks/*.test.mjs" "scripts/*.test.mjs"`, gave tests 337, pass 337, fail 0, skipped 0 (326 before this change), and
 selfcheck, audit, hooks-readme-check and persona-lint printed PASS. `scripts/emit-agents.mjs` does not exist in this checkout (its
 CLAUDE.md lists the other gates only), so that check was not run. Not checked: a live Claude Code session, PowerShell spellings of these

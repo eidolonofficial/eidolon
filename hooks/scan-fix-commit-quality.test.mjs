@@ -165,8 +165,9 @@ test('F74 push --prune and an abbreviated --delete ask like --delete', t => {
 
 test('F75 an abbreviated long option that discards work gets the discard ask', t => {
   const {root} = repo(t, {history: false});
-  each(['git checkout --f', 'git checkout --fo main', 'git clean --f -d -x', 'git clean --forc', 'git switch --disc main', 'git switch --di main', 'git stash --inc', 'git stash push --al'],
-    c => asked(sh(root, c), /throws away uncommitted work/, c));
+  // git's option tables differ between versions (stash push gained --auto-advance and --inter-hunk-context), so every prefix counts.
+  each(['git checkout --f', 'git checkout --fo main', 'git clean --f -d -x', 'git clean --forc', 'git switch --disc main', 'git switch --di main', 'git stash --inc', 'git stash push --al',
+    'git stash --a', 'git stash --i'], c => asked(sh(root, c), /throws away uncommitted work/, c));
   each(['git reset --ha', 'git reset --h HEAD~1', 'git reset --me', 'git reset --k', 'git read-tree --res HEAD', 'git checkout-index --f -a', 'git checkout-index --fo -a'],
     c => asked(sh(root, c), /overwrites the worktree/, c));
   each(['git clean --f -n', 'git clean --f src', 'git reset --soft HEAD~1', 'git reset --mixed', 'git stash --keep-index', 'git switch --detach main'], c => silent(sh(root, c), c));

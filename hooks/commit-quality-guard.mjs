@@ -8,8 +8,9 @@ import {isShell, policyRoot} from './operation.mjs';
 // Git takes an unambiguous prefix of a long option as the option. --no-veri is the shortest for commit and push, am takes --no-v, and a
 // prefix that is ambiguous makes git refuse the command, so matching from --no-v blocks nothing git would run.
 const NO_VERIFY = /^--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?$/;
-// A long option as git reads it: the whole name, or a prefix of it at least `min` letters long.
-const opt = (f, name, min = name.length) => f.startsWith('--') && f.length - 2 >= min && name.startsWith(f.slice(2));
+// A long option as git reads it: the whole name or any prefix of it. git takes an unambiguous prefix and refuses an ambiguous one, and
+// its option tables differ between versions, so every prefix counts.
+const opt = (f, name) => f.length > 2 && f.startsWith('--') && name.startsWith(f.slice(2));
 // The letters of a short-option cluster up to the first one in `valued`, which takes the rest of the word as its value: -nC@ is -n -C @,
 // -foci.skip is -f -o ci.skip, and a digit is an option too (-4f is -4 -f).
 const cluster = (f, valued) => { let out = ''; if (/^-[^-]/.test(f)) for (const c of f.slice(1)) { out += c; if (valued.includes(c)) break; } return out; };
@@ -24,7 +25,7 @@ const ARG_ARRAY = /(?:^|[^\\])\$(?:@|\*|args\b)|\$\{[^}]*\[[@*]\]\}/;
 const GIT_ENV = String.raw`GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_DIR`;
 const GIT_ENV_SETTER = new RegExp(String.raw`\$\{?env:(?:${GIT_ENV})\}?\s*\+?=|\b(?:Set-Item|si|New-Item|ni|Set-Content|sc)\b[^;\n]*\benv:(?:${GIT_ENV})\b|SetEnvironmentVariable\(\s*['"](?:${GIT_ENV})['"]`, 'i');
 // A git subcommand that discards uncommitted work when nothing narrows it: a forced switch, a stash that takes untracked or ignored files, a clean with no pathspec.
-const FORCED = f => opt(f, 'force', 1) || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(f);
+const FORCED = f => opt(f, 'force') || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(f);
 const MIRROR_CONFIG =/^remote\.[^=]*\.(?:mirror|push)$/i;
 const INCLUDE_CONFIG = /^include(?:if\.[^=]*)?\.path$/i;
 // A git boolean is true unless it reads false: a key given with no value is true, and so is any number but zero.
@@ -172,7 +173,7 @@ function storedPush(op) {
   }
   // A push option that takes a value (--repo, -o or --push-option, --exec, --receive-pack, --recurse-submodules) can name the remote, or make
   // a remote's name an option value, so with one present every configured remote is judged.
-  const valued = op.args.some(a => ['repo', 'push-option', 'exec', 'receive-pack', 'recurse-submodules'].some(n => opt(a.split('=')[0], n, 1)) || cluster(a, 'o').includes('o'));
+  const valued = op.args.some(a => ['repo', 'push-option', 'exec', 'receive-pack', 'recurse-submodules'].some(n => opt(a.split('=')[0], n)) || cluster(a, 'o').includes('o'));
   const named = valued ? [] : op.args.filter(a => remotes.has(a)), why = named.length ? '' : ', and this command may push to it';
   let ask = null;
   for (const name of named.length ? named : remotes.keys()) {
@@ -200,15 +201,15 @@ export const evalCommitQuality = tolerant(j => {
     if ([op.subcommand, ...op.args.filter(a => !op.messages.includes(a))].some(a => ARG_ARRAY.test(a) || (language === 'powershell' && /^@\w+$/.test(a))))
       A('a splat or an expanded argument array supplies git arguments this guard cannot read. Confirm the command.');
     // Whole-tree commands that throw away uncommitted work. Switching, merging, pulling, rebasing and stashing leave the prior tree in history.
-    if ((op.subcommand === 'reset' && flags.some(f => opt(f, 'hard', 1) || opt(f, 'merge', 2) || opt(f, 'keep', 1)))
-      || (op.subcommand === 'checkout-index' && flags.some(f => opt(f, 'force', 1) || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(f)))
-      || (op.subcommand === 'read-tree' && flags.some(f => opt(f, 'reset', 3) || /^-[a-zA-Z]*u[a-zA-Z]*$/.test(f))))
+    if ((op.subcommand === 'reset' && flags.some(f => opt(f, 'hard') || opt(f, 'merge') || opt(f, 'keep')))
+      || (op.subcommand === 'checkout-index' && flags.some(f => opt(f, 'force') || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(f)))
+      || (op.subcommand === 'read-tree' && flags.some(f => opt(f, 'reset') || /^-[a-zA-Z]*u[a-zA-Z]*$/.test(f))))
       A('this command overwrites the worktree and can discard uncommitted work. Confirm the command.');
     const pathspec = []; // clean's operands, past the values of -e and --exclude
     for (let k = 0; k < op.args.length; k++) { if (/^(?:-e|--exclude)$/.test(op.args[k])) k++; else if (!op.args[k].startsWith('-')) pathspec.push(op.args[k]); }
     if ((op.subcommand === 'checkout' && !pathspecForm(op.args) && flags.some(FORCED))
-      || (op.subcommand === 'switch' && flags.some(f => FORCED(f) || opt(f, 'discard-changes', 2)))
-      || (op.subcommand === 'stash' && flags.some(f => opt(f, 'include-untracked', 3) || opt(f, 'all', 2) || /^-[a-zA-Z]*[ua][a-zA-Z]*$/.test(f)))
+      || (op.subcommand === 'switch' && flags.some(f => FORCED(f) || opt(f, 'discard-changes')))
+      || (op.subcommand === 'stash' && flags.some(f => opt(f, 'include-untracked') || opt(f, 'all') || /^-[a-zA-Z]*[ua][a-zA-Z]*$/.test(f)))
       || (op.subcommand === 'clean' && flags.some(FORCED) && !flags.some(f => /^(?:--dry-run|-[a-zA-Z]*n[a-zA-Z]*)$/.test(f)) && !pathspec.length))
       A('this command throws away uncommitted work (a forced switch, a stash of untracked or ignored files, or a clean with no pathspec). Confirm the command.');
     const shortValued = SKIPS_HOOKS.get(op.subcommand);
@@ -216,7 +217,7 @@ export const evalCommitQuality = tolerant(j => {
       return B('The Git operation skips hooks. Fix the cause rather than bypassing verification.');
     if (push && (flags.some(FORCE) || op.args.some(a => a.startsWith('+'))))
       return B('Unconditional force push can replace history. A lease flag does not cancel an explicit unconditional force flag, and a refspec that begins with + is a force push.');
-    if (push && (flags.some(f => opt(f, 'mirror', 1)) || op.config.some(c => { const m = /^remote\.[^=]*\.mirror(?:=([^]*))?$/i.exec(c); return m && gitTrue(m[1]); })))
+    if (push && (flags.some(f => opt(f, 'mirror')) || op.config.some(c => { const m = /^remote\.[^=]*\.mirror(?:=([^]*))?$/i.exec(c); return m && gitTrue(m[1]); })))
       return B('A mirror push overwrites or deletes every remote ref.');
     if (op.config.some(c => /^remote\.[^=]*\.push=/i.test(c) || /^include(?:if\.[^=]*)?\.path=/i.test(c)))
       return B('A push refspec or an included config file changes what Git does next without a visible command; use operator-reviewed maintenance.');
@@ -232,7 +233,7 @@ export const evalCommitQuality = tolerant(j => {
       if (words.some(w => /^alias\./i.test(w)) && words.some(v => /\b(?:commit|push)\b/.test(v) && ALIAS_BYPASS.test(v))) return B('An alias that skips hooks or forces a push hides the bypass from every later command.');
     }
     if (push) { const stored = storedPush(op); if (stored?.kind === 'block') return B(stored.why); if (stored) A(stored.why); }
-    if (push && (flags.some(f => opt(f, 'delete', 2) || opt(f, 'prune', 3) || /^-[a-zA-Z]*d[a-zA-Z]*$/.test(f) || cluster(f, 'o').includes('d')) || op.args.some(a => /^:./.test(a))))
+    if (push && (flags.some(f => opt(f, 'delete') || opt(f, 'prune') || /^-[a-zA-Z]*d[a-zA-Z]*$/.test(f) || cluster(f, 'o').includes('d')) || op.args.some(a => /^:./.test(a))))
       A('this push deletes remote refs (--delete, --prune or a :ref refspec). Confirm the branch or tag.');
     if (['filter-branch','filter-repo'].includes(op.subcommand))
       return B('History surgery requires explicit operator maintenance, not ordinary agent work.');
