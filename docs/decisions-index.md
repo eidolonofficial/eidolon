@@ -1,0 +1,44 @@
+# Decision records: what is in force
+
+Records in docs/decisions/ are append-only: an old record is never edited, and a newer record says what it replaces. This
+index is the one place that says which records still hold. It was written on 2026-12-01 from each
+record's own text and from what is in the tree on that day; where it and a record disagree, the
+record's text is the source, and the index is corrected by a new line here.
+
+Three states:
+
+- **In force**: the record's rules hold today.
+- **In force in part**: some of its rules hold; the line says which newer record replaced the rest.
+- **Superseded**: a newer record replaced it, or the mechanism it describes is no longer in the tree.
+- **History**: a log of a run or a study; it set no standing rule, or its rules were re-applied elsewhere.
+
+| Record (in docs/decisions/) | State | Notes |
+|---|---|---|
+| 2026-12-02-guard-pack-frozen.md | In force | The example guard pack is frozen at 0.2.0: no new checks, new gaps are listed, it stays opt-in and keeps working; isolation comes from the sandbox, permission rules and git |
+| 2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md | In force | Hooks are an opt-in example pack; setup generates a project's own rules; the build executor; the list of rules removed or loosened and the rules kept on purpose |
+| 2026-10-13-archive-branches-and-v010-re-cut.md | In force in part | Decisions 4 and 5 (hooks wired on every project install, a wave plan as a gate before any swarm) are replaced by 2026-12-01; the rest holds (Claude Code only, the removals, the archive branches) |
+| 2026-09-09-reviewed-persona-pipelines.md | Superseded | The persona-pipeline CLI was removed by the 2026-10-13 re-cut and rebuilt on Claude Code primitives |
+| 2026-09-09-persona-pipelines-and-review-repairs.md | Superseded | Same as the record above |
+| 2026-07-09-feature-triage-study.md | History | A study; its verdicts were re-applied by the 2026-10-13 re-cut |
+| 2026-07-03-fable-behavior-pack.md | In force in part | Its premises about one model generation and the hooks it names (not in the tree) are replaced by 2026-12-01; fable-conductor stays a controller-only persona |
+| 2026-07-03-controller-lock-fable-conductor.md | In force in part | The controller-only lock holds through the [CONTROLLER-ONLY] title tag (hooks/persona-conduct-guard.mjs, when the pack is installed) for a worker whose own seat it is; a worker that inherits the controller's shared seat answers to that seat's declared anti-behaviors (2026-12-01, its addendum); its model premises are replaced by 2026-12-01 |
+| 2026-06-17-codebase-memory-primary-orient.md | In force | An optional template hook (hooks/codebase-memory-orient.mjs), never wired by the installer |
+| 2026-06-16-fold-asi-evolve-evolve-mode.md | Superseded | The engine and the evolve mode were removed by the 2026-10-13 re-cut |
+| 2026-06-14-agent-security-awareness-training.md | Superseded | The attestation ceremony was removed by the 2026-10-13 re-cut; references/security-policy.md is the policy in force |
+| 2026-06-13-uncertainty-research-swarm-ladder.md | In force in part | The ladder holds (references/conductor-standard.md section 9); the model cascade by version is replaced by 2026-12-01 (aliases only) |
+| 2026-06-11-hardened-automine.md | In force in part | The memory-sync template (hooks/memory-sync.post-commit.sh) remains, unwired by default |
+| 2026-06-11-consent-gated-superagent.md | Superseded | The mechanism it describes is not in the tree on 2026-12-01; the consent moments in force are in SKILL.md and references/conductor-standard.md section 8 |
+| 2026-06-10-operating-discipline-expediter-lock.md | In force in part | The operating discipline and the Expediter lock hold, the lock for a worker whose own seat is the Expediter (2026-12-01, its addendum); the advisor guard is not in the tree; the loop suite's fixed lease is replaced by 2026-12-01 |
+| 2026-06-09-seat-time-anchor.md | In force | No anchor, no seat (scripts/persona-lint.mjs; hooks/persona-conduct-guard.mjs when the pack is installed) |
+| 2026-06-09-ai-review-receipt.md | Superseded | The review receipt ceremony was removed by the 2026-10-13 re-cut |
+| 2026-06-08-v2-step6-catalog-hooks-scaling.md | History | Build log; the catalog and the hooks it built are described today by references/antibehavior-catalog.md and hooks/README.md |
+| 2026-06-08-v2-step5-expert-hiring.md | History | Build log; hiring today: references/find-skills-reach.md |
+| 2026-06-08-v2-step4-ship-and-upload.md | History | Build log; the ship swarm today: references/review-swarms.md |
+| 2026-06-08-v2-step3-review-breadth.md | History | Build log |
+| 2026-06-08-v2-step2a-engineering-personas.md | History | Build log; the roster today: references/personas/ and agents/ |
+| 2026-06-08-v2-slice1.md | History | Build log |
+| 2026-06-08-v2-final-pass.md | History | Build log |
+| 2026-06-08-v1-canary.md | History | Build log |
+| 2026-06-08-cross-session.md | History | Build log; the cross-session verify today: references/cross-session.md |
+
+This index sits outside docs/decisions/ so that it can be edited: to retire guidance, add a record that says what it replaces, then change its line here.

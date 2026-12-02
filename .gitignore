@@ -43,18 +43,12 @@ graphify-out/
 .claude/.hook-debug.jsonl
 .claude/waves/
 
+# Machine-local rule files (the hookify plugin reads .claude/hookify.NAME.local.md); never shared
+.claude/*.local.md
+
 # Transient cold-context verify packets
 verify-packet/
 .firedrill-packet/
-
-# Vendored evolve engine (engine/asi-evolve/): the on-demand venv, run state, and model cache
-# are never committed - only the distilled result routes into the tree. (.venv/ above already
-# covers engine/.venv; these are anchored for clarity and to catch run artifacts.)
-engine/.venv/
-engine/.cache/
-engine/runs/
-.evolve_runs/
-**/.evolve_runs/
 
 # Generated CI logs are not installer source inputs.
 /.ci-evidence/

@@ -1,85 +1,114 @@
 # Eidolon setup reference
 
-Use for explicitly requested environment setup. Resolve paths relative to the Eidolon package root, even though this file is inside references. Preserve the current SKILL.md authorization policy and actual host capabilities. Stage examples are selected by setup scope; they do not require reinstalling existing working components.
+Setup reads the project, shows one plan, and after one yes writes what Claude needs to work in it: a CLAUDE.md, skills and commands, agent files, the safety rules the person picked, and optional memory and MCP wiring. It does not install the guard pack (the opt-in example hooks in hooks/), change effort, model or permission-mode settings, build a work item, or deploy.
+
+```yaml
+# why: a first-time user can follow ten stages when there is one approval and every other stop is a consent moment
+stops:      the Stage 2 plan approval, then only the consent moments: each install (a skill, a plugin, a tool, an MCP
+            server) and seating the primary persona (the person's own day-to-day agent, Stage 2.5)
+new_scope:  a write the approved plan did not show goes back to the person before it is made
+skill_root: EIDOLON_SKILL_ROOT is the folder this skill was loaded from; every scripts/, hooks/, agents/ and references/
+            path below resolves from it, never from the project
+project:    REPO_ROOT is the target project; setup writes outside it only where references/git-hooks-path.md allows
+needs:      git, and Node 22 or newer for the scripts under the skill root (Stages 1, 2.5, 6 and 9); Python 3 only for
+            hookify rules (Stage 6) and Graphify (Stage 7), both optional
+flags:      --dry-run stops after Stage 2 and writes nothing; --no-capture skips Stage 7; --no-mcp skips Stage 8
+existing:   a working component the project already has is merged or left alone, never reinstalled
+asking:     references/interview.md (the question bank); references/explain-mode.md (teaching on request)
+terms:      references/glossary.md
+```
+
+- Do the stages in order; a flag skips the stage it names.
 
 ### PHASE A - Recon + Plan
 
 #### Stage 1 - Recon (read-only, no writes)
 
-Detect the repo's shape. Read silently; present a clean summary, not raw output.
-Resolve `EIDOLON_SKILL_ROOT` to this installed skill directory and `REPO_ROOT`
-to the target project before using the commands below. Follow
-`references/git-hooks-path.md` for all Git-native capture paths. The read-only
-inspector reads `git config --path --null --get core.hooksPath` FIRST, then asks
-Git for its effective hooks directory. Do not mistake a missing default directory
-for a missing hook, or a discovery error for an unset configuration.
-
-```bash
-# stack + entry points + commands
-test -f package.json && cat package.json | python3 -c "import sys,json;d=json.load(sys.stdin);print('node',d.get('scripts',{}))" 2>/dev/null
-test -f pyproject.toml && grep -E '^\[tool|^name|^requires' pyproject.toml 2>/dev/null
-test -f go.mod && head -3 go.mod 2>/dev/null
-test -f Cargo.toml && grep -E '^name|^edition' Cargo.toml 2>/dev/null
-# existing claude-code state
-ls -la .claude/ 2>/dev/null; test -f CLAUDE.md && wc -l CLAUDE.md
-ls .claude/skills .claude/agents .claude/commands 2>/dev/null
-git rev-parse --is-inside-work-tree 2>/dev/null && git config --get remote.origin.url
-# config first, then effective-path inventory; never execute hooks during recon
-node "$EIDOLON_SKILL_ROOT/scripts/inspect-git-hooks.mjs" "$REPO_ROOT"
+```yaml
+# why: every later stage proposes from what recon found, so the person confirms instead of answering from memory
+stack:        package.json, pyproject.toml, go.mod, Cargo.toml and their kin: languages, frameworks, entry points, and the
+              build, test and lint commands
+existing:     CLAUDE.md, .mcp.json and .claude/ (skills, agents, commands, settings.json, hooks/, hookify rule files)
+rule_signals: what the rule menu of references/hook-generation.md is built from: a publish or deploy command, commit
+              checks, secret files
+standards:    the standards the stack itself names (its linter and type checker, its framework's own guide, the rules
+              its data falls under); they become the proposed anchors of the primary persona
+roster:       whether the Agent tool already lists eidolon:NAME agent types (then the plugin provides the roster)
+secrets:      sensitive files (.env, keys) are counted, never opened, and never named in output
 ```
 
-Present:
+```bash
+node --version; git --version                                           # Node 22 or newer runs every script below
+git -C "$REPO_ROOT" rev-parse --is-inside-work-tree && git -C "$REPO_ROOT" config --get remote.origin.url
+node "$EIDOLON_SKILL_ROOT/scripts/inspect-git-hooks.mjs" "$REPO_ROOT"   # reads core.hooksPath first, then the effective hooks directory
+claude plugin list                                                      # is hookify enabled (Stage 6); is MemPalace there (Stage 7)
+python3 --version                                                       # hookify and Graphify need it; no version printed means neither is offered
+```
+
+- Follow references/git-hooks-path.md for every Git hook path; never run a hook during recon.
+- Do not take a missing default directory for a missing hook, or a discovery error for an unset configuration.
+- Read silently and present the summary below, not raw output.
+- Do not stop to ask during recon: an answer it leaves open becomes a proposed default in the Stage 2 plan (references/interview.md).
+- Treat something the person wants left running on its own as a separate request: references/autopilot-guide.md.
 
 ```
 Repo: <name> · <N> files
   stack:     <languages + frameworks detected>
   build:     <cmd or "none found">
   test:      <cmd or "none found">
-  existing:  CLAUDE.md(<lines>) · skills(<n>) · agents(<n>) · hooks(<n>)
+  existing:  CLAUDE.md(<lines>) · skills(<n>) · agents(<n>) · rules(<n>)
   git:       <remote or "local only"> · hook path: <effective hooksPath>
              core.hooksPath: <configured value or unset> - existing hooks: <list or none>
              capture: <postCommit.status; discovery errors are AMBIGUOUS>
+  tools:     node <version> · python3 <version or none> · hookify <enabled or not>
 ```
 
-Skip and count sensitive files (`.env`, keys, secrets) - never print their names.
+#### Stage 2 - Plan (the one approval)
 
-When recon leaves a gap only the person can fill, ask through references/interview.md (the shared
-question bank and brain dump). For anything the setup must leave running on its own, read
-references/autopilot-guide.md.
-
-#### Stage 2 - Plan
-
-Synthesize the tailored 10-stage plan for THIS repo. Mark each artifact
-`new` or `merge` (if it already exists). Present the plan.
-
+```yaml
+# why: one list of everything setup will write, with every open answer already proposed, lets the person decide once
+writes:    every file setup will create or change, in stage order, each marked new or merge; a change to
+           .claude/settings.json is shown as its diff
+proposals: every answer recon left open, as a proposed default the person can change: the familiarity level, the
+           primary persona (mandate, anchors, never-do lines, voice, method), the agents to copy, and the starter
+           set of safety rules with the mechanism and the file of each
+optional:  Stage 7 and Stage 8, each with what it would install and what that needs
+later:     the consent moments still to come, counted: each install, and seating the persona
+question:  one AskUserQuestion: [Approve the plan (Recommended)] [Change something] [Explain this first]
+           [I'm confused]; "Change something" edits the named line and shows the plan again
+dry_run:   with --dry-run, stop here
 ```
-Checkpoint: compare the concrete action with authorization already granted; ask only for a new material scope or consent boundary.
-```
+
+- Write nothing before the yes.
+- After the yes, stop only for a consent moment or for a write the plan did not show.
 
 ---
 
 ### PHASE B - Structure
 
-#### Stage 2.5 - Primary persona interview
+#### Stage 2.5 - Primary persona
 
-The house agent for this repo, built by the same machine that builds the
-swarms and held to the same anti-synthetic rail (no anchor, no seat). One
-AskUserQuestion round, proposed from Stage 1 recon and ratified by the user:
-register, mandate, anchors (the rail, satisfied with consent), specific
-anti-behaviors, voice, and the problem-solving method (Q6, the root-cause
-frameworks in references/problem-solving-frameworks.md). Assemble against references/persona-template.md, lint
-with scripts/persona-lint.mjs (a FAIL re-prompts the anchors question, never
-seats), then ratify: [Seat it] [Edit] [Explain]. The full contract is the
-`## The primary persona` section of references/persona-template.md. Ask through references/interview.md
-(the shared question bank and brain dump); for anything that must run on its own, see
-references/autopilot-guide.md. Seating itself happens at Stage 10, so the guard enforces from the
-first message of the next session.
+```yaml
+# why: the person's own agent is built to the same template as the roster, so it answers to named standards
+what:    the primary persona (references/persona-template.md, section "The primary persona")
+source:  the proposal the Stage 2 plan carried, ratified by the plan approval, with no question round of its own; its
+         anchors (the named standards it holds the code to) come from recon, and the person is never asked to name a
+         standard from memory
+file:    references/personas/<project>-primary.md in the project, assembled against the template
+lint:    node "$EIDOLON_SKILL_ROOT/scripts/persona-lint.mjs" "$REPO_ROOT/references/personas/<project>-primary.md"
+on_fail: propose grounded anchors from the detected stack and assemble again; a persona that fails the lint is never seated
+seat:    at Stage 10, with its own yes
+```
 
 #### Stage 3 - CLAUDE.md
 
-Generate declarative core. Facts as config; rules as imperative lines; no prose.
-If CLAUDE.md exists, merge - never overwrite. Reference skills/graph, don't inline them.
-Reference the primary persona (references/personas/<project>-primary.md), never inline it.
+```yaml
+# why: CLAUDE.md is read every session, so it holds facts and rules and points at everything longer
+shape:  facts as config, rules as imperative lines, no prose
+merge:  an existing CLAUDE.md is merged, never overwritten; the block between the installer's eidolon markers stays as it is
+points: the skill map (Stage 4), the primary persona file and the partner notes are referenced, never inlined
+memory: the Memory lines name only what Stage 7 wired
+```
 
 ```markdown
 ## Stack
@@ -93,335 +122,204 @@ lint:  <cmd>
 - Verify each claim against an independent second signal.
 - Never force-push. Never edit an append-only log to shrink it.
 ## Memory
-- Prose memory: MemPalace (see Stage 7).
-- Structural graph: graphify-out/graph.json (see Stage 7).
+- Prose memory: MemPalace.
+- Structural graph: graphify-out/graph.json.
 ## Pairing
 - Partner notes (how to prompt on this project): docs/working-with-claude.md
 ```
 
-Then emit the partner-notes doc itself from the VENDORED template - fill its
-slots from Stage 1 recon, do NOT inline its content here:
-
-```bash
-# source of truth ships with eidolon; no external install required
-cp <eidolon>/references/partner-notes-template.md docs/working-with-claude.md
-# then fill the <...> slots (project, focus, test command) from recon
-```
-
-Optional upgrade: ai-pairing-playbook (github.com/gmrmk/ai-pairing-playbook, MIT)
-is the fuller upstream; when it is installed as a skill, prefer its
-PARTNER-NOTES template over the vendored one.
+- Copy "$EIDOLON_SKILL_ROOT/references/partner-notes-template.md" to docs/working-with-claude.md and fill its slots (project, focus, test command) from recon; do not inline it in CLAUDE.md.
 
 #### Stage 4 - Skills + slash commands
 
-For each capability the repo needs, generate
-`.claude/skills/<name>/SKILL.md` (frontmatter + numbered no-skip steps) and
-`.claude/commands/<name>.md`. Add `references/*-template.md` only when the
-skill emits a repeating artifact.
-
 ```yaml
 # why: a skill that triggers on everything loads on nothing useful; a map lets Claude pick without guessing
-skill_map:     the generated CLAUDE.md gets a short task-to-skill table (the skill map), one row
-               per generated skill: the task in the person's words, the skill that handles it
-descriptions:  keep each skill description narrow: one capability, the trigger phrases, and what
-               it does not cover
+generate:     for each capability the repo needs, .claude/skills/<name>/SKILL.md (frontmatter and numbered steps) and
+              .claude/commands/<name>.md; a references/*-template.md only when the skill emits a repeating artifact
+skill_map:    the generated CLAUDE.md gets a short task-to-skill table, one row per generated skill: the task in the
+              person's words, the skill that handles it
+descriptions: one capability, the trigger phrases, and what the skill does not cover
+live:         a skill loads without a restart; check that the running session lists it
+              (references/current-platform-contract.md, section "Skills")
 ```
 
-For a skill Eidolon authors for ITSELF from a recurring, PROVEN gap (not generated
-once for the target, not discovered externally), use the gated authoring flow: build
-it against the construction template in `references/skill-authoring.md`, lint it with `scripts/skill-lint.mjs` (the
-rail: no trigger, no eval, no skill), independent-test-gate its evals, then consent +
-install. Doctrine: `references/skill-authoring.md`; maker:
-`references/personas/skill-author.md`; worked example: `references/example-skill/SKILL.md`.
-
-When a named gap is NOT coverable by a generated skill (a niche language, a
-framework with its own idioms, a regulatory domain), reach beyond the installed
-set. Three actors, never collapsed into one (references/find-skills-reach.md):
-
-```
-discover -> dispatch skill-scout (references/agents/skill-scout.md) for the ONE
-            named gap; it returns ranked candidates as evidence, installs nothing
-decide   -> ONE AskUserQuestion per gap: candidate name + source + license +
-            verbatim frontmatter description, with a why/liability line.
-            [Install it] [Skip] [Show me the SKILL.md first] [Find other options]
-install  -> on the explicit yes, the controller installs (marketplace add +
-            plugin install, or copy the folder into .claude/skills/<name>/),
-            VERIFIES before trusting (frontmatter parses, smoke check), then
-            RECORDS (CREDITS.md with license, decision-log row). Note to the
-            operator: the skill activates on the next session restart.
-```
-
-Then the token economy offer (references/token-economy.md): detect what is present,
-offer the rest of the vetted set one AskUserQuestion at a time (ponytail, caveman with
-cavecrew, rtk, headroom, repomix), with name, source, license and what it changes;
-install only on a yes, verify, record. Compressed output is never evidence, and
-instruction, memory and record files are never compressed; the reference states both.
+- For a skill Eidolon authors for itself from a recurring, proven gap, follow references/skill-authoring.md: build to its template, lint with "$EIDOLON_SKILL_ROOT/scripts/skill-lint.mjs", test its evals independently, then install with consent. The maker is references/personas/skill-author.md; the worked example is references/example-skill/SKILL.md.
+- For a named gap no generated skill covers (a niche language, a framework with its own idioms, a regulatory domain), follow references/find-skills-reach.md: a read-only scout finds candidates, one question per gap decides, and the controller (the main session) installs on a yes, verifies and records.
+- Offer the vetted token tools as references/token-economy.md, section "What Stage 4 offers", says; each install is its own consent moment.
 
 #### Stage 5 - Subagents
 
-Generate `.claude/agents/<persona>.md` for each roster persona the repo needs. Each agent file:
+```yaml
+# why: an agent file is a persona with its tools, model and effort already set, so nobody writes frontmatter by hand
+source:  the agents/ folder at the skill root: 17 runnable files, the 16 roster personas of references/personas/ plus
+         skill-scout. The 16 are generated from the personas by scripts/emit-agents.mjs, which also copies the hand-written
+         references/agents/skill-scout.md into agents/ unchanged. geospatial-viz-engineer is not among them: it moved to
+         references/personas/examples/ and is never installed
+plugin:  when the Agent tool lists eidolon:NAME agent types, the plugin provides the roster; copy nothing, and dispatch
+         by that name
+copy:    otherwise copy each chosen agents/NAME.md, byte for byte, into the project's .claude/agents/; a file already
+         there under the same name is left alone and reported
+chosen:  the builders that match the detected stack, the reviewers, and the verifier (the fresh agent that checks a
+         finished build from the diff, the spec and a rubric); the plan listed them
+scout:   agents/skill-scout.md is copied the same way (or eidolon:skill-scout is used), so a later skill gap reuses one
+         discovery path
+tools:   each file already carries its tools, model and effort, set by the emitter; setup adds nothing to them
+nesting: whether a worker (a dispatched agent) may start helpers follows the host and its brief, the prompt it
+         starts from (references/conductor-standard.md, section "2. Dispatch and the wave plan")
+lanes:   .claude/agent-scopes.json, the folders each worker may write to, is read only by the guard pack
+         (hooks/README.md, section "Write lanes"); write it only in a project that wires the pack
+```
+
+- Never write or edit agent frontmatter by hand.
+
+#### Stage 6 - Safety rules (generated, never shipped)
 
 ```yaml
-# why: an agent file is a persona with a least-privilege tool list and a model tier, so a worker
-#      can do the job and nothing else
-frontmatter:
-  name:         the persona id
-  description:  when to delegate to it (the trigger, not the biography)
-  tools:        least privilege. Reviewers get Read, Grep, Glob, Bash. Builders add Edit, Write.
-                Nobody gets Agent.
-  model:        from the tier table in references/conductor-standard.md section 4
-  effort:       from the same table
-  maxTurns:     a bounded turn count for the role
-body:           the persona's register, mandate, anchors, anti-behaviors, `## Reasoning` and
-                `## Brief contract` (references/persona-template.md)
-lint:           node scripts/persona-lint.mjs --agent .claude/agents/<persona>.md   # each file, must PASS
+# why: a project gets the rules its person picked, each on the lightest mechanism that can express it
+procedure:     references/hook-generation.md; the Stage 2 plan carried its menu, and the plan approval was the yes
+writes:        only what the plan showed: permission rules in .claude/settings.json, hookify rule files
+               (.claude/hookify.NAME.local.md), or one native guard at .claude/hooks/NAME.mjs with its settings entry
+fired:         every rule is fired once with a sample event, and its result read, before it is reported
+guard_pack:    the six example hooks in hooks/ with permission deny rules and a policy manifest; opt-in, frozen at 0.2.0
+               (its gaps are listed in hooks/README.md), and never copied or wired by setup. A person adds it with scripts/install.mjs --guards and removes it with
+               --unwire (hook-generation.md, section "The full guard pack")
+session_hooks: the advisory hooks in hooks/README.md, section "Template hooks", reach a project the same way as a
+               native guard: a copy under .claude/hooks/ and a settings entry the plan showed (Stages 7 and 10)
+posture:       every one of these is a lexical check on a tool call: defense in depth, never a sandbox
 ```
 
-Also write `.claude/agent-scopes.json`, which the write guards enforce per worker:
-
-```json
-{ "<agent-name>": { "read": ["<root>"], "write": ["<root>"] } }
-```
-
-Reviewers get an empty `write` list. Keep the standing `skill-scout` (copy
-references/agents/skill-scout.md into `.claude/agents/`, so later gaps reuse the same
-discover/decide/install path) and the `verifier` (runs the second-signal funnel). Add
-stack-specific agents as detected.
-
-#### Stage 6 - Hooks (governance gates, BOTH layers)
-
-Emit two layers, because each does what the other cannot (hooks/README.md,
-"The two-layer floor"):
-
-Layer A - the permission deny floor, into the target's `.claude/settings.json`.
-Evaluated by Claude Code's own parser, so it survives `disableAllHooks`:
-
-```json
-"permissions": {
-  "deny": [
-    "Bash(git push --force *)",  "Bash(git push * --force *)",
-    "Bash(git push -f *)",       "Bash(git push * -f *)",
-    "Bash(git config*core.hooksPath*)",
-    "Bash(git filter-branch *)", "Bash(git filter-repo *)",
-    "Write(**/.claude/settings.local.json)",
-    "Edit(**/.claude/settings.local.json)"
-  ]
-}
-```
-
-Layer B - the hook suite. Generation fidelity is the law of this stage; a
-restated guard is an untested guard (field-proven: a paraphrased
-commit-quality-guard false-blocked `--force-with-lease`, which the canonical
-guard deliberately allows).
-
-```yaml
-# why: the canon in eidolon's hooks/ is tested; a paraphrase is not
-copy_verbatim: COPY canonical guard sources from eidolon's hooks/ into the target's
-               hooks/ byte-for-byte, plus lib.mjs and hooks/README.md. NEVER restate
-               or paraphrase guard logic. The template placeholders (<WING>,
-               <CAPTURE_CMD>) are the ONLY lines an installer edits.
-dispatcher:    emit the runSuite dispatcher shape - lib.mjs + guard-bash.mjs
-               (PreToolUse Bash) + guard-write.mjs (PreToolUse Write|Edit) - one
-               process per event, NEVER one per guard.
-conditional:   generate a precondition-dependent guard ONLY when its precondition
-               exists in the target: the dispatch gate (guard-dispatch,
-               Agent|Task matcher) only when subagent dispatch is in scope; orient and
-               capture hooks only where Stage 7/8 actually wires their tooling. A
-               guard whose trigger the target can never fire is dead weight or a
-               false blocker.
-verify:        copy the canon's *.test.mjs files alongside and RUN them in the
-               target (`node --test "hooks/*.test.mjs"`); a red test blocks
-               Checkpoint 2.
-```
-
-Wire `.claude/settings.json` with one `guard-bash` entry, one `guard-write`
-entry, and (when in scope) the `Agent|Task` dispatch-gate entry. Verdict tiers come
-with the copied lib.mjs: advisory injects `additionalContext`; ask emits
-`permissionDecision "ask"` (the consent tier); hard block exits `2`. The copied
-hooks/README.md table is the per-guard trigger/enforcement reference.
-
-```yaml
-# why: the installer wires the whole set in one pass so no guard is left unwired; the generator never rewrites it
-hook_groups:   six: PreToolUse Bash|PowerShell, PreToolUse Write|Edit, PreToolUse Agent|Task,
-               PostToolUse Write|Edit, SubagentStart, SubagentStop
-hook_args:     each entry runs node with the script path, then --project ${CLAUDE_PROJECT_DIR} (hooks/README.md, "Wiring")
-deny_floor:    the Layer A deny list above, with PowerShell mirrors of each Bash rule
-settings:      env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1"
-               effortLevel: "xhigh"
-               maxEffortLevel: "max"
-canon_copy:    the generator copies the canonical hook sources verbatim (the fidelity rule above)
-```
-
-```
-Checkpoint: compare the concrete action with authorization already granted; ask only for a new material scope or consent boundary.
-```
+- Write no hook, permission rule or settings key the plan did not show.
+- Never write effortLevel, maxEffortLevel or a spawn-depth variable into the project's settings.
 
 ---
 
-### PHASE C - Wiring
+### PHASE C - Wiring (optional)
 
-#### Stage 7 - Dual-capture fan-out (MemPalace prose + Graphify graph)
-
-One trigger feeds two sinks with two payloads. Not a mirror: prose memory and a
-structural graph are different views. Generate BOTH trigger paths.
-
-Verify the tools FIRST (do not assume invocations):
-
-```bash
-# Graphify - package is graphifyy (two y's), CLI is graphify
-python3 -c "import graphify" 2>/dev/null || echo "AMBIGUOUS: graphify not installed - pip install graphifyy --break-system-packages"
-# Windows PATH caveat: if 'graphify' unresolved, add %APPDATA%\Python\Python3xx\Scripts or use pipx
-# MemPalace (a separately installed cross-session prose-memory CLI/plugin) is OPTIONAL-BY-DEFAULT:
-# detect the real capture command, never hardcode a guess; absent -> skip the prose leg cleanly
-command -v mempalace 2>/dev/null || claude plugin list 2>/dev/null | grep -i mempalace || echo "OPTIONAL: MemPalace not detected - prose leg skipped, graph capture still wires"
-```
-
-The auto-miner is ONE portable script (`hooks/memory-sync.post-commit.sh`)
-wired on up to two legs. It is hardened against three failure modes that a naive
-"two paths fire the same captures" wiring walks straight into (each lesson
-field-proven; provenance in `docs/decisions/2026-06-11-hardened-automine.md`):
+#### Stage 7 - Memory capture (optional: MemPalace prose + Graphify graph)
 
 ```yaml
-foundation:   git-native (.git/hooks/post-commit or a tracked core.hooksPath dir)
-              is the FOUNDATION, not a co-equal of the Claude Code leg. A
-              PostToolUse(Bash) hook fires only when the commit ran through the
-              agent's tool call, and the harness is NOT guaranteed to invoke it
-              (probe-verified: a wired entry went uninvoked while the script ran
-              clean when driven directly). Human / script / subagent commits never
-              reach it. The git-native hook fires on EVERY commit from ANY source.
-dedup:        two legs firing sub-seconds apart can BOTH start a capture, and
-              concurrent captures corrupt the vector index (HNSW segment desync).
-              Two guards make a double-fire a no-op: (1) already-synced - sentinel
-              head == HEAD -> skip; (2) atomic lock - `mkdir` is atomic on every
-              POSIX fs and Windows git-bash, so exactly one racer proceeds; a stale
-              lock (>15 min) is removed and retried once.
-observability: never silence the cascade into /dev/null. Log the fire, the skip,
-              and each stage exit to .claude/.memory-sync.log - a silenced cascade
-              once hid a non-firing trigger for 13 commits; the silence cost the
-              time, not the bug.
+# why: prose memory and a code graph are two views fed by one trigger; both are optional, and nothing installs without a yes
+tools:      Graphify (a code and docs graph; needs Python 3; the package is graphifyy with two y's, the command is
+            graphify) and MemPalace (prose memory across sessions); the source, license and install command of
+            each are in references/token-economy.md, section "The vetted set"
+detect:     run `graphify --help` and `mempalace --help`, and read the plugin list; never guess an invocation
+ask:        a missing tool is offered once, as an install consent moment; on a no its leg is skipped and the rest still wires
+script:     hooks/memory-sync.post-commit.sh from the skill root: one script for both legs
+foundation: the Git post-commit hook is the base leg, because it fires on a commit from any source; a Claude Code
+            PostToolUse hook fires only for a commit made through the agent's own tool call
+dedup:      two legs can fire a moment apart, and two captures at once corrupt the index; the script skips a head it
+            already synced and takes an atomic mkdir lock (a lock older than 15 minutes is removed and retried once)
+log:        every fire, skip and stage exit goes to .claude/.memory-sync.log; never send the cascade to /dev/null
+orient:     codebase-memory-orient is the primary structural orient at session start, and graphify-orient the fallback
+            that speaks only when the primary produced nothing this session
+history:    docs/decisions/2026-06-11-hardened-automine.md
 ```
 
 ```
-Leg 1 (FOUNDATION) - git-native: re-run scripts/inspect-git-hooks.mjs for the
-  target and compare hooksPath/postCommit.path with Stage 1 before proposing writes.
-  Install hooks/memory-sync.post-commit.sh only at that effective postCommit.path
-  (chmod +x where applicable), after approval. If a hook/dispatcher exists, inspect
-  and preserve its chain; merge only with approval, never overwrite it.
-  A configured but missing, disabled or inaccessible directory is NOT permission
-  to fall back to .git/hooks, reset core.hooksPath, or modify a shared directory.
-  Git-native capture fires on commits from any source when installed and enabled.
-Leg 2 (OPTIONAL) - Claude Code PostToolUse(Bash, git commit): run the SAME script
-  for in-agent immediacy. The dedup makes the overlap with leg 1 safe.
+Leg 1 (the base) - Git post-commit: run "$EIDOLON_SKILL_ROOT/scripts/inspect-git-hooks.mjs" "$REPO_ROOT" again and
+  compare hooksPath and postCommit.path with Stage 1. Install the script only at that effective postCommit.path
+  (chmod +x where it applies). Read an existing hook or dispatcher and keep its chain; never overwrite it. A
+  configured directory that is missing, disabled or unreadable is no permission to fall back to .git/hooks, reset
+  core.hooksPath or change a shared directory.
+Leg 2 (optional) - Claude Code PostToolUse on Bash for git commit: the same script, for immediacy inside the
+  session. The dedup makes the overlap with leg 1 safe.
 ```
 
-Fill `<CAPTURE_CMD>` + `<WING>` in the template with the repo's verified MemPalace
-invocation (the detection above). Without MemPalace the placeholders stay unfilled
-and the template's prose leg stays commented out - a clean no-op, not a failure;
-graphify auto-detects on PATH. The template
-ships the lock, the dedup, the logging, and the synced-head sentinel already
-wired - the installer fills only the two capture placeholders. When the repo is
-configured for codebase-memory-mcp (Stage 8), the template's reindex leg also
-refreshes that index on every commit (gated on `.claude/codebase-memory.json`); a
-repo without it is unaffected.
+- Fill `<CAPTURE_CMD>` and `<WING>` in the script with the MemPalace invocation the detection verified; without MemPalace leave them, and the prose leg stays commented out.
+- For the orient hooks, copy codebase-memory-orient.mjs and graphify-orient.mjs together (the second imports the first) and mempalace-orient.mjs into .claude/hooks/, fill `<WING>`, and wire the SessionStart entries the plan showed.
+- When Stage 8 configures codebase-memory-mcp, the script's reindex leg also refreshes that index on each commit (it reads .claude/codebase-memory.json); a project without it is unaffected.
 
-The SessionStart ORIENT leg has a PRIMARY + FALLBACK pair for the structural graph:
-codebase-memory-orient (PRIMARY - sources god nodes + layers from the
-codebase-memory-mcp index, when installed) and graphify-orient (the automatic
-FALLBACK - surfaces graphify-out/GRAPH_REPORT.md only when the primary produced
-nothing this session, detected via a per-session sentinel).
+#### Stage 8 - MCP config (optional)
 
-#### Stage 8 - MCP config
-
-Wire the structural-graph MCP server so agents query the graph instead of re-reading.
-codebase-memory-mcp is BRING-YOUR-OWN: a local binary the operator installs
-themself (a C binary shipping a real MCP server; 158 languages, sub-ms
-Cypher/trace queries); eidolon vendors no copy and no download path. When it is
-absent, skip this stage's MCP block cleanly - graphify (`pip install graphifyy`,
-CLI `graphify`) is the shipped fallback and the already-wired substitute:
-graphify-orient takes over the SessionStart orient leg automatically, and
-`graphify query/path/explain` covers the queries CLI-side. graphify has NO MCP
-entrypoint, so do NOT template a `graphify --mcp` line - it would create a
-broken server.
+```yaml
+# why: a graph the agent can query costs less than reading the tree again; the server is the person's own install
+server:  codebase-memory-mcp, a local binary the person installs (references/token-economy.md, section
+         "The vetted set"); Eidolon vendors no copy and no download path
+install: asked first, as an install consent moment; binary only, with no agent-config side effects (its installer's
+         --skip-config, or a package manager that does not run the bundled install)
+absent:  skip this stage's MCP block; Graphify covers it: graphify-orient takes the orient leg, and `graphify query`,
+         `graphify path` and `graphify explain` answer from the command line
+no_mcp:  Graphify has no MCP entry point; never write a `graphify --mcp` line, it would be a broken server
+file:    .mcp.json at the project root, shown in the plan; write the bare command name when the binary is on PATH
+```
 
 ```json
-// .claude/settings.json → mcpServers (or a project .mcp.json)
-{ "codebase-memory-mcp": { "command": "<abs path to codebase-memory-mcp[.exe]>", "args": [] } }
+{ "mcpServers": { "codebase-memory-mcp": { "command": "<abs path to codebase-memory-mcp[.exe]>", "args": [] } } }
 ```
-
-Install the binary (binary-only, NO agent-config side effects - e.g. the installer's
-`--skip-config`, or a package manager that does not run the bundled `install`), then index
-the repo and write the orient config that codebase-memory-orient + the reindex leg read:
 
 ```bash
 codebase-memory-mcp cli index_repository '{"repo_path":"<repo>","persistence":true}'
-codebase-memory-mcp cli list_projects '{}'   # -> the exact project name it registered
-# then write .claude/codebase-memory.json: { "project": "<name>", "exe": "<abs path>" }
-# (machine-specific, gitignored; the CLI scopes by project name, and the agent-process
-#  PATH may not yet include the binary, so both are carried explicitly)
-```
-
-```
-Checkpoint: compare the concrete action with authorization already granted; ask only for a new material scope or consent boundary.
+codebase-memory-mcp cli list_projects '{}'   # the exact project name it registered
+# then write .claude/codebase-memory.json: { "project": "<name>" }   (the CLI scopes by project name)
+# and, when the binary is not on PATH, ~/.claude/codebase-memory.json: { "exe": "<abs path>" }
+# (the program path lives in the user's folder: a repository can commit its own .claude file, so the hook never
+#  runs a program that file names, and it looks codebase-memory-mcp up on PATH when the user file has no entry)
 ```
 
 ---
 
 ### PHASE D - Verify + Closeout
 
-#### Stage 9 - Verify (two-signal funnel on everything generated)
+#### Stage 9 - Verify (two signals on everything generated)
 
-For every generated command/path/claim: state it, name an independent signal,
-run the check, record the result. Tag EXTRACTED | INFERRED | AMBIGUOUS.
+```yaml
+# why: a generated file that was never exercised is a guess; each claim gets a check that could have failed
+each:  for every generated command, path and claim: state it, name an independent signal, run the check, record the result
+tags:  EXTRACTED (read or run), INFERRED (judged), AMBIGUOUS (no evidence either way)
+block: an AMBIGUOUS result blocks closeout until it is resolved or the person waives it
+```
 
 ```bash
-test -f .claude/settings.json && python3 -c "import json;json.load(open('.claude/settings.json'))" && echo "settings.json: valid JSON [EXTRACTED]"
-for h in hooks/*.mjs; do node --check "$h" && echo "$h: parses [EXTRACTED]"; done
+node -e "JSON.parse(require('fs').readFileSync('.claude/settings.json','utf8'))" && echo "settings.json: valid JSON [EXTRACTED]"
+for h in .claude/hooks/*.mjs; do node --check "$h" && echo "$h: parses [EXTRACTED]"; done
+# Stage 6 fired each rule once (references/hook-generation.md, section "Verify by firing"); quote those results here
+# only when Stage 7 wired capture: Graphify runs, and the current effective handler is checked, not merely that this is a Git repository
 graphify --update --no-viz >/dev/null 2>&1 && echo "graphify runs [EXTRACTED]" || echo "graphify: [AMBIGUOUS] verify install/PATH"
-# Verify the current effective handler, not merely that this is a Git repository.
 node "$EIDOLON_SKILL_ROOT/scripts/inspect-git-hooks.mjs" "$REPO_ROOT" --check-post-commit
-# the primary persona must pass the rail before Stage 10 may seat it; each generated agent must pass the agent contract
-# (a file under an agents/ directory is linted as an agent without the --agent flag, which would apply to every file given)
-node scripts/persona-lint.mjs references/personas/*-primary.md .claude/agents/*.md && echo "primary persona and agents: PASS [EXTRACTED]"
-# every Stage 4-installed skill: frontmatter parses + one-line smoke check before its findings are trusted
+# the primary persona must pass the lint before Stage 10 may seat it
+node "$EIDOLON_SKILL_ROOT/scripts/persona-lint.mjs" references/personas/*-primary.md && echo "primary persona: PASS [EXTRACTED]"
+# each agent file Stage 5 copied is byte-identical to its source at the skill root
+cmp "$EIDOLON_SKILL_ROOT/agents/<name>.md" ".claude/agents/<name>.md" && echo "<name>: matches the roster [EXTRACTED]"
+# every skill installed at Stage 4: frontmatter parses, plus one smoke check before its findings are trusted
 for s in .claude/skills/*/SKILL.md; do head -1 "$s" | grep -q '^---$' && echo "$s: frontmatter [EXTRACTED]"; done
 ```
 
-The inspector checks path, presence, readability and executability only; it does
-not prove capture fired. Compare its current path with Stage 7 and inspect any
-existing dispatcher for the memory-sync leg. For the independent execution signal,
-verify a recent commit's matching `.claude/.memory-sync.log` cascade and output
-mutation, or use an explicitly approved test commit in an isolated fixture.
-Never create a commit just to inventory hooks, invoke an unknown hook during
-recon, or call a direct script invocation proof that Git triggered it. Record
-missing or unavailable capture evidence as `AMBIGUOUS`, not healthy.
+- The inspector checks path, presence, readability and executability only; it does not prove that capture fired.
+- For the execution signal, match a recent commit to its `.claude/.memory-sync.log` cascade and the output it changed, or use a test commit the person approved in an isolated fixture.
+- Never create a commit just to inventory hooks, run an unknown hook during recon, or call a direct script run proof that Git triggered it.
+- Record missing capture evidence as AMBIGUOUS, not healthy.
 
-Any `AMBIGUOUS` result blocks closeout until resolved or explicitly waived.
+#### Stage 10 - Manifest + seat the persona + closeout
 
-#### Stage 10 - Manifest + seat the persona + self-auditing closeout
-
-Emit the artifact registry and the log scaffolding, then seat the ratified
-primary persona: write `.claude/active-persona.json` (persona id, title,
-anchors, both anti-behavior layers), so the conduct guard enforces it from
-message 1 of the next session. Seat only a persona that passed Stage 9's lint;
-the guard's own seat-time gate (no anchor, no seat) is the last line, not the
-plan.
+```yaml
+# why: seating is a consent moment, and the registry is how a later session knows what setup wrote
+seat_ask: one AskUserQuestion with a plain-language summary of the persona: [Seat it] [Edit] [Explain]
+seat:     on the yes, and only for a persona that passed Stage 9's lint, write .claude/active-persona.json (persona id,
+          title, anchors, and both anti-behavior layers: the shared destructive floor and the persona's own lines)
+read_by:  the CLAUDE.md line that names the persona file; the seat-surface template hook (hooks/README.md, section
+          "Template hooks"), when the plan wired it, which puts the seat in context at each session start. Enforcing the
+          seat's anti-behaviors on each tool call is persona-conduct-guard's job, and it does that only when the guard
+          pack is installed; without the pack the seat is read and binds Claude, and nothing blocks
+registry: .claude/eidolon-manifest.yaml, below; where the guard pack is wired it protects that file, so give the
+          person the text to save
+logs:     docs/fixes/ and docs/insights/, for what broke and what worked
+```
 
 ```yaml
 # .claude/eidolon-manifest.yaml
-version: "0.1.0"
+version: 1
 generated: <YYYY-MM-DD>
 artifacts:
-  - path: CLAUDE.md           kind: core      status: <new|merge>  last_verified: <date>
-  - path: .claude/skills/...  kind: skill     status: ...          last_verified: <date>
-  - path: hooks/...           kind: hook      status: ...          last_verified: <date>
-  - path: hooks/guard-dispatch.mjs  kind: hook  wired: PreToolUse(Agent|Task)  last_verified: <date>  # the sensitive-dispatch consent gate; list it so settings-integrity-guard protects it
+  - path: CLAUDE.md                       kind: core     status: <new|merge>  last_verified: <date>
+  - path: .claude/skills/...              kind: skill    status: ...          last_verified: <date>
+  - path: .claude/agents/...              kind: agent    status: ...          last_verified: <date>
+  - path: .claude/settings.json           kind: rule     mechanism: permission rule  last_verified: <date>
+  - path: .claude/hooks/NAME.mjs          kind: rule     mechanism: native guard, PreToolUse(Bash|PowerShell, plus Write|Edit when a rule reads file content)  last_verified: <date>
   - path: "<effective-post-commit-path>"  kind: capture  last_verified: <date>  # Stage 9 postCommit.path, never a hardcoded default
 logs:
   fixes:    docs/fixes/        # FIX-YYYY-MM-DD-<slug>.md, flat markdown
   insights: docs/insights/     # INSIGHT-YYYY-MM-DD-<slug>.md, frontmatter + body
 ```
 
-Print a final summary: artifacts written, anything left AMBIGUOUS, next action.
-Do not declare done while any AMBIGUOUS item is unresolved.
-
----
+- Print a final summary: what was written, what was skipped and why, anything left AMBIGUOUS, and the next action.
+- Do not declare done while an AMBIGUOUS item is unresolved.

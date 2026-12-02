@@ -15,7 +15,7 @@
 // `graphify update`; staleness is surfaced and the refresh is one named command, so
 // the hook stays fast and never races the post-commit sync. Additive, never blocks,
 // never crashes a session start (sibling of session-restore / the conductor standard
-import { execFileSync } from "node:child_process";
+import { execFileTrusted } from "./trusted-exe.mjs";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { primarySentinelPath } from "./codebase-memory-orient.mjs";
@@ -57,7 +57,7 @@ process.stdin.on("end", () => {
   const m = md.match(/Built from commit:\s*`?([0-9a-f]{7,40})`?/i);
   if (m) builtFrom = m[1].slice(0, 8);
   let head = "";
-  try { head = execFileSync("git", ["rev-parse", "--short=8", "HEAD"], { cwd, encoding: "utf8" }).trim(); } catch {}
+  try { head = execFileTrusted("git", ["rev-parse", "--short=8", "HEAD"], { cwd, encoding: "utf8" }).trim(); } catch {}
   const stale = !!(builtFrom && head && !head.startsWith(builtFrom) && !builtFrom.startsWith(head));
   const freshness = builtFrom
     ? stale

@@ -23,7 +23,10 @@ export function appendLog(root, entry) {
 }
 export function readLog(root) {
   try {
-    return readFileSync(logPath(root), 'utf8').split('\n').flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } });
+    // Only plain objects count as rows: a line that is null, a number, a string or an array would make a reader throw.
+    return readFileSync(logPath(root), 'utf8').split('\n').flatMap(line => {
+      try { const row = JSON.parse(line); return row && typeof row === 'object' && !Array.isArray(row) ? [row] : []; } catch { return []; }
+    });
   } catch { return []; }
 }
 
@@ -38,7 +41,8 @@ const brief = j => isDispatch(j.tool_name) && typeof j.tool_input?.prompt === 's
 
 // The tier a dispatch runs at (conductor-standard section 4): the model named on the call, else the model line of
 // the agent file (.claude/agents/<type>.md in the project, then in the home directory), else a plugin agent's own
-// definition. A dispatch that names none is asked to choose, so every tier is a decision and lands in the log.
+// definition. A dispatch that names none is advised and logged with a null tier. It is not asked: the host default is
+// to inherit, and an ask is a denial when nobody is present (docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md).
 function agentFileModel(root, type) {
   if (typeof type !== 'string' || !/^[A-Za-z0-9_-]+$/.test(type)) return null;
   for (const dir of [join(root, '.claude', 'agents'), join(homedir(), '.claude', 'agents')]) {
@@ -58,7 +62,7 @@ export function tierOf(root, ti) {
 export function evalModelTier(j) {
   if (!isDispatch(j.tool_name) || typeof j.tool_input?.prompt !== 'string') return null;
   if (tierOf(policyRoot(j), j.tool_input)) return null;
-  return {kind: 'ask', label: 'DISPATCH GUARD', why: 'no model tier: set model on the call (opus for judgment on risky code, sonnet for build and research, haiku for mechanical work) or give the agent file a model line (conductor-standard section 4)'};
+  return {kind: 'advise', label: 'DISPATCH GUARD', why: 'no model tier: set model on the call (opus for judgment on risky code, sonnet for build and research, haiku for mechanical work) or give the agent file a model line (conductor-standard section 4)'};
 }
 
 export function evalWorkerRecursion(j) {

@@ -8,7 +8,7 @@
 // Covers the suite as a whole: removing the entire hooks directory disables every
 // gate at once, so `rm -rf hooks` is as blocked as `rm hooks/guard.mjs`. Replacing
 // a hook is the ask/block case: `cp x hooks/lib.mjs`, `> hooks/lib.mjs`, `sed -i`, or a Write/Edit whose path is
-// under hooks/ or inside any directory named hooks that holds a wired guard. A hooks
+// under hooks/, .git/hooks/ or .claude/hooks/, or inside any directory named hooks that holds a wired guard. A hooks
 // directory nested in the source tree (src/hooks/) is application code and is not
 // this guard's business (shell-operation.mjs protectedKind draws that line).
 //
@@ -22,12 +22,13 @@ import { runHook, emitVerdict, withoutMessage } from "./lib.mjs";
 import { actorIdentity, fileTarget, policyRoot } from "./operation.mjs";
 import { gitOperations, overridesHooksPath, shellPathFacts, tolerant } from "./shell-operation.mjs";
 
-// The proposed path is a hook file: under the project hooks/ (or .git/hooks/), or inside a
-// directory named hooks that holds a wired guard. The cwd comes from the event, never the process.
+// The proposed path is a hook file: under the project hooks/, .git/hooks/ or .claude/hooks/ (where a project keeps its own
+// wired guard, references/hook-generation.md), or inside a directory named hooks that holds a wired guard. The cwd comes
+// from the event, never the process.
 function writesHookFile(j) {
   let root, path;
   try { root = policyRoot(j); path = fileTarget(j); } catch { return false; } // runtime-integrity-guard owns path escapes
-  if (/^(?:\.git\/)?hooks\//i.test(relative(root, path).replace(/\\/g, "/"))) return true;
+  if (/^(?:\.git\/|\.claude\/)?hooks\//i.test(relative(root, path).replace(/\\/g, "/"))) return true;
   for (let dir = dirname(path); dir !== root && dir !== dirname(dir); dir = dirname(dir))
     if (basename(dir).toLowerCase() === "hooks" && ["guard-bash.mjs", "guard-write.mjs"].some((f) => existsSync(join(dir, f)))) return true;
   return false;
@@ -50,7 +51,8 @@ export const evalHookIntegrity = tolerant((j) => {
     return B("changing the hooks path disables the suite. The hooks are not optional.");
   if ((/\bchmod\b/i.test(bare) && suite) || facts.some((f) => f.op === "attr" && (f.kind === "hooks" || f.kind === "authority")))
     return B("chmod on a hook changes how it runs. Do not alter hook permissions.");
-  if ((/\b(?:mv|rm|rmdir|del|Remove-Item|Move-Item|Rename-Item|mi|rni)\b/i.test(bare) && suite) || facts.some((f) => f.kind === "hooks" && f.op === "delete"))
+  // ri, rd and erase are PowerShell aliases of Remove-Item, as mi and rni are of Move-Item and Rename-Item.
+  if ((/\b(?:mv|rm|rmdir|del|Remove-Item|Move-Item|Rename-Item|mi|rni|ri|rd|erase)\b/i.test(bare) && suite) || facts.some((f) => f.kind === "hooks" && f.op === "delete"))
     return B("moving or deleting a hook (or the hooks directory) disables it. Fix a wrong gate in the open, do not remove it.");
   if (facts.some((f) => f.kind === "hooks" && f.op))
     return E("this shell operation overwrites, appends to or re-permissions a hook file. A worker cannot edit the gates; return the change to the controller.");

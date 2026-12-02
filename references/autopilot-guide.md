@@ -1,9 +1,9 @@
 # Autopilot: loops, goals and routines, guided
 
-The conductor reads this file when the person wants something to run on its own:
+The conductor (the main session; terms are in references/glossary.md) reads this file when the person wants something to run on its own:
 `/eidolon loop`, `/eidolon goal`, `/eidolon routine`, or plain words such as "keep
 doing this" or "check it every morning". The principles behind loops are in
-references/engineering-principles.md section 2. The design rules, the brain-dump
+references/engineering-principles.md, section "2. Loops". The design rules, the brain-dump
 invitation, the extraction schema and the reflect-back format are in
 references/interview.md and are not repeated here.
 
@@ -32,7 +32,7 @@ Rule: never re-ask a field the dump filled. Source: this guide. Carrier: gap pas
 
 ## Step 2: chips interview for the gaps
 
-Ask only the questions whose fields are null after the dump, through AskUserQuestion, one per screen. Each carries skip and other; the first option is Recommended. A null field is asked, never defaulted, permission posture included; a run that fills a gap from the session state instead of asking has skipped a step. Without AskUserQuestion, ask the same question in plain text with lettered options and wait.
+A field still null after the dump gets a proposed default (the Recommended option, or what the project and the session file show), listed in the reflect-back and confirmed with one yes. Ask a question below only when no default can be proposed or the person wants to change one: through AskUserQuestion, one per screen, each with skip and other. Permission posture is never proposed; ask it every time. Without AskUserQuestion, ask the same question in plain text with lettered options and wait.
 
 ```yaml
 shape:
@@ -56,14 +56,14 @@ must_never:
   options: ["Push", "Delete", "Touch a path I name", "None beyond the normal gates (Recommended)"]
 permission_posture:
   question: "How should it handle permission prompts when no one is watching?"
-  options: ["Auto mode", "An allowlist of the commands it needs (Recommended)"]
+  options: ["An allowlist of the commands it needs (Recommended)", "Auto mode"]
 ```
 
 ```yaml
-# decision table for the shape question; show it beside the chips
-goal:          condition-driven; session-scoped; a fresh small model evaluates the condition after every turn
-loop:          interval or self-paced; session-scoped; 1 minute minimum; expires after 7 days
-routine:       cloud; unattended; 1 hour minimum; fresh clone with no local files
+# decision table for the shape question; show it beside the chips. Intervals and expiry are the host's: read them in its docs
+goal:          condition-driven; session-scoped; the condition is checked after every turn
+loop:          interval or self-paced; runs while the session stays open
+routine:       cloud; unattended; fresh clone with no local files
 desktop_task:  runs on this machine with local files; the machine must be on
 ```
 
@@ -87,7 +87,7 @@ stop_with:    {goal: "/goal clear", loop: "Esc or CronDelete", routine: "/schedu
 
 Rule: show the emitted text and the stop instruction, then wait for a yes before creating anything. Source: CLAUDE.md consent rules. Carrier: conductor.
 Rule: write the record file before the run starts, so the stop instruction exists on disk. Source: CE (notes outside the context window). Carrier: `.claude/autopilot/<slug>.md`.
-Rule: read the created goal, task or routine back (`/goal` status, task list, `/schedule` list) and show it. Source: conductor-standard section 6. Carrier: conductor.
+Rule: read the created goal, task or routine back (`/goal` status, task list, `/schedule` list) and show it. Source: references/conductor-standard.md, section "6. Done is the outcome". Carrier: conductor.
 
 ## Effective-prompt rules
 
@@ -99,7 +99,7 @@ stated_check:     a check the transcript can show (a command and its expected ou
 constraints:      what must not change, named
 bounded:          a turn cap, time cap or attempt cap
 routine_extras:   success stated; fire payloads (API or GitHub event text) referenced only if intended
-loop_extras:      explain the 1 minute minimum, the jitter and the 7-day expiry to the person
+loop_extras:      tell the person the host's current limits for a loop (smallest interval, jitter, expiry), read from its docs
 goal_extras:      the evaluator reads only what Claude surfaces, so the check's output must appear in the transcript
 ```
 
@@ -126,7 +126,7 @@ Write any PR with mergeable=CONFLICTING to .claude/autopilot/pr-watch.md as one 
 list matches the file.
 ```
 
-Eidolon adds: "Minimum interval is 1 minute, firing can shift by a few minutes, and this stops on its own after 7 days. Esc or CronDelete stops it now."
+Eidolon adds the host's current limits for a loop, read from its docs (the smallest interval, how far firing can shift, when it expires), and: "Esc or CronDelete stops it now."
 
 A routine:
 
@@ -137,4 +137,4 @@ posted as a draft issue titled "Audit YYYY-MM-DD". If there are none, create not
 Use only the GitHub connector. Do not change any file or open a pull request.
 ```
 
-Eidolon adds: "This runs in the cloud on a clone with no local files, and the smallest interval is 1 hour. `/schedule update` changes it."
+Eidolon adds: "This runs in the cloud on a clone with no local files. `/schedule update` changes it.", with the smallest interval as the host's docs state it.

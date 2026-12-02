@@ -1,5 +1,140 @@
 # Changelog
 
+## v0.2.0 (2026-12-01)
+
+The guard pack becomes an opt-in example, Eidolon generates a project's own safety rules,
+and the build pipeline gets an executor and a runnable agent roster. The decision record is
+`docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md`; it lists every rule
+that was removed or loosened and every rule kept on purpose.
+
+Changed: a project install (`scripts/install.mjs --project`) wires no hooks, adds no
+permission rules and never writes `effortLevel`, `maxEffortLevel` or
+`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`. `--guards` wires the example guard pack as before;
+`--unwire` takes that wiring out again with the same preview, digest and backup; `--dry-run`
+names the preview; an unknown option is refused by name; an installed skill identical to the
+bundle needs no `--replace`.
+
+Added:
+- `references/hook-generation.md` and `hooks/starter-guard.mjs`: setup offers a few rules in
+  plain words and writes the chosen ones as permission rules, hookify rules or a copy of the
+  starter guard (command text or, with `on: 'content'`, the new text of a file edit), each
+  fired once before it is reported.
+- `workflows/eidolon-pipeline.js`: the build executor, a Workflow script that runs parallel
+  build chains, one gate, the review lenses and at most two fix rounds; optional `seats` for
+  the gate, the fixer and the checker; a thrown agent error is kept, never fatal.
+- `agents/`: 17 runnable agent files generated from `references/personas/` by
+  `scripts/emit-agents.mjs` (with `--check`); new personas `security-red`, `security-blue`
+  and `verifier`; the lint holds every roster persona to a runnable header.
+- `references/glossary.md`, `references/templates/` (spec, wave plan, brief) and
+  `docs/decisions-index.md`.
+
+Rewritten: the reference documents for current Claude Code (checked against its
+documentation at 2.1.333): one delegation rule, parallel by default, the agent count stated
+before launch, human stops only at the edges, findings in one table, no fixed lease, no
+model-version premises. `references/current-platform-contract.md` carries a minimum version
+per claim.
+
+Fixed (each with a record in `docs/fixes/`):
+- the SubagentStop hook kept finished workers running without end; it also counts a JSON
+  report, bare or in one code fence, with text in its `evidence` field as evidence;
+- the drift guard counted every write in a git worktree as scaffold;
+- the update check compared two different version streams;
+- the controller-only lock stopped every worker of a main session seated as fable-conductor
+  or the Expediter. A `[CONTROLLER-ONLY]` title is a controller-only seat, and the lock now
+  stops a worker only when that seat is the worker's own: a worker that inherits the shared
+  seat answers to its declared anti-behaviors, and its change to the shared seat file blocks
+  whether it comes by Write, Edit or a shell command (a parsed write, a sweep of the whole tree such
+  as `git clean`, a git pathspec that can match the file or that the check cannot read whole, or any
+  command that names the file and is not a plain read without flags). For a worker under a shared Expediter
+  seat this loosens 0.1, which stopped it; the decision record's addendum lists it;
+- `--unwire` on an install wired before 0.2 now says that a deny rule of yours identical to a
+  pack rule goes too, and its note after a lost manifest no longer claims the rules were yours
+  before the pack; `--lock` with `--unwire` is refused, a missing project folder is named, a
+  nothing-wired `--unwire --yes` writes nothing and exits 0, and the digest and work-type
+  messages say more;
+- `scripts/verify-packet.mjs` wrote a packet for `--help` and for a missing spec;
+- on Windows `scripts/inspect-git-hooks.mjs --check` passed any post-commit file, though Git for
+  Windows runs a hook only when it starts with `#!` or ends in `.exe`; it now judges as Git does, and
+  its test runs on Windows instead of being skipped;
+- the executor's fix checker kept a run red on a note or a should-fix, and a lens whose text
+  said "authored" got the security effort;
+- the starter guard's force-push rule reads each simple command and the text inside quotes,
+  so it catches `&>` redirections, quoted separators and flags, `--mirror`, and a push behind a
+  wrapper, a keyword, a group or a PowerShell block, and no longer blocks a commit message that
+  mentions push;
+- a commit message span hid a command the shell runs from it (`git commit -m "$(git clean -fdx)"`,
+  or a `-m "` inside another string) from every guard that reads a command without its message;
+  the message is now found by one scan that reads quotes as bash and PowerShell do, it is dropped
+  only when it is one literal argument of a git commit, tag, merge, notes or stash, and a quote
+  inside the usual `$(cat <<'EOF' ... EOF)` message no longer ends the span early;
+- a fix-now finding that added behavior without a spec change, and an install line that gave
+  a terminal-only flag as a slash command.
+Also: the model-tier check advises instead of asking, and eight ordinary words left the
+sensitive-dispatch list.
+
+Security: a Claude Security scan of this release (claude-security 0.13.1, the whole repository
+at medium effort, on 9f44eda) reported 95 findings, 68 medium and 27 low, each one kept by the
+scan's verifier panel: 54 in the shell parser (`hooks/shell-operation.mjs`), 12 in the
+commit-quality guard, 6 in the write lanes and the rest in the runtime-integrity, persona,
+settings, record and hook guards, the installer, the update check, the agent emitter, the
+post-commit hook and the find-skills reach. Every finding is fixed with a test that reproduced
+it first. The records are `docs/fixes/FIX-2026-12-01-bare-program-spawn.md` and the nine
+`docs/fixes/FIX-2026-12-01-scan-*.md` files. In short:
+- a hook or script that starts git, tar or another program finds it on PATH, never in the
+  project folder, where Windows would look first (`hooks/trusted-exe.mjs`);
+- the shell parser reads quoting, substitutions, heredocs, subshells, PowerShell expressions and
+  `cd` the way bash and PowerShell do, follows more verbs and tools (package runners, `sed`,
+  `xargs`, `rsync`, `robocopy`, `mklink`), and judges an operand at the path the system opens
+  (`~`, `cd -`, Windows colon, trailing-dot and device spellings);
+- git is read as git reads itself: abbreviated options, aliases and `--config-env`, the work
+  tree and git directory options and variables, magic pathspecs, and the options and stored
+  settings that make git run a command or write a file;
+- where a guard cannot read a command or a path whole, it fails closed: an ask for the
+  controller, a block for a worker;
+- the write guards see `MultiEdit` and `NotebookEdit`, refuse a write inside `.git` (a hook file
+  there is asked about, as before) and a path spelled another way that leads into the project,
+  and ask before a settings change to `env`,
+  `hooks`, `statusLine`, `apiKeyHelper`, `plugins` or `permissions` other than an added deny
+  rule (a worker is blocked);
+- the update check keeps its cache in the person's own cache folder
+  (`eidolon/update-check.json` under `$XDG_CACHE_HOME` or `~/.cache`), never the shared temp
+  folder;
+- the skill scout holds web tools only and returns the commit it read, and the controller
+  installs exactly that commit.
+
+What this changes for a wired project: `--guards` now wires the write hooks on
+`Write|Edit|MultiEdit|NotebookEdit`; an install wired earlier keeps `Write|Edit` until a person
+runs `--guards` again. Some commands that passed now ask or block, among them a worker's lone
+`git checkout <path>` (use `git checkout -- <path>`), a worker's whole-tree git command with no
+lane that would change a protected file, and a package runner (`npm`, `npx`, `make`, `pytest`
+and kin) whose arguments name a protected path, since those tools are no longer read as inert.
+A commit message is read by the guards, and can block or ask, whenever the shell or git could
+run it, which now includes a command holding any character above printable ASCII outside the
+message (an accented file name, for example). A worker's `git checkout a b` without `--` blocks,
+and so does a command whose quoted text holds brace groups that would expand past 256 words
+(an inline JSON array of nine or more two-key objects: write the data to a file instead).
+The records list each one.
+
+A closing pass over the review of those fixes closed 38 of its 41 follow-ups, two more in
+part (`docs/fixes/FIX-2026-12-02-close-*.md`), and a last fix judges a git command again as bash
+expands its brace groups, so `git commit {--no-verify,-m} x` blocks like `--no-verify`.
+
+Frozen: the example guard pack is frozen at 0.2.0 (`docs/decisions/2026-12-02-guard-pack-frozen.md`).
+It judges commands from their text, and every review found spellings that slip past that; the
+ones still known are listed under "Known gaps" in `hooks/README.md`, and new ones will be listed
+there, not fixed. It keeps working for a person who wires it. For isolation, use Claude Code's
+sandbox mode or a container, permission deny rules and git; for a project's own rules,
+`references/hook-generation.md`.
+
+The README is rewritten for a first-time reader: what to install first and how to check it,
+how to open the project in a terminal, what Eidolon installs today against what this
+repository describes, where the installer lives and the full apply command, update and
+uninstall steps, and where the self-tests run.
+
+Gates: the hooks README check reads the installer's `--guards` plan and lists every test
+skip; selfcheck also checks the agent roster and dash-checks the root documents, every
+reference, the agents and the workflows; CI runs the gates on three systems.
+
 ## v0.1.3 (2026-10-14)
 
 Docs and tests: wording tidied in two decision records and two test fixtures. No hook or

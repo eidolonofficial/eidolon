@@ -1,91 +1,57 @@
-# Cross-session swarms (the higher isolation tier)
+# Cross-session verify (the higher isolation tier)
 
-v1 and v2 run the swarms as in-session subagents, with a cold-context VERIFY
-spawned holding only the diff, the spec, and the rubric. Cross-session is the
-stronger form: the verifier, or a swarm, runs in its own session, so it cannot
-inherit the build's reasoning at all, because a separate process shares none of
-the build's context. This is the two-signal rule taken to genuine process isolation. It is deferred past v2 as a default and graduated
-per run.
+The cold-context verify of the build pipeline (references/build-pipeline.md) is a fresh agent that is
+given only the diff, the spec and a rubric. By default it runs inside the session. At high_risk the
+plan may run it in a separate session, which shares none of the build's context because it is
+another process. Terms are in references/glossary.md.
 
-## When to graduate (decided at PLAN)
+## When to use it
 
 ```yaml
-by_tier:    high-risk or broad changes (auth, payments, PII, public surface), where
-            the cost of a wrong PASS is high, justify the extra isolation
-by_ceiling: a separate session costs more and is slower than an in-session subagent;
-            the cost ceiling bounds it, and the tier decides when it is worth it
-override:   a checkpoint decision the user can override: graduate this run, or stay
-            in-session with the cold-context verifier
+# why: a separate session is slower and costs more, so the plan chooses it only where a wrong PASS is costly
+tier:     high_risk only, named in the wave plan the person approves; it adds no stop of its own
+count:    the separate session is one run in the plan's agent count
+fallback: where a separate session is unavailable, the in-session verifier reads the same packet; the
+          property that matters, verifying from files on disk only, holds in both
 ```
 
-## Why it is possible (the enabling fact)
-
-Everything the verifier needs is already a durable artifact on disk: the diff, the
-spec, the rubric, the coverage manifest, and the disposition table (design spec
-section 7). So a separate session can pick up from the same artifacts. The
-in-session cold-context verifier already reads only these; cross-session just runs
-that same read in a separate process with zero conversation inheritance.
-
-## The handoff contract (the verify packet)
-
-A cold session verifies from one self-contained packet and nothing else.
+## The verify packet
 
 ```yaml
-packet:                                  # assembled by scripts/verify-packet.mjs
-  diff.patch:    the change under review (git diff base..work)
-  spec.md:       the approved spec, the acceptance criteria
-  rubric.md:     the verify rubric (security, functional, encoding, spec-conformance)
-  manifest.json: base_sha, the file list, and a content hash, so the packet is
-                 reconstructable and tamper-evident
-verdict:                                 # written back to disk by the cold session
-  result:        PASS | red, with file:line findings and which rubric item each fails
-  contract:      the cold session reads ONLY the packet and writes ONLY the verdict;
-                 no conversation, no inheritance, no shared context
+# why: a cold session verifies from one self-contained packet and nothing else, which is what makes a
+#      read in another process possible
+assemble:  node scripts/verify-packet.mjs --base <ref> --spec <path> [--rubric <path>] --out <dir>
+           (the script sits under the skill root; run it from the project)
+packet:
+  diff.patch:    the change under review: git diff from the base, plus every untracked file git does not
+                 ignore, as an added file, because workers neither stage nor commit
+  spec.md:       the approved spec, with its acceptance criteria
+  rubric.md:     the verify rubric; the script's default covers security, function, encoding and
+                 spec conformance, and --rubric replaces it
+  manifest.json: the base commit, the file list and a content hash, so the packet can be rebuilt and
+                 a change to it shows
+verdict:
+  result:        PASS or red, each red with its file and line and the rubric item it fails
+  where:         verdict.md in the packet folder. The verifier writes no file: the controller saves
+                 there what an in-session verifier returns, and what the separate session printed
+contract:        the verifier reads only the packet and gives back only the verdict: no conversation,
+                 no inheritance, no shared context
 ```
 
-The orchestrator assembles the packet, the cold session verifies from it, and the
-orchestrator reads the verdict back and runs the bounded fix loop on red exactly as
-it does in-session. The packet is self-contained by construction, which is precisely
-what makes a separate-session read possible.
+- Assemble with `scripts/verify-packet.mjs`: its diff includes new files that are not ignored, without touching the index. Run it with `--check DIR` before you trust a packet later; its `file_hashes` name any file that changed.
+- Use the pre-run commit hash as the base, and a folder under .claude/waves/ as the output (references/build-pipeline.md, section "The load-bearing rules").
 
-## The mechanism
+## How it runs
 
 ```
-PLAN graduates this run to cross-session
-  -> orchestrator runs verify-packet.mjs (assemble diff + spec + rubric + manifest)
-  -> spawn a fresh session given ONLY the packet path, no conversation context
-     (a headless `claude -p` run, or a worktree-isolated agent)
-  -> the cold session re-derives PASS or red from the packet and writes the verdict
-  -> orchestrator reads the verdict; red under three tries -> bounded FIX loop
+PLAN names this run cross-session
+  -> the controller assembles the packet
+  -> a fresh session starts with only the packet path, as a headless run
+     (references/current-platform-contract.md, section "Headless runs")
+  -> the cold session re-derives PASS or red from the packet and returns the verdict as its closing message
+  -> the controller saves the verdict as verdict.md in the packet folder and reads it; a red spends a
+     fix round: two at most, and a third red re-plans
 ```
 
-The in-session approximation hands a subagent only the packet, with none of the
-build conversation; the cross-session form runs that same self-contained read in a
-separate process. The packet, and its content hash, is the contract both forms share.
-
-## Trade-offs
-
-```yaml
-stronger:  genuine process isolation; running in a separate process, the verifier
-           shares none of the build's context and cannot see its reasoning
-cost:      a separate session is slower and costs more; the cost ceiling bounds it
-fallback:  where cross-session is unavailable or the budget does not justify it, the
-           in-session cold-context verifier reads the same packet; the property that
-           matters (verify from on-disk artifacts only) holds in both
-```
-
-## How it composes
-
-```yaml
-scaling:  cross-session is the high-risk graduation; the cost ceiling bounds it
-verify:   the VERIFY stage runs in-session by default; on a graduated run it assembles
-          the packet and verifies cross-session
-packet:   self-contained by construction (scripts/verify-packet.mjs), tamper-evident by
-          its content hash, so the verdict is reconstructable
-```
-
-## Where this is grounded
-
-Design spec section 15 open question 1 (resolved: in-session for v1 and v2, cross-session
-the graduation), section 12 (the tiers and the cost ceiling), and section 7 (inputs are
-durable artifacts on disk, so the verifier is reconstructable from them).
+- List the tools the headless run needs before it starts; with nobody present, an ask is a denial.
+- When a packet may have been altered, assemble it again into a second folder and compare content_hash in the two manifest.json files.

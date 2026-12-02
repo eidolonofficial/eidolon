@@ -9,16 +9,31 @@
 // no hook blocks on it.
 //
 // codebase-memory-mcp is a local C indexer (no LLM, no API, no token cost). The project
-// name + binary path live in .claude/codebase-memory.json (installer-written at Stage 7/8;
-// machine-specific, gitignored). The CLI scopes by PROJECT NAME (not cwd), and the binary
-// may not be on the agent-process PATH yet, so both are carried explicitly.
+// name lives in the project's .claude/codebase-memory.json (installer-written at Stage 7/8);
+// the CLI scopes by PROJECT NAME (not cwd). The program path lives in the user's own
+// ~/.claude/codebase-memory.json ("exe"), never in the project's file, which a repository can
+// commit: without a user entry the program is looked up on PATH (hooks/trusted-exe.mjs).
 //
 // Deterministic; additive; never blocks; never crashes a session start (sibling of
 // graphify-orient / session-restore). Any failure -> exit 0 silently so the fallback fires.
 import { execFileSync } from "node:child_process";
+import { userProgram } from "./trusted-exe.mjs";
 import { readFileSync, writeFileSync, readdirSync, unlinkSync, existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
+
+// What to run and for which indexed project, or null. The project's file gives only the project name, a plain
+// identifier (it is also shown to the model); an "exe" there is ignored. The program comes from the user's file, else PATH.
+export function resolveOrientation(cwd, { home = homedir(), env = process.env } = {}) {
+  let projectConfig, userConfig = {};
+  try { projectConfig = JSON.parse(readFileSync(join(repoRoot(cwd), ".claude", "codebase-memory.json"), "utf8")); } catch { return null; }
+  try { userConfig = JSON.parse(readFileSync(join(home, ".claude", "codebase-memory.json"), "utf8")); } catch { /* no user entry */ }
+  const project = String(projectConfig?.project ?? "");
+  if (!/^[A-Za-z0-9._-]{1,200}$/.test(project)) return null;
+  const program = userProgram(userConfig?.exe, "codebase-memory-mcp", { env });
+  return program ? { program, project } : null;
+}
 
 // Walk up from `start` to the git repo root (the dir containing .git); fall back to
 // `start` when none is found, so a subdir cwd does not fragment the sentinel.
@@ -122,24 +137,22 @@ function main() {
     const cwd = String(j.cwd || process.cwd());
     const sessionId = String(j.session_id || "");
 
-    // Config (project + exe). Missing -> nothing to source from; let graphify fall back.
-    let cfg = {};
-    try { cfg = JSON.parse(readFileSync(join(repoRoot(cwd), ".claude", "codebase-memory.json"), "utf8")); }
-    catch { process.exit(0); }
-    const { exe, project } = cfg;
-    if (!exe || !project) process.exit(0);
+    // Config (project name, and the program). Missing -> nothing to source from; let graphify fall back.
+    const target = resolveOrientation(cwd);
+    if (!target) process.exit(0);
+    const { program, project } = target;
 
     // Query the code graph. Any failure -> exit 0 silently so graphify-orient fires.
     let arch;
     try {
-      const out = execFileSync(exe, ["cli", "get_architecture", JSON.stringify({ project })], {
-        cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 10000,
+      const out = execFileSync(program, ["cli", "get_architecture", JSON.stringify({ project })], {
+        cwd: dirname(program), encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 10000,
         stdio: ["ignore", "pipe", "ignore"],
       });
       arch = JSON.parse(out);
     } catch { process.exit(0); }
 
-    const directive = formatArch(arch, { exe, project, wing: WING });
+    const directive = formatArch(arch, { exe: program, project, wing: WING });
 
     // Mark that the primary surface fired this session -> graphify-orient stays silent.
     try {

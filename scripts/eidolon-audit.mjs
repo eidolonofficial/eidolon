@@ -1,8 +1,10 @@
 // scripts/eidolon-audit.mjs
 //
 // Audits the eidolon harness's own integrity: every reference SKILL.md names resolves
-// to a real file, every persona passes the anti-synthetic rail, and every hook the
-// settings file wires exists. Node built-ins only; read-only; reports, never fixes.
+// to a real file, every persona passes the anti-synthetic rail, and every wired hook
+// exists. This repository wires none of its own hooks, so the wired set is the one the
+// installer's --guards plan writes; a settings file that wires hooks is checked as well.
+// Node built-ins only; read-only; reports, never fixes.
 // Exits non-zero on any problem. This is the recursive-verification antibehavior
 // defense (design spec section 10) applied to the whole harness, not just the records.
 //
@@ -10,9 +12,10 @@
 //   node scripts/eidolon-audit.mjs PATH       # audit another checkout
 
 import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { basename, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validatePersona } from "./persona-lint.mjs";
+import { guardsSettings } from "./hooks-readme-check.mjs";
 
 // Repo-relative paths a doc names (references/, hooks/, scripts/ with a real extension).
 // The negative lookbehind keeps it to repo-relative paths: a references/ that is a
@@ -41,12 +44,24 @@ export function auditRepo(root) {
       .map(String)
       .filter((f) => f.endsWith(".md") && !/README/i.test(f));
     for (const f of files) {
-      const r = validatePersona(readFileSync(join(pdir, f), "utf8"));
+      // The same rule the lint's command line uses: a house persona (*-primary.md) carries its problem-solving
+      // section, and every other persona the runnable header an agent file is made from.
+      const primary = /-primary\.md$/i.test(f);
+      const r = validatePersona(readFileSync(join(pdir, f), "utf8"), { primary, roster: !primary });
       if (!r.ok) problems.push("persona fails the rail (" + f + "): " + r.problems.join(", "));
     }
   }
 
-  // 3. settings: every hook path the settings file wires must exist
+  // 3. the guard pack: every hook the installer's --guards plan wires must exist under hooks/.
+  //    The plan names the installed path (.claude/skills/eidolon/hooks/FILE); the source of FILE is hooks/FILE.
+  try {
+    for (const group of Object.values(guardsSettings().hooks).flat()) for (const handler of group.hooks) {
+      const rel = "hooks/" + basename(handler.args[0]);
+      if (!existsSync(join(root, rel))) problems.push("the installer's --guards plan wires a missing hook: " + rel);
+    }
+  } catch (e) { problems.push("cannot read the installer's --guards plan: " + e.message); }
+
+  // 4. settings: every hook path a settings file wires must exist (this repository's own file wires none)
   const settings = join(root, ".claude", "settings.json");
   if (existsSync(settings)) {
     try {

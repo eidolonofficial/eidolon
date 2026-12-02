@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync, execFileSync} from 'node:child_process';
-import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync, realpathSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, utimesSync, realpathSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
@@ -148,24 +148,20 @@ test('N2 SubagentStart injects the lane, the brief contract and the matching dis
   assert.equal(bad.status, 0, 'fails open');
 });
 
-test('N3 SubagentStop blocks once without evidence, passes with stop_hook_active or evidence, and logs the outcome', t => {
+test('N3 SubagentStop blocks once without evidence, writes nothing with stop_hook_active or evidence, and logs the outcome', t => {
   const {root} = repo(t);
   const stop = (message, active) => run(root, 'subagent-stop.mjs', {hook_event_name: 'SubagentStop', ...WORKER, last_assistant_message: message, stop_hook_active: active});
   const first = stop('All finished.', false);
   assert.equal(first.status, 0, first.stderr);
   const verdict = JSON.parse(first.stdout);
   assert.equal(verdict.decision, 'block');
-  assert.equal(verdict.reason, 'Before you finish: name the command or file that proves your done-check, the paths you changed, and what you did not do.');
-  for (const [message, what] of [['All finished.', 'stop_hook_active'], ['Changed src/a.ts and it passes.', 'path token'], ['Ran `node --test`.', 'backtick command'], ['Evidence: green.', 'evidence word']]) {
-    const r = stop(message, what === 'stop_hook_active');
-    assert.equal(r.status, 0, r.stderr);
-    const out = JSON.parse(r.stdout);
-    assert.equal(out.decision, undefined, what);
-    assert.equal(out.hookSpecificOutput.hookEventName, 'SubagentStop');
-    assert.equal(out.hookSpecificOutput.additionalContext, 'worker builder stopped; verify its done-check by state before accepting its report');
-  }
+  assert.equal(verdict.reason, 'Before you finish: name the command or file that proves your done-check, the paths you changed, and what you did not do. Then give your full report again with that evidence added: only your last message reaches the controller, so a short follow-up would replace the report.');
+  // No note for the controller any more: it reached the worker and continued it (docs/fixes/FIX-2026-12-01-subagent-stop-loop.md).
+  for (const [message, what] of [['All finished.', 'stop_hook_active'], ['Changed src/a.ts and it passes.', 'path token'], ['Ran `node --test`.', 'backtick command'], ['Evidence: green.', 'evidence word']])
+    silent(stop(message, what === 'stop_hook_active'), what);
   const outcomes = logLines(root);
   assert.deepEqual(outcomes.map(l => l.evidence), [false, false, true, true, true]);
+  assert.deepEqual(outcomes.map(l => l.sent_back), [true, false, false, false, false]);
   assert.equal(outcomes[0].agent_id, 'w1'); assert.equal(outcomes[0].agent_type, 'builder');
   const bad = spawnSync(process.execPath, [join(HOOKS, 'subagent-stop.mjs')], {cwd: root, input: '{', encoding: 'utf8'});
   assert.equal(bad.status, 0, 'fails open');
@@ -220,27 +216,42 @@ test('N4 EIDOLON_HOOK_DEBUG=1 records the input keys, never the values', t => {
   for (const value of ['builder', 'SECRETBODY', 'w1', 'src/a.ts']) assert.ok(!text.includes(value), value);
 });
 
-test('N5 the repo settings wire every hook in the exec form, with the PowerShell deny mirrors', {skip: !existsSync(join(REPO, '.claude/settings.json')) && 'the repo settings are not bundled'}, () => {
-  const conf = JSON.parse(readFileSync(join(REPO, '.claude/settings.json'), 'utf8'));
+// This repository no longer wires the pack for its own sessions (decision 3 of
+// docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md), so the wiring facts are read from the
+// installer's plan for an install with the guards. The import is inside the test: a broken installer fails N5 alone.
+test('N5 an install with the guards wires every hook in the exec form, with the PowerShell deny mirrors', async t => {
+  const {root} = repo(t);
+  const {planInstall} = await import('../scripts/install.mjs');
+  const plan = planInstall({project: root, wireHooks: true});
+  const conf = JSON.parse(plan.items.find(i => typeof i.text === 'string' && i.path.replace(/\\/g, '/').endsWith('/.claude/settings.json')).text);
   const wired = Object.entries(conf.hooks).flatMap(([event, groups]) => groups.flatMap(g => g.hooks.map(h => {
     assert.equal(h.type, 'command'); assert.equal(h.command, 'node');
-    assert.match(h.args[0], /^\$\{CLAUDE_PROJECT_DIR\}\/hooks\/[a-z-]+\.mjs$/);
+    assert.match(h.args[0], /^\$\{CLAUDE_PROJECT_DIR\}\/\.claude\/skills\/eidolon\/hooks\/[a-z-]+\.mjs$/);
     assert.deepEqual(h.args.slice(1), ['--project', '${CLAUDE_PROJECT_DIR}']);
     return `${event} ${g.matcher ?? ''} ${h.args[0].split('/').pop()}`;
   })));
   assert.deepEqual(wired.sort(), [
-    'PostToolUse Write|Edit post-tool-entry.mjs',
+    'PostToolUse Write|Edit|MultiEdit|NotebookEdit post-tool-entry.mjs',
     'PreToolUse Agent|Task guard-dispatch.mjs',
     'PreToolUse Bash|PowerShell guard-bash.mjs',
-    'PreToolUse Write|Edit guard-write.mjs',
+    'PreToolUse Write|Edit|MultiEdit|NotebookEdit guard-write.mjs',
     'SubagentStart  subagent-start.mjs',
     'SubagentStop  subagent-stop.mjs',
   ]);
   const deny = conf.permissions.deny, git = deny.filter(r => r.startsWith('Bash(git'));
   assert.ok(git.length >= 6);
   for (const rule of git) assert.ok(deny.includes(rule.replace('Bash(', 'PowerShell(')), rule);
-  assert.deepEqual(conf.env, {CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1'});
-  assert.equal(conf.effortLevel, 'xhigh'); assert.equal(conf.maxEffortLevel, 'max');
+  // The spawn depth and the effort levels are the person's own settings; the installer no longer writes them (same decision).
+  assert.deepEqual([conf.env, conf.effortLevel, conf.maxEffortLevel], [undefined, undefined, undefined]);
+});
+
+test('N5 this repository wires none of its own hooks for its sessions', () => {
+  // A bundle or an installed copy ships no .claude/settings.json: that wires none.
+  const file = join(REPO, '.claude/settings.json');
+  const hooks = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).hooks ?? {} : {};
+  const tokens = Object.values(hooks).flat().flatMap(g => g.hooks ?? []).flatMap(h => [h.command, ...(h.args ?? [])]).filter(s => typeof s === 'string');
+  const ours = readdirSync(HOOKS).filter(f => /\.(?:mjs|sh)$/.test(f));
+  assert.deepEqual(tokens.filter(s => ours.some(f => s.replace(/\\/g, '/').includes('hooks/' + f))), [], 'a handler in .claude/settings.json runs a file from hooks/');
 });
 
 test('N6 the controller editing a hook asks; a worker editing a hook is blocked', t => {

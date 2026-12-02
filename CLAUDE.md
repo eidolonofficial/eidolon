@@ -9,9 +9,13 @@ launch setup or seat a persona because it loaded.
 ```yaml
 # why: each area has one owning file; reading it first stops a second, drifting copy of a rule
 router:         SKILL.md (modes, invariants, "Read next" lists every reference)
-hooks:          hooks/README.md, hooks/lib.mjs (the verdict contract), references/antibehavior-catalog.md
+decisions:      docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md (what 0.2 changed and kept)
+hooks:          hooks/README.md (the opt-in guard pack), hooks/lib.mjs (the verdict contract), references/antibehavior-catalog.md
+hook_rules:     references/hook-generation.md (a project's own generated rules), hooks/starter-guard.mjs
 host_behavior:  references/current-platform-contract.md wins over dated claims elsewhere
-dispatch_rules: references/conductor-standard.md sections 2 to 4; references/persona-template.md for agent files
+dispatch_rules: references/conductor-standard.md sections 2 to 4; references/build-pipeline.md "Executor" and "Dispatch assembly"
+executor:       workflows/eidolon-pipeline.js and scripts/eidolon-pipeline.test.mjs
+roster:         references/personas/*.md and references/persona-template.md; agents/ is generated from them by scripts/emit-agents.mjs, never edited by hand
 installer:      scripts/install.mjs and its tests
 ```
 
@@ -24,12 +28,15 @@ selfcheck: node scripts/selfcheck.mjs
 audit:     node scripts/eidolon-audit.mjs
 readme:    node scripts/hooks-readme-check.mjs
 personas:  node scripts/persona-lint.mjs references/personas/*.md
+agents:    node scripts/emit-agents.mjs --check
 dashes:    node -e 'process.exit(/[\u2013\u2014]/.test(require("fs").readFileSync(process.argv[1],"utf8"))?1:0)' FILE
 ```
 
 - Treat `hooks/README.md` as generated from the code: when a hook, evaluator or wiring entry changes, run `node scripts/hooks-readme-check.mjs` and fix the code or the README. Never silence the check.
+- After changing a persona or `references/persona-template.md`, run `node scripts/emit-agents.mjs` and commit `agents/` with it.
 - Never weaken a guard to make a test pass; fix a wrong gate in the open.
-- Write no em or en dash in any file; selfcheck fails on one in SKILL.md, references and hooks docs.
+- Write no em or en dash in any file; selfcheck fails on one in the root documents, the references, the hook docs, the agents and the workflow scripts.
+- Tests that install this checkout fail with "Installation source changed" when a tracked file is saved during the run; run the suite on a quiet tree or a copy.
 - Bundles ship through Hearth from tagged commits. Do not hand-edit a bundle.
 - Do not run installer writes without approval; preview first.
 - Do not change visibility or rewrite history without authorization. Merge, release and publication follow the operator's current explicit instruction.
@@ -50,6 +57,6 @@ dashes:    node -e 'process.exit(/[\u2013\u2014]/.test(require("fs").readFileSyn
 
 ## Memory and closeout
 
-Write what broke to `docs/fixes` and what worked to `docs/insights`. Correct history with new superseding entries, not deletion. Retire guidance through an active index. Use only observed, approved memory integrations. Optional models and services need separate dependency and data-access approval.
+Write what broke to `docs/fixes` and what worked to `docs/insights`. Correct history with new superseding entries, not deletion. Retire guidance through the active index, `docs/decisions-index.md`. Use only observed, approved memory integrations. Optional models and services need separate dependency and data-access approval.
 
 The person makes the final call. Report the observed result, the checks that ran, and what remains unsure. A clean gate next to a broken result is not done.

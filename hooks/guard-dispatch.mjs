@@ -1,6 +1,6 @@
 // PreToolUse(Agent|Task): a worker may not dispatch (block). A sensitive dispatch, a write-capable brief with no
-// done-check, and a missing wave plan ask the human; every dispatch is logged (hooks/dispatch-evaluators.mjs).
-// Awareness is a soft layer, so everything but recursion asks (policy: references/security-policy.md).
+// done-check, and a missing wave plan ask the human; a missing model tier advises; every dispatch is logged
+// (hooks/dispatch-evaluators.mjs). Awareness is a soft layer: of these gates only recursion blocks (policy: references/security-policy.md).
 // ponytail: keyword match on the dispatch text; upgrade path is a risk field on the brief.
 try {
   const {runSuite} = await import('./lib.mjs');
@@ -8,12 +8,14 @@ try {
   const {evalManagedState} = await import('./policy-manifest.mjs');
   const {evalWorkerRecursion, evalBriefGate, evalWavePlan, evalModelTier, evalDispatchLog} = await import('./dispatch-evaluators.mjs');
   // Regex literals: in a plain string literal, \b becomes a backspace and \s becomes 's'.
+  // Destructive, deploy and sensitive-data phrases only. The ordinary words security, trust safety, red team, blue team,
+  // release, token, key(s) and delete left this list on 2026-12-01: they asked on everyday briefs
+  // (docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md).
   const SENSITIVE = new RegExp([
-    /security/, /trust[ -]?safety/, /red[ -]?team/, /blue[ -]?team/,
-    /deploy/, /release/, /publish/, /rollout/, /production/, /\bprod\b/,
+    /deploy/, /publish/, /rollout/, /production/, /\bprod\b/,
     /migrat/, /\bpii\b/, /personal data/, /payment/, /cardholder/, /\bpci\b/,
-    /credential/, /secret/, /\btoken\b/, /\bkeys?\b/, /\.env\b/,
-    /destructive/, /rm\s+-rf/, /drop\s+(?:table|database)/, /truncate/, /\bdelete\b/,
+    /credential/, /secret/, /\.env\b/,
+    /destructive/, /rm\s+-rf/, /drop\s+(?:table|database)/, /truncate/,
     /\bwipe\b/, /\bdestroy\b/, /irreversible/, /force[ -]?push/,
   ].map(r => r.source).join('|'), 'i');
   const evalSensitiveDispatch = j => {

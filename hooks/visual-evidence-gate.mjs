@@ -18,7 +18,7 @@
 // I/O contract lives in hooks/lib.mjs: fail open; block via stderr + exit 2.
 // Wire standalone or via hooks/guard-bash.mjs.
 
-import { execFileSync } from "node:child_process";
+import { execFileTrusted } from "./trusted-exe.mjs";
 import { runHook, isGitCommit, commitMessageOf, withoutMessage, emitVerdict } from "./lib.mjs";
 import { tolerant } from "./shell-operation.mjs";
 
@@ -35,7 +35,7 @@ export const evalVisualEvidence = tolerant((j) => {
 
   const git = (args) => {
     try {
-      return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      return execFileTrusted("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     } catch { return ""; } // not a git repo: nothing to gate
   };
 

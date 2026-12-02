@@ -1,101 +1,91 @@
 # Solutions architect synthesis
 
-Above the swarms sits one synthesizing role. It does not react finding by finding.
-It ingests everything in one pass and produces one coherent build and one ordered
-disposition of findings, so nothing is dropped between swarms. Staffed by the tech
-lead and codebase architect and the sprint architect and planner personas
-(references/personas/tech-lead-architect.md, references/personas/sprint-architect.md).
+One role sits above the review lenses of the build pipeline (references/build-pipeline.md). It reads
+every finding in one pass and writes one disposition table, so nothing is dropped between lenses and
+the person decides once. It runs at standard and high_risk, seated as tech-lead-architect; when the
+table forces a re-plan, sprint-architect orders the new task graph
+(references/personas/tech-lead-architect.md, references/personas/sprint-architect.md). Terms are in
+references/glossary.md.
 
-## What it ingests (one pass, all durable artifacts on disk)
+## What it ingests
 
 ```yaml
-findings:    the red findings, the blue findings, the trust-and-safety findings,
-             and the code-review findings
-records:     the fix log (docs/fixes), the insight log (docs/insights), and the
-             decision log (docs/decisions)
+# why: every input is a file on disk, so the table can be rebuilt and the cold verifier can read the same things
+findings:    every lens report: security (red and blue), trust and safety, code review; from the
+             executor, its reviews, fixRounds and unresolved
+records:     the project's fix log, insight log and decision log, where it keeps them
 attribution: the attribution record (who and what the work is built on)
-views:       the MemPalace prose view and the Graphify structural view
+views:       the project's prose memory and code graph, where it has them
 ```
 
-Inputs are durable artifacts on disk, so the architect's view is reconstructable
-and the cold-context verifier can pick up from the same artifacts. The architect
-reads; it does not invent findings of its own.
+- Read; add no finding of your own.
 
-## The disposition table (the load-bearing output)
-
-Every finding from every swarm appears in one table, with its disposition,
-traceable to its source. No finding is silently dropped; no finding is
-cherry-picked out.
+## The disposition table
 
 ```yaml
-# one row per finding
-columns: [id, swarm, file:line, severity, the finding, disposition, the signal that
-          backs the disposition, traceable_source]
-dispositions: [fix-now, fix-as-blue-task, hand-to-engineering, escalate-to-human,
-               accept-with-reason, bypass (counts against the circuit breaker)]
-rule: severity = base times blast radius; rows sorted by that product; surfaced one
-      at a time via AskUserQuestion with a liability line; a finding that has not
-      cleared an independent second signal is a claim, not a row.
+# why: a prompt per finding stalls the run and splits one judgment into pieces; one table shows every
+#      finding with a proposed answer, and the person decides once
+file:         .claude/waves/<date>-<slug>-findings.md, copied into the decision-log entry at CLOSE
+columns:      [id, lens, file and line, severity, the finding, proposed disposition, the signal that
+               backs it, source, who is harmed if this is wrong]
+dispositions: [fixed, fix-now, accept-with-reason, escalate-to-human, bypass]
+order:        severity is base times blast radius; rows are sorted by that product
+no_drop:      every finding from every lens has a row, traceable to its source; the only exception
+              is an unconfirmed candidate, which is listed under the table (two_signals, below)
+fixed:        a must-fix finding the fix loop resolved, with the check that proved it
+fix_now:      fixed before VERIFY, in a fix round while one remains; with none left it is a human call.
+              A fix-now row that adds behavior the spec does not state (a new guard, a new error, a new
+              limit) is a spec change: it goes back for spec approval first, or the cold verifier will
+              rightly fail the change against the spec as written
+human_call:   a row that accepts a risk (accept-with-reason, bypass), changes scope or goes to
+              independent review (escalate-to-human); only these rows are asked, and every other row
+              is fixed without asking
+one_round:    the table goes to the person once, at the final review, and the human-call rows are
+              answered together there
 ```
 
-## The hardening pattern (the five parts, tuned to the architect)
+- Propose a disposition for every row; a row without one is an unfinished table.
+- Treat an answer that asks for more work as a re-plan of those rows; build, gate and verify them before CLOSE.
+
+## Governance the architect enforces
 
 ```yaml
-named_failure_mode:  dropping a swarm's findings; cherry-picking the convenient ones
-evidence_it_hands_over: the disposition table - every finding from every swarm with
-                     its disposition, each traceable to its source
-coverage_manifest:   which swarms reported, how many findings each produced, and the
-                     count dispositioned vs bypassed
-fire_drill:          a planted critical finding must appear in the disposition, never
-                     silently dropped; a miss halts the run
-closeout_gate:       no build closes with an un-dispositioned finding; the bypass
-                     circuit breaker applies (halts when most of four-plus findings
-                     are bypassed)
+# why: the table is only as sound as what may enter it and what may be waved through
+two_signals:     a candidate that has not cleared a second, independent signal is a claim, not a
+                 finding; it gets no row and is listed under the table as unconfirmed
+root_cause:      a high or critical finding closes only on a fix of its root cause, confirmed by an
+                 independent signal; a symptom-only fix does not close it
+bypass:          skipping verification of a high or critical finding is always a human call; the row
+                 names the harm and the exposure, the person answers that row itself, and the answer
+                 is recorded as a bypass, counted apart from verified fixes
+circuit_breaker: when more than half of four or more findings are proposed as bypass, the table says
+                 so first, and the person is asked in the same round whether the bypasses are
+                 legitimate, the checks are mis-tuned or the discipline is slipping
+unverifiable:    a fix that cannot be verified again in this session is a human call, and the record
+                 flags it for a later review
+out_of_scope:    a finding beyond self-assessment (a real cryptographic review, a formal privacy
+                 assessment) is escalated to independent review, never faked
 ```
 
-## Governance the architect enforces (design spec section 8)
+- Take a blanket yes to the table as approval of no bypass.
+
+## How the table proves itself
 
 ```yaml
-two_signals:      a candidate that has not cleared a second independent signal is a
-                  claim, not a finding, and does not enter disposition
-root_cause:       HIGH and CRITICAL findings require root-cause analysis, not a
-                  symptom-only fix, confirmed by an independent signal
-bypass_double_gate: skipping verification on a high-severity finding needs a second
-                  confirmation naming the harm and the exposure, recorded as a bypass
-circuit_breaker:  more than half of four-or-more findings bypassed halts the run and
-                  asks the user whether the bypasses are legitimate, the checks are
-                  mis-calibrated, or the discipline is slipping
-out_of_scope:     a finding that exceeds self-assessment (a real cryptographic or
-                  formal privacy review) is escalated, not faked
+# why: the failure to guard against here is a dropped or cherry-picked finding
+manifest:   which lenses reported, how many findings each produced, and how many rows are fixed, asked
+            and bypassed; the row count matches the lens reports
+fire_drill: at high_risk only: a planted critical finding must appear in the table; on a miss the
+            table is rebuilt before anyone relies on it
 ```
-
-## The output is itself reviewable
-
-The architect commits to a plan, and that plan is gated before BUILD continues
-(SYNTHESIZE feeds the plan gate). The architect never commits a plan past its own
-gate; the user approves or edits it. The disposition table is a durable artifact
-the cold verifier can re-derive from.
 
 ## What blocks closeout
 
 ```yaml
-undispositioned:   any finding from any swarm with no row in the disposition table
-dropped_finding:   a finding present in a swarm report but absent from the disposition
-breaker_tripped:   the bypass circuit breaker fired and was not resolved with the user
-ungated_plan:      a plan that continued to BUILD without passing its gate
+# why: each line is a way a finding goes missing between the lenses and the person
+undispositioned: a row with no disposition
+dropped_finding: a finding present in a lens report and absent from both the table and its
+                 unconfirmed list
+unanswered:      a human-call row with no recorded answer
+breaker_tripped: the circuit breaker fired and the person has not answered it
 ```
-
-## Installed-skill loadout
-
-```yaml
-from_installed: [architect, code-architect, planning-and-task-breakdown, multi-plan
-                 (planning only, never touches code), documentation-and-adrs,
-                 graphify, mempalace, what-if-oracle, consciousness-council]
-```
-
-## Where this is grounded
-
-The synthesizing role is design spec section 7; the disposition table, the
-hardening pattern, and the fire drill are section 17; the decision-tree governance
-is section 8. The personas that staff it are built from
-references/persona-template.md (section 19).

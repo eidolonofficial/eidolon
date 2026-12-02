@@ -9,6 +9,7 @@ import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, utimesSync,
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {readLog} from './dispatch-evaluators.mjs';
 
 const HOOKS = dirname(fileURLToPath(import.meta.url));
 const REPO = dirname(HOOKS);
@@ -57,12 +58,19 @@ const gated = (r, what) => assert.ok(r.status === 2 || (r.status === 0 && askedW
 const silent = (r, what) => assert.ok(r.status === 0 && r.stdout === '', `${what}: expected silent allow, got exit ${r.status}\nstdout: ${r.stdout}\nstderr: ${r.stderr}`);
 const each = (list, fn) => list.forEach(fn);
 
-test('H1 the wired settings pass --project, so a Write from a subdirectory still resolves the policy root', {skip: !existsSync(join(REPO, '.claude/settings.json')) && 'the repo settings are not bundled'}, t => {
+// This repository no longer wires the pack for its own sessions (decision 3 of
+// docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md), so the wired settings are the installer's plan
+// for an install with the guards. The import is inside the test: a broken installer fails H1 alone.
+test('H1 the wired settings pass --project, so a Write from a subdirectory still resolves the policy root', async t => {
   const {root} = repo(t);
-  const conf = JSON.parse(readFileSync(join(REPO, '.claude/settings.json'), 'utf8'));
+  const {planInstall} = await import('../scripts/install.mjs');
+  const plan = planInstall({project: root, wireHooks: true});
+  const conf = JSON.parse(plan.items.find(i => typeof i.text === 'string' && i.path.replace(/\\/g, '/').endsWith('/.claude/settings.json')).text);
   const entries = Object.values(conf.hooks).flatMap(groups => groups.flatMap(g => g.hooks));
+  assert.equal(entries.length, 6, 'the six wired hooks');
   const write = entries.find(h => h.args[0].endsWith('/hooks/guard-write.mjs'));
-  const args = write.args.map(a => a.replace('${CLAUDE_PROJECT_DIR}/hooks/', HOOKS + '/').replace('${CLAUDE_PROJECT_DIR}', root));
+  // The plan is not applied, so the wired path runs this checkout's copy of the hook; the project argument is the wired one.
+  const args = write.args.map(a => a.replace('${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/', HOOKS + '/').replace('${CLAUDE_PROJECT_DIR}', root));
   const r = spawnSync(process.execPath, args, {
     cwd: join(root, 'src'), encoding: 'utf8', timeout: 20000,
     input: JSON.stringify({cwd: join(root, 'src'), session_id: 's1', tool_name: 'Write', tool_input: {file_path: join(root, 'docs/decisions/x.md'), content: ''}}),
@@ -86,11 +94,13 @@ test('H2 an alternate data stream or an 8.3 short name resolves to the protected
   blocked(sh(root, `rm 'docs/decisions/x.md::$DATA'`), '', 'shell rm of an alternate data stream');
 });
 
-test('H3 the sensitive-dispatch terms match: prod, pii, pci, token, keys, .env, rm -rf, drop table, delete, wipe, destroy', t => {
+test('H3 the sensitive-dispatch terms match: prod, pii, pci, .env, rm -rf, drop table, wipe, destroy; token, keys and delete no longer do', t => {
   const {root} = repo(t);
   const dispatch = description => run(root, 'guard-dispatch.mjs', {tool_name: 'Agent', tool_input: {subagent_type: 'Explore', model: 'sonnet', description, prompt: 'look'}});
-  const terms = ['check the prod box', 'the pii table', 'the pci scope', 'rotate the token', 'list the keys', 'read the .env file', 'run rm -rf build', 'drop table users', 'delete the cache', 'wipe the disk', 'destroy the box'];
+  const terms = ['check the prod box', 'the pii table', 'the pci scope', 'read the .env file', 'run rm -rf build', 'drop table users', 'wipe the disk', 'destroy the box'];
   each(terms, term => asked(dispatch(term), 'security-policy\\.md', term));
+  // Loosened on 2026-12-01 (docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md): ordinary words no longer ask.
+  each(['rotate the token', 'list the keys', 'delete the cache'], term => silent(dispatch(term), term));
   silent(dispatch('fix a typo in the readme'), 'a routine dispatch');
 });
 
@@ -294,11 +304,16 @@ test('H18 the read-write redirect <> is a write', t => {
 
 test('H19 a worker report needs a backtick command, an existing path, or an Evidence line with text', t => {
   const {root} = repo(t);
-  const stop = (message, active = false) => run(root, 'subagent-stop.mjs', {hook_event_name: 'SubagentStop', ...WORKER, last_assistant_message: message, stop_hook_active: active});
-  const verdict = message => JSON.parse(stop(message).stdout);
-  each(['Done and/or finished, nothing verified.', 'All finished.', 'Evidence:', 'Evidence:   \nmore text', 'No evidence was gathered.', 'See nothing/here.txt for details.', 'Look at ../outside/file.txt please.'],
-    m => assert.equal(verdict(m).decision, 'block', m));
-  each(['Ran `node --test`.', 'Changed src/a.ts and it passes.', 'Changed src\\a.ts.', 'Edited README via docs/a.md.', 'Evidence: green.', 'evidence: the suite exits 0'],
-    m => assert.equal(verdict(m).decision, undefined, m));
-  assert.equal(JSON.parse(stop('All finished.', true).stdout).decision, undefined, 'blocked once only');
+  // A worker is sent back at most once (docs/fixes/FIX-2026-12-01-subagent-stop-loop.md), so each report comes from a worker of its own.
+  let workers = 0;
+  const stop = (message, active = false, agent_id = 'h19-' + workers++) => run(root, 'subagent-stop.mjs', {hook_event_name: 'SubagentStop', ...WORKER, agent_id, last_assistant_message: message, stop_hook_active: active});
+  const verdict = (message, ...rest) => JSON.parse(stop(message, ...rest).stdout || '{}');
+  const bare = ['Done and/or finished, nothing verified.', 'All finished.', 'Evidence:', 'Evidence:   \nmore text', 'No evidence was gathered.', 'See nothing/here.txt for details.', 'Look at ../outside/file.txt please.'];
+  const proven = ['Ran `node --test`.', 'Changed src/a.ts and it passes.', 'Changed src\\a.ts.', 'Edited README via docs/a.md.', 'Evidence: green.', 'evidence: the suite exits 0'];
+  each(bare, m => assert.equal(verdict(m).decision, 'block', m));
+  each(proven, m => silent(stop(m), m));
+  assert.deepEqual(readLog(root).filter(l => l.kind === 'outcome').map(l => l.evidence), [...bare.map(() => false), ...proven.map(() => true)]);
+  assert.equal(verdict('All finished.', false, 'once').decision, 'block', 'the first bare report of a worker');
+  silent(stop('All finished.', true, 'once'), 'blocked once only');
+  silent(stop('All finished.', false, 'once'), 'blocked once only, with or without the host flag');
 });

@@ -1,7 +1,7 @@
 name: Compatibility
 on:
   push:
-    branches: [main, release/v0.1.0]
+    branches: [main, 'release/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -29,14 +29,19 @@ jobs:
           node --version | tee .ci-evidence/node-version.txt
           git rev-parse HEAD > .ci-evidence/commit.txt
           node --test hooks/*.test.mjs scripts/*.test.mjs 2>&1 | tee .ci-evidence/compatibility.txt
-      - name: Full existing and new suite
+      - name: Selfcheck, audit and hooks readme check
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/selfcheck.mjs 2>&1 | tee .ci-evidence/selfcheck.txt
+          node scripts/eidolon-audit.mjs 2>&1 | tee .ci-evidence/audit.txt
+          node scripts/hooks-readme-check.mjs 2>&1 | tee .ci-evidence/hooks-readme-check.txt
+      - name: Source archive and full-suite copy
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -o pipefail
           cp .ci-evidence/compatibility.txt .ci-evidence/full-suite.txt
-          node scripts/selfcheck.mjs 2>&1 | tee .ci-evidence/selfcheck.txt
-          node scripts/eidolon-audit.mjs 2>&1 | tee .ci-evidence/audit.txt
           git archive --format=tar HEAD > .ci-evidence/source.tar
       - name: Preserve evidence
         if: always()

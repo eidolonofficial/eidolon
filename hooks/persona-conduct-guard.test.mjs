@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasAnchor, evaluateSeat, isExpediterSeat } from "./persona-conduct-guard.mjs";
+import { hasAnchor, evaluateSeat, isExpediterSeat, globMatches } from "./persona-conduct-guard.mjs";
 
 const anchored = {
   persona: "fullstack-engineer",
@@ -115,8 +115,70 @@ test("the main session keeps full Expediter use: no ctx or isSubagent:false chan
   assert.equal(evaluateSeat(expediterSeat, "Bash", { command: "ls" }, { isSubagent: false }), null);
 });
 
+// --- The [CONTROLLER-ONLY] title tag: a persona that declares itself controller-only is locked the same way ---
+// references/personas/fable-conductor.md carries the tag in its title and says this guard honors it.
+
+const taggedSeat = {
+  persona: "fable-conductor",
+  title: "The Fable Conductor - long-horizon cascade controller [CONTROLLER-ONLY]",
+  anchors: ["conductor-standard"],
+  anti_behaviors: { floor: ["irreversible-without-safety-net"], specific: [] },
+};
+
+test("isExpediterSeat treats a title that carries the [CONTROLLER-ONLY] tag as a controller-only seat, and only the tag", () => {
+  assert.equal(isExpediterSeat(taggedSeat), true);
+  assert.equal(isExpediterSeat({ persona: "release-captain", title: "Release captain [controller-only]" }), true, "the tag is read in any letter case");
+  assert.equal(isExpediterSeat({ persona: "release-captain", title: "Release captain" }), false, "no tag, no lock");
+  assert.equal(isExpediterSeat({ persona: "release-captain", title: "Cascade controller" }), false, "the bare word controller is not the tag");
+  assert.equal(isExpediterSeat({ persona: "release-captain", title: "Controller-only by convention" }), false, "the words without the brackets are not the tag");
+  assert.equal(isExpediterSeat({ persona: "builder [CONTROLLER-ONLY]", title: "Builder" }), false, "the tag counts in the title, not in the persona id");
+});
+
+test("a subagent seated under a [CONTROLLER-ONLY] title is hard-stopped on any action; the main session keeps the seat", () => {
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "ls" }, { isSubagent: true })?.kind, "subagent-expediter");
+  assert.equal(evaluateSeat({ ...taggedSeat, anchors: [], anti_behaviors: { floor: [], specific: [] } }, "Bash", { command: "ls" }, { isSubagent: true })?.kind, "subagent-expediter", "the lock does not require teeth");
+  assert.equal(evaluateSeat(taggedSeat, "Write", { file_path: ".claude/active-persona.json", content: "{}" }, { isSubagent: true })?.kind, "subagent-expediter", "seat repair is no way around the lock");
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "ls" }), null);
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "ls" }, { isSubagent: false }), null);
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "rm -rf build" })?.kind, "anti-behavior", "the persona's own teeth still bind the main session");
+});
+
 test("a subagent under any non-Expediter persona is judged by the ordinary rules only", () => {
   assert.equal(evaluateSeat(anchored, "Bash", { command: "ls" }, { isSubagent: true }), null);
   const v = evaluateSeat(anchored, "Bash", { command: "rm -rf build" }, { isSubagent: true });
   assert.equal(v.kind, "anti-behavior", "the lock must not weaken existing enforcement for other personas");
+});
+
+// --- Whose seat it is: the lock is about a worker holding the controller seat itself ---
+// evalPersonaConduct passes ownSeat: false when a worker has no actor-scoped seat and falls back to the shared
+// .claude/active-persona.json the controller seated. That worker answers to the shared seat's declared lines as under
+// any other seat; only a seat that is the worker's own locks it (docs/fixes/FIX-2026-12-01-controller-only-seat-blocked-workers.md).
+
+test("a worker that falls back to a shared controller-only seat is judged by that seat's declared lines, not locked", () => {
+  const shared = { isSubagent: true, ownSeat: false };
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "npm test" }, shared), null);
+  assert.equal(evaluateSeat(expediterSeat, "Bash", { command: "npm test" }, shared), null, "the Expediter in the shared seat is the controller's seat, not the worker's");
+  assert.equal(evaluateSeat(bareExpediterSeat, "Bash", { command: "ls" }, shared), null, "a bare shared seat declares nothing to enforce");
+  const v = evaluateSeat(taggedSeat, "Bash", { command: "rm -rf build" }, shared);
+  assert.equal(v?.kind, "anti-behavior", "the shared seat's teeth still bind the worker");
+  assert.equal(v.behavior, "irreversible-without-safety-net");
+  assert.equal(evaluateSeat({ ...taggedSeat, anchors: [] }, "Bash", { command: "ls" }, shared)?.kind, "no-anchor", "the anchor gate still applies");
+});
+
+test("the lock holds for a worker's own controller-only seat, and for a caller that passes only isSubagent", () => {
+  for (const seat of [taggedSeat, expediterSeat, bareExpediterSeat]) {
+    assert.equal(evaluateSeat(seat, "Bash", { command: "npm test" }, { isSubagent: true, ownSeat: true })?.kind, "subagent-expediter");
+    assert.equal(evaluateSeat(seat, "Bash", { command: "npm test" }, { isSubagent: true })?.kind, "subagent-expediter", "no ownSeat means the seat is the worker's own");
+  }
+  assert.equal(evaluateSeat(taggedSeat, "Bash", { command: "npm test" }, { isSubagent: false, ownSeat: false }), null, "the main session is unchanged");
+});
+
+test("globMatches reads * as any run and ? as one character, and stays fast on a pattern of many stars", () => {
+  const seat = ".claude/active-persona.json";
+  for (const p of ["*", "*.json", ".claude/*", "*persona*", "?claude/active-persona.json", "*/active-*.json", "**"]) assert.equal(globMatches(p, seat), true, p);
+  for (const p of ["*.log", "src/*", "claude/*", "*q", ".claude/active", ""]) assert.equal(globMatches(p, seat), false, p);
+  const started = process.hrtime.bigint();
+  assert.equal(globMatches("*".repeat(5000) + "q", seat), false);
+  assert.equal(globMatches("*a".repeat(5000) + "q", seat), false);
+  assert.ok(Number(process.hrtime.bigint() - started) / 1e6 < 500, "a pattern of many stars is matched in well under a second");
 });

@@ -10,14 +10,14 @@
 // Fail-open: the store absent/slow/erroring -> exit 0 silently (an error string is
 // never surfaced as "recall"). Never blocks, never crashes a session start. Short
 // timeout so a slow index never stalls the start.
-import { execFileSync } from "node:child_process";
+import { execFileTrusted } from "./trusted-exe.mjs";
 
 const WING = "<WING>";          // installer fills the project's MemPalace wing (Stage 7)
 const TIMEOUT_MS = 12000;
 const MAX_CHARS = 1600;
 
 function git(args, cwd) {
-  try { return execFileSync("git", args, { cwd, encoding: "utf8", timeout: 4000 }).trim(); }
+  try { return execFileTrusted("git", args, { cwd, encoding: "utf8", timeout: 4000 }).trim(); }
   catch { return ""; }
 }
 
@@ -38,7 +38,7 @@ process.stdin.on("end", () => {
   if (WING && WING !== "<WING>") args.push("--wing", WING);
   let out = "";
   try {
-    out = execFileSync("mempalace", args, {
+    out = execFileTrusted("mempalace", args, {
       encoding: "utf8",
       timeout: TIMEOUT_MS,
       stdio: ["ignore", "pipe", "ignore"],

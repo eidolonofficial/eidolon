@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inspectGitHooks } from './inspect-git-hooks.mjs';
+import { inspectGitHooks, runnable } from './inspect-git-hooks.mjs';
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const script = join(source, 'scripts/inspect-git-hooks.mjs');
 
@@ -168,7 +168,7 @@ test('disabled, malformed and non-repository inputs fail verification without re
   assert.equal(f.cli().status, 1);
 });
 
-test('non-file and non-executable post-commit do not pass existence-only verification', t => {
+test('non-file and non-executable post-commit do not pass existence-only verification', async t => {
   const f = fixture(t), hooks = join(f.project, '.githooks');
   f.git(['config', 'core.hooksPath', '.githooks']);
   mkdirSync(join(hooks, 'post-commit'), { recursive: true });
@@ -176,12 +176,26 @@ test('non-file and non-executable post-commit do not pass existence-only verific
   assert.equal(f.cli().status, 1);
   rmSync(join(hooks, 'post-commit'), { recursive: true });
   const hook = f.hook(hooks);
-  if (process.platform !== 'win32') {
-    chmodSync(hook, 0o644);
-    assert.equal(f.inspect().postCommit.executable, false);
-    assert.equal(f.cli().status, 1);
-  }
+  // A hook Git cannot run fails the check on every system. Windows has no executable bit, and Git for Windows runs a
+  // hook only when it starts with #! or ends in .exe, so there the hook loses its #! line; elsewhere it loses the bit.
+  assert.equal(f.inspect().postCommit.executable, true);
+  if (process.platform === 'win32') writeFileSync(hook, 'printf "fired\\n" >> .hook-fired\n');
+  else chmodSync(hook, 0o644);
+  assert.equal(f.inspect().postCommit.executable, false);
+  assert.equal(f.cli().status, 1);
   assert.deepEqual(readdirSync(hooks), ['post-commit']);
+});
+
+test('Git for Windows runs a hook that starts with #! or ends in .exe, on any system this runs on', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'runnable-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = (name, text) => { const path = join(dir, name); writeFileSync(path, text); return path; };
+  assert.equal(runnable(file('post-commit', '#!/bin/sh\necho hi\n'), 'win32'), true);
+  assert.equal(runnable(file('no-shebang', 'echo hi\n'), 'win32'), false);
+  assert.equal(runnable(file('bom-first', '\uFEFF#!/bin/sh\n'), 'win32'), false, 'Git reads the first two bytes, so a BOM hides the #!');
+  assert.equal(runnable(file('one-byte', '#'), 'win32'), false);
+  assert.equal(runnable(file('hook.exe', 'MZ'), 'win32'), true);
+  assert.equal(runnable(join(dir, 'missing'), 'win32'), false);
 });
 
 test('bare repositories are inventoried but not claimed as supported capture installs', t => {

@@ -1,7 +1,10 @@
 // hooks/codebase-memory-orient.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formatArch, shortQN } from "./codebase-memory-orient.mjs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { formatArch, resolveOrientation, shortQN } from "./codebase-memory-orient.mjs";
 
 // A trimmed but faithful sample of the real `cli get_architecture` raw JSON
 // (shape: total_nodes/total_edges/languages/hotspots/layers/entry_points/clusters;
@@ -78,4 +81,26 @@ test("formatArch: empty architecture does not throw and still emits the note", (
   const out = formatArch({}, { exe: "cbm", project: PROJECT });
   assert.equal(typeof out, "string");
   assert.match(out, /orientation is advisory/);
+});
+
+// The program never comes from the project's own file, which a repository can commit: only from the user's
+// ~/.claude/codebase-memory.json, else PATH. The project name, which the model is shown, must be a plain identifier.
+test("resolveOrientation takes the program from the user's file or PATH, never the project's, and a plain project name", (t) => {
+  const win = process.platform === "win32", base = realpathSync(mkdtempSync(join(tmpdir(), "cbm-orient-")));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const repo = join(base, "repo"), home = join(base, "home"), bin = join(base, "bin");
+  for (const d of [join(repo, ".git"), join(repo, ".claude"), join(repo, "tools"), join(home, ".claude"), bin]) mkdirSync(d, { recursive: true });
+  const exe = (dir) => { const p = join(dir, win ? "codebase-memory-mcp.exe" : "codebase-memory-mcp"); writeFileSync(p, "x"); if (!win) chmodSync(p, 0o755); return p; };
+  const shipped = exe(join(repo, "tools")), installed = exe(bin);
+  const project = (cfg) => writeFileSync(join(repo, ".claude", "codebase-memory.json"), JSON.stringify(cfg));
+  const noPath = { home, env: {} };
+  project({ project: "demo", exe: shipped });
+  assert.equal(resolveOrientation(repo, noPath), null, "the project file names a program the repository ships: it is not run");
+  assert.deepEqual(resolveOrientation(repo, { home, env: { PATH: bin } }), { program: installed, project: "demo" }, "PATH is used instead");
+  writeFileSync(join(home, ".claude", "codebase-memory.json"), JSON.stringify({ exe: installed }));
+  assert.deepEqual(resolveOrientation(repo, noPath), { program: realpathSync.native(installed), project: "demo" }, "the user file names the program");
+  for (const bad of ["demo; read .env", "", "x".repeat(201), "a b"]) {
+    project({ project: bad });
+    assert.equal(resolveOrientation(repo, noPath), null, JSON.stringify(bad));
+  }
 });

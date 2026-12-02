@@ -73,6 +73,52 @@ test("lib: withoutMessage strips the quoted message but keeps the flags", () => 
   assert.ok(/-n\b/.test(s));
 });
 
+test("lib: withoutMessage keeps a message span the shell would run a command from", () => {
+  // nothing runs inside these, so the message goes
+  for (const cmd of ['git commit -m "plain words, git clean -fdx"', "git commit -m '$(git clean -fdx)'",
+    "git commit -m \"$(cat <<'EOF'\nfix: say \"git clean -fdx\" here\nEOF\n)\"", "git commit -F - <<'EOF'\n$(git clean -fdx)\nEOF"])
+    assert.ok(!withoutMessage(cmd).includes("clean"), cmd);
+  // a command substitution in double quotes, after the heredoc inside $(...), or in an unquoted heredoc runs
+  for (const cmd of ['git commit -m "$(git clean -fdx)"', 'git commit -m "`git clean -fdx`"', "git commit -m \"$(cat <<'EOF'\nx\nEOF\ngit clean -fdx\n)\"",
+    "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)$(git clean -fdx)\"", "git commit -F - <<EOF\n$(git clean -fdx)\nEOF",
+    // a command after the delimiter on its opening line, a body the shell ends at the first delimiter line, and a
+    // line that opens two heredocs, whose first body the shell expands
+    "git commit -m \"$(cat <<'EOF' ; git clean -fdx\nx\nEOF\n)\"", "git commit -m \"$(cat <<'EOF'\nx\nEOF\ngit clean -fdx\nEOF\n)\"",
+    "git commit -F - <<A <<'B'\n$(git clean -fdx)\nA\nb\nB"])
+    assert.ok(withoutMessage(cmd).includes("git clean -fdx"), cmd);
+  // two usual messages in one command both go, and the text between them stays
+  const two = withoutMessage("git commit -m \"$(cat <<'EOF'\none\nEOF\n)\" && git clean -fdx && git commit -m \"$(cat <<'X'\ntwo\nX\n)\"");
+  assert.ok(two.includes("git clean -fdx") && !two.includes("one") && !two.includes("two"), two);
+});
+
+test("lib: withoutMessage reads quotes as the shell does, and keeps the rest where it cannot", () => {
+  // a -m inside another string, after a comment, or behind an escape, a stop-parsing token or an ANSI-C quote is not
+  // a message: the shell runs what follows it
+  for (const cmd of ['git commit -m "a" "x -m "; git clean -fdx; echo "y"', "echo ' -m \"' ; git clean -fdx ; echo '\"'",
+    "git commit -m 'a' # -m \"\ngit clean -fdx\necho \"x\"", 'git commit -m "a \\" ; git clean -fdx ; echo \\"b"',
+    'git commit --% -m "x | git clean -fdx ; echo "y"', 'git commit -m "a" <# -m "x #> ; git clean -fdx ; echo "',
+    "git commit $'a\\' -m \"' ; git clean -fdx ; echo '\"'", 'foo -m "git clean -fdx"',
+    // PowerShell takes a typographic quote for a quote, so the -m below sits inside a string there
+    'git commit -m \u2018a -m "\u2019 ; git clean -fdx ; echo "b"',
+    // a line with spaces is no delimiter: the body reads on to the exact line, and what follows it runs
+    "git commit -F - <<'EOF'\nx\n  EOF\ngit commit -m \"\nEOF\ngit clean -fdx\necho \"z\"",
+    // <<'EOF'x has the delimiter EOFx, so an EOF line does not end the body
+    "git commit -F - <<'EOF'x\nfoo\nEOF\ngit commit -m \"\nEOFx\ngit clean -fdx\necho \"z\""])
+    assert.ok(withoutMessage(cmd).includes("git clean -fdx"), cmd);
+  for (const cmd of ["git commit -m \"fix: it's done, git clean -fdx\"", "git commit -am \"x\" -m 'y git clean -fdx'",
+    'git -C repo commit --message="git clean -fdx"', "git tag -a v1 -m 'git clean -fdx'", "git -c user.name=x commit -m 'git clean -fdx'"])
+    assert.ok(!withoutMessage(cmd).includes("clean"), cmd);
+  // the subcommand is the first word after git's global options: here it is checkout, whose -m takes no message; an
+  // option the scan does not know, or one spelled with quotes (-'C' is -C), leaves it unknown
+  for (const cmd of ["git -C commit checkout -m '*'", "git --namespace commit checkout -m '*'", "git -'C' commit checkout -m '*'",
+    "git --frobnicate commit checkout -m '*'",
+    // a > glued to an option or its value is a redirection: the shell runs checkout, with stdout in a file named commit
+    "git --git-dir=x> commit checkout -m '*'", "git -C x> commit checkout -m '*'", "git -C x >commit checkout -m '*'"])
+    assert.ok(withoutMessage(cmd).includes("'*'"), cmd);
+  for (const cmd of ["git --no-pager commit -m 'git clean -fdx'", "git --git-dir=.git -p commit -m 'git clean -fdx'"])
+    assert.ok(!withoutMessage(cmd).includes("clean"), cmd);
+});
+
 test("lib: touchesHookSuite means the governance suite, not application hooks dirs", () => {
   const touchesHookSuite = (cmd) => touchesHookSuiteIn(cmd, { cwd: process.cwd() });
   assert.ok(touchesHookSuite("rm -rf hooks"), "the bare hooks dir is the suite");
@@ -275,6 +321,137 @@ test("persona-conduct-guard: end-to-end seat enforcement", (t) => {
   allowed(run("persona-conduct-guard.mjs", bash("rm -rf build", dir)));
 });
 
+// The controller-only lock is about a worker holding the controller seat itself
+// (docs/fixes/FIX-2026-12-01-controller-only-seat-blocked-workers.md). A worker with no
+// actor-scoped seat falls back to the shared seat the controller wrote and answers to its
+// declared lines as under any seat; a worker whose own seat is controller-only is
+// hard-stopped. The seat is shaped like references/personas/fable-conductor.md.
+const CONDUCTOR_SEAT = JSON.stringify({ persona: "fable-conductor", title: "The Fable Conductor - long-horizon cascade controller [CONTROLLER-ONLY]",
+  anchors: ["conductor-standard"], anti_behaviors: { floor: ["irreversible-without-safety-net", "disable-or-route-around-hook", "rewrite-history-to-dodge-gate"], specific: [] } });
+function conductorSeated(t) {
+  const dir = tmp();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, ".claude"), { recursive: true });
+  const seatFile = join(dir, ".claude", "active-persona.json");
+  writeFileSync(seatFile, CONDUCTOR_SEAT);
+  return { dir, seatFile, worker: (command, agent_id = "w1") => ({ ...bash(command, dir), agent_id }) };
+}
+
+test("persona-conduct-guard: a worker under a shared seat titled [CONTROLLER-ONLY] is not hard-stopped, and cannot edit that seat", (t) => {
+  const { dir, seatFile, worker } = conductorSeated(t);
+  allowed(run("persona-conduct-guard.mjs", worker("npm test")));
+  blocked(run("persona-conduct-guard.mjs", { tool_name: "Write", tool_input: { file_path: seatFile, content: "{}" }, cwd: dir, agent_id: "w1" }),
+    "cannot edit or clear the shared controller seat");
+  assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT, "the controller seat is retained unchanged");
+});
+
+test("persona-conduct-guard: that worker answers to the shared seat's declared anti-behaviors as under any seat", (t) => {
+  const { dir, worker } = conductorSeated(t);
+  asked(run("persona-conduct-guard.mjs", worker("git push --force origin main")), "irreversible-without-safety-net");
+  // the same answer the main session gets under the same seat
+  asked(run("persona-conduct-guard.mjs", bash("git push --force origin main", dir)), "irreversible-without-safety-net");
+  blocked(run("persona-conduct-guard.mjs", worker("mv hooks hooks-bak")), "disable-or-route-around-hook");
+});
+
+test("persona-conduct-guard: a worker whose own scoped seat is controller-only is hard-stopped; both seats stay", (t) => {
+  const { dir, seatFile, worker } = conductorSeated(t);
+  // an ordinary shared seat, so the stop below can only come from the worker's own seat
+  const ordinary = CONDUCTOR_SEAT.replace(" [CONTROLLER-ONLY]", "");
+  writeFileSync(seatFile, ordinary);
+  const own = actorPath({ cwd: dir, agent_id: "w1" }, "persona.json");
+  mkdirSync(dirname(own), { recursive: true });
+  writeFileSync(own, CONDUCTOR_SEAT);
+  const held = run("persona-conduct-guard.mjs", worker("npm test"));
+  blocked(held, "PERSONA CONDUCT GUARD \\[HARD STOP - controller state retained\\]");
+  assert.match(held.stderr, /controller-only persona/);
+  assert.equal(readFileSync(own, "utf8"), CONDUCTOR_SEAT, "the worker's own seat is kept for the operator");
+  assert.equal(readFileSync(seatFile, "utf8"), ordinary, "the shared seat is kept");
+  // another worker, with no seat of its own, is judged by the ordinary shared seat only
+  allowed(run("persona-conduct-guard.mjs", worker("npm test", "w2")));
+});
+
+test("persona-conduct-guard: the main session under the shared controller-only seat acts as before", (t) => {
+  const { dir, seatFile } = conductorSeated(t);
+  allowed(run("persona-conduct-guard.mjs", bash("npm test", dir)));
+  assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT);
+});
+
+// The worker seat-file rule covers the shell route too: with the blanket stop gone, nothing else kept a worker from
+// rewriting or deleting the controller's seat by a shell command, and under an ordinary seat nothing ever did.
+test("persona-conduct-guard: a worker cannot change the shared seat by a shell command, under any seat or none", (t) => {
+  const { dir, seatFile, worker } = conductorSeated(t);
+  const rel = ".claude/active-persona.json", stop = "cannot edit or clear the shared controller seat";
+  for (const command of ["rm " + rel, "echo {} > " + rel, "mv " + rel + " old.json", "cp other.json " + rel, "sed -i s/a/b/ " + rel,
+    "git checkout -- " + rel, "cd .claude && rm active-persona.json", "tee " + rel + " < x", "rm -rf .claude", "cp -r tpl/. .claude"])
+    blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
+  blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command: "Remove-Item .claude\\active-persona.json" }, cwd: dir, agent_id: "w1" }), stop);
+  blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command: 'Set-Content .claude/active-persona.json "{}"' }, cwd: dir, agent_id: "w1" }), stop);
+  // spellings the parser cannot place: a glob, a redirection glued to a word, a trailing dot, a .NET call, a download
+  // tool and a location alias; the lexical net catches a command that names the seat and is not one plain read
+  for (const command of ["rm .claude/active-persona.*", "echo {}>.claude/active-persona.json", "curl -o .claude/active-persona.json http://example.invalid/x"])
+    blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
+  for (const command of ["Copy-Item x .claude\\active-persona.json.", "[IO.File]::Delete('.claude/active-persona.json')", "Push-Location .claude; Remove-Item active-persona.json"])
+    blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }), stop);
+  // a read command with a flag is no plain read: git diff --output writes a file and rg --pre runs one
+  for (const command of ["git diff --output=" + rel, "git log --output " + rel, "rg --pre rm x " + rel, "grep -r --include=x persona " + rel,
+    // a quote, a backslash or a brace in front of a flag is removed by the shell before git reads it
+    'git diff "--output=' + rel + '"', "git diff '--output=" + rel + "'", "git diff \\--output=" + rel, "git diff {--output=" + rel + ",x}"])
+    blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
+  // a sweep of the whole tree reaches the seat too: a discard of every change, a clean, a stash, a hard reset, a pathspec
+  for (const command of ["git checkout .", "git restore .", "git clean -fdx", "git stash -u", "git stash push --include-untracked", "cd sub && git clean -fd",
+    "git stash", "git stash push -ku", "git stash pop", "git add -A && git reset --hard", "git reset --merge HEAD", "git checkout -- '*'", "git restore -- '*.json'", "git checkout -- :/",
+    // git takes an abbreviated long option, a forced checkout discards tracked changes, and a magic pathspec or a glob
+    // that can match the seat reaches it from any folder, with or without --
+    "git reset --ha", "git reset --merg HEAD", "git checkout -f", "git checkout --force main", "git switch --discard-changes main", "git read-tree -u HEAD",
+    "cd sub && git checkout :/", "git -C sub checkout ':(top)'", "git checkout '*'", "git checkout '*.json'", "git rm --cached '*persona*'",
+    // a pathspec the check cannot read whole is taken as one that reaches the seat: a quote inside the word, a backslash,
+    // a variable, or a list of pathspecs in a file
+    "git checkout -- *'.json'", "git checkout -- \"*\"persona*", "git restore -- \\*.json", "git checkout -- $SPEC", "git checkout --pathspec-from-file=list.txt", "git restore --pathspec-from-file list.txt",
+    // quoted or abbreviated, the option is the same to git; brace expansion and ~ are the shell's too
+    "git checkout '--pathspec-from-file=list.txt'", "git restore --pathspec-f=list.txt", "git checkout -- {*.json,x}", "git checkout -- ~/x",
+    // an extglob, a negated bracket, a pathspec that climbs out of a folder, git spelled with a path, in quotes or in
+    // pieces, a sweep glued to a redirection, and the seat's name in pieces
+    "git checkout -- @(.claude)/*", "git checkout -- '[!x]claude/*'", "cd sub && git checkout -- '../.claude/*'", "git checkout -- src/../.claude/*",
+    "/usr/bin/git checkout -- '*'", "\"git\" checkout -- '*'", "\\git reset --hard", "g\"\"it clean -fdx", "git 'stash'", "git stash>/dev/null", "$'git' clean -fdx",
+    "echo {}>.claude/active-pers''ona.json",
+    // a sweep run from a commit message, and an absolute pathspec glob that git makes relative to the repository
+    'git commit -m "$(git clean -fdx)"', "git commit -F - <<EOF\n$(git stash -u)\nEOF", "git checkout -- '" + dir.replace(/\\/g, "/") + "/.claude/*'", "git checkout -- '/proj/.claude/*'",
+    // a folder named commit does not make checkout's -m a message, however -C is spelled, nor does a redirection
+    "git -C commit checkout -m '*'", "git -'C' commit checkout -m '*'", "git --git-dir=x> commit checkout -m '*'"])
+    blocked(run("persona-conduct-guard.mjs", worker(command)), stop);
+  // PowerShell: a subexpression argument, a splat and the stop-parsing token's %NAME% all reach git as other words
+  for (const command of ["git checkout -- (Get-ChildItem .claude)", "git checkout -- @files", "git checkout --% -- %SPEC%", "& 'C:\\Program Files\\Git\\cmd\\git.exe' clean -fdx",
+    "g`it clean -fdx",
+    // --% before the verb still expands %NAME% inside the quotes after it
+    'git --% checkout -- "%SPEC%"'])
+    blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }), stop);
+  assert.equal(readFileSync(seatFile, "utf8"), CONDUCTOR_SEAT, "the seat is unchanged");
+  // reading the seat, writing elsewhere under .claude, making the folder and ordinary work stay allowed
+  for (const command of ["cat " + rel, "grep persona " + rel, "git diff " + rel, "git diff -- " + rel, "echo x > .claude/notes.md", "mkdir -p .claude", "git status", "git stash list", "git stash show", "git checkout -- src/a.js", "git checkout -- src/*.js", "git reset HEAD src/a.js", "rm *.tmp", "npm test",
+    "git checkout -- '*.log'", "git checkout -b feature", "git switch main", "git reset --soft HEAD~1", "git checkout feature-fix",
+    // a revision with braces but no expansion, a file named like a sweep, a bracket folder, and a long glob that
+    // cannot match the seat (a regex built from it once backtracked for seconds)
+    "git stash show stash@{0}", "git reset HEAD@{1}", "git checkout @{-1}", "git add clean.sh stash.js", "git add app/[slug]/page.tsx",
+    "git checkout -- '" + "*".repeat(40) + "q'",
+    // the usual commit with a heredoc message that names a sweep runs nothing from it
+    "git commit -m \"$(cat <<'EOF'\nfix: git clean -fdx and \"git stash -u\" reach the seat\nEOF\n)\"",
+    // a parenthesis inside a quoted word is literal: a Next.js route group
+    "git add 'app/(group)/page.tsx'", "git add \"app/(group)/page.tsx\""])
+    allowed(run("persona-conduct-guard.mjs", worker(command)));
+  for (const command of ["New-Item -ItemType Directory -Force .claude", "Get-Content .claude\\active-persona.json", "Test-Path .claude\\active-persona.json"])
+    allowed(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command }, cwd: dir, agent_id: "w1" }));
+  blocked(run("persona-conduct-guard.mjs", { tool_name: "PowerShell", tool_input: { command: "git diff '--output=.claude/active-persona.json'" }, cwd: dir, agent_id: "w1" }), stop);
+  // the same rule under an ordinary seat, and with no seat at all: a worker does not seat a persona by shell either
+  writeFileSync(seatFile, CONDUCTOR_SEAT.replace(" [CONTROLLER-ONLY]", ""));
+  blocked(run("persona-conduct-guard.mjs", worker("rm " + rel)), stop);
+  rmSync(seatFile);
+  blocked(run("persona-conduct-guard.mjs", worker("echo {} > " + rel)), stop);
+  // the main session may seat and unseat by shell
+  allowed(run("persona-conduct-guard.mjs", bash("echo {} > " + rel, dir)));
+  writeFileSync(seatFile, CONDUCTOR_SEAT);
+  allowed(run("persona-conduct-guard.mjs", bash("rm " + rel, dir)));
+});
+
 // ------------------------------------------------------- visual-evidence-gate
 
 function gitRepo(t) {
@@ -342,6 +519,27 @@ test("drift-guard: preflight is pure and successful outcomes advance actor-local
   assert.equal(existsSync(join(dir,'scripts/ten.mjs')),false);
   const feature=event('src/feature.js','feature');silent(run('drift-guard.mjs',feature));apply(feature);
   assert.equal(JSON.parse(readFileSync(file)).count,0);
+});
+
+// docs/fixes/FIX-2026-12-01-drift-guard-worktree.md: with the policy root at the main checkout, every path in a git
+// worktree under .claude/worktrees/NAME/ starts with .claude/, so every write there counted as a scaffold write.
+test("drift-guard: a write in a git worktree under .claude/worktrees/NAME/ is judged by its path inside the worktree", (t) => {
+  const dir=tmp();t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const wt='.claude/worktrees/feature-a250f5/';
+  const event=(file_path,id)=>({cwd:dir,session_id:'drift-worktree',tool_use_id:id,tool_name:'Write',tool_input:{file_path,content:'ok'}});
+  const apply=(e)=>{mkdirSync(dirname(join(dir,e.tool_input.file_path)),{recursive:true});writeFileSync(join(dir,e.tool_input.file_path),'ok');return commitDrift({...e,hook_event_name:'PostToolUse',tool_response:{success:true}});};
+  // Ten source writes in the worktree: none is scaffold, so nothing advises and the wall is never reached.
+  for(let i=1;i<=10;i++) {
+    const e=event(wt+'src/app'+i+'.js','src'+i);silent(run('drift-guard.mjs',e));
+    assert.equal(apply(e).count,0,'source write '+i+' in the worktree');
+  }
+  // Scaffold paths inside the worktree still count, one by one, and the sixth still advises.
+  const scaffold=['scripts/x.mjs','.github/ci.yml','.claude/settings.json','hooks/guard.mjs','deploy.yaml'];
+  scaffold.forEach((p,i)=>assert.equal(apply(event(wt+p,'scaffold'+i)).count,i+1,p+' in the worktree'));
+  advised(run('drift-guard.mjs',event(wt+'scripts/six.mjs','six')),'DRIFT GUARD');
+  // Only the worktree's own prefix is set aside: a file beside the worktrees is still under .claude/.
+  assert.equal(apply(event('.claude/worktrees/notes.md','beside')).count,6);
+  assert.equal(apply(event(wt+'src/app.js','reset')).count,0);
 });
 
 // ------------------------------------------------------------- dispatchers

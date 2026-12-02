@@ -66,8 +66,8 @@ cannot_verify:  say so plainly ("I am not certain about that yet, let me check")
 
 ## Checking that it landed (comprehension checks)
 
-After an explanation, and at every decision gate, check understanding with a
-structured AskUserQuestion, tap-to-answer, never a vague "ok?":
+A gate's own question carries the explain choices and adds no second question. After an
+explanation, check understanding with a structured AskUserQuestion, tap-to-answer, never a vague "ok?":
 
 ```
 Did that make sense?
@@ -88,13 +88,13 @@ makes_sense:         continue, and note that this concept is now shared, so it i
 
 ## The register, set by the familiarity calibration
 
-Setup asks once, near the start, how familiar the person is with coding and
-engineering (stored in `.claude/session.yaml`). Explain Mode reads it to set its
-default register and the pacing of the run:
+Setup settles once, near the start, how familiar the person is with coding and
+engineering: it proposes a level and the person confirms or changes it (stored in
+`.claude/session.yaml`). Explain Mode reads it to set its default register and pacing:
 
 ```yaml
-new_to_this:  plain language throughout, no jargon without a gloss, an analogy
-              where it helps, comprehension check runs often
+new_to_this:  plain language throughout, no jargon without a gloss (references/glossary.md has
+              Eidolon's own terms), an analogy where it helps, comprehension check runs often
 some:         still plain but quicker, technical terms explained the first time
 comfortable:  more technical and terse, explanations on request rather than default
 expert:       talks shop, skips the basics, stays out of the way unless asked
@@ -156,6 +156,6 @@ rules:
 
 ## Where it sits
 
-Explain Mode wraps the whole pipeline. Every gate carries the explain affordance
-and the comprehension check, so a user is never carried past a step they did not
-understand. Grounded in the design spec section 20.
+Explain Mode wraps the whole pipeline. Every gate carries the explain choices, and a
+comprehension check follows each explanation, so a user is never carried past a step
+they did not understand. Grounded in the design spec (docs/spec/2026-06-08-eidolon-swarm-retrofit-design.md), section "20. Explain Mode: plain language, teaching, and comprehension checks".
