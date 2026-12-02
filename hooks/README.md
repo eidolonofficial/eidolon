@@ -600,8 +600,10 @@ frozen_pass:       spellings known on 2026-12-02 to pass with no verdict, listed
                    command runs (git commit -m 'rm -rf docs/fixes' && sh .git/COMMIT_EDITMSG, or git -c core.editor=sh commit --amend);
                    a cd inside a { } group in a pipe, which bash runs in a subshell ({ cd src; ls; } | cat; rm -rf docs); a substitution
                    in a piped command, which reads the pipe (echo docs | echo $(xargs rm -r)); git checkout -, git switch - and
-                   git rebase - when the previous branch changes a hook; and for a worker's seat net, a substitution or a variable inside
-                   a git word (git $(echo cl)ean -fdx ., git cl${a}ean -fdx .)
+                   git rebase - when the previous branch changes a hook; for a worker's seat net, a substitution or a variable inside
+                   a git word (git $(echo cl)ean -fdx ., git cl${a}ean -fdx .); and next to git in PowerShell, an environment write
+                   through a drive mapped by an alias of New-PSDrive (ndr, mount) or through SetEnvironmentVariable reached some
+                   other way than a direct call with a plain name ([Environment]::SetEnvironmentVariable.Invoke(...))
 frozen_ask:        spellings that ask where a block was meant: a PowerShell if, foreach or try block (if (Test-Path docs) { Remove-Item
                    -Recurse docs }), also one that writes the installed skill; poetry run and pipenv run of a delete; a nested
                    substitution after a protected prefix (rm -rf docs$(echo $(true))); and for a worker with a lane, git inside a bash -c
