@@ -92,9 +92,10 @@ commands got an ask or nothing on what git reads as a restore, not a proven swit
 Still open, outside these items:
 
 - `gitOperations` in `hooks/shell-operation.mjs` reports no git command inside a `bash -c` body or a heredoc fed to `bash`,
-  even with no braces, so the lane cannot judge one (`bash <<'EOF'` with `git checkout main` as its body gets only the
-  runtime guard's ask). The seat net blocks the `bash -c` forms for every worker, because a quote in a pathspec fails
-  closed.
+  even with no braces, so the lane cannot judge one. Observed: `bash -c 'git switch main'`, `bash -c 'git checkout main;
+  true'`, `bash -c 'git merge x'` and `bash <<'EOF'` with `git checkout main` as its body get only the runtime guard's ask,
+  for workers with and without a lane. The seat net blocks only a form whose closing quote is glued to a checkout or reset
+  word (`bash -c 'git checkout main'`), because a quote in a pathspec fails closed.
 - `git $(echo cl)ean -fdx .` and `git cl${a}ean -fdx .` pass the seat net with no braces at all: a substitution or a
   variable inside a git word is not read. A brace group can no longer hide more than these spellings do.
 
