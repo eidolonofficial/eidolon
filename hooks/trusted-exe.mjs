@@ -9,7 +9,7 @@
 // missing program fails, and nothing runs.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 
 const pathOf = env => env.PATH ?? env.Path ?? Object.entries(env).find(([k]) => k.toUpperCase() === 'PATH')?.[1] ?? '';
 // An absolute local path: a drive letter on Windows (never a UNC share or a \\?\ or \\.\ device path), a / elsewhere.
@@ -50,19 +50,17 @@ export function execFileTrusted(name, args, options = {}) {
   return execFileSync(exe, args, options);
 }
 
-// The program a project's own configuration names (codebase-memory.json's exe) is taken only when it is that program,
-// by name, at an absolute path on a local disk, outside the project in every spelling (a junction, a symlink, an 8.3
-// name, another letter case), and a file. Anything else (a UNC share, a relative path, another program, a file the
-// repository ships) falls back to the program of that name on PATH, or to null.
-const real = p => { try { return realpathSync.native(p); } catch { return resolve(p); } };
-export function configuredProgram(exe, name, projectRoot, { env = process.env, platform = process.platform } = {}) {
+// The named program at the path that the user's own configuration gives, outside any repository: taken only when the
+// path is absolute on a local disk (no UNC share, no device path) and its real path, after links, is a file of that
+// name; the real path is what is returned and run. Otherwise the program of that name on PATH, or null.
+export function userProgram(exe, name, { env = process.env, platform = process.platform } = {}) {
   const value = String(exe ?? ''), win = platform === 'win32';
   const named = new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (win ? '(?:\\.exe)?$' : '$'), win ? 'i' : '');
-  if (value && localAbsolute(value, win) && named.test(basename(value))) {
-    const fold = p => (win ? p.toLowerCase() : p).replace(/\\/g, '/').replace(/\/+$/, '');
-    const root = fold(real(projectRoot)) + '/', file = fold(real(value));
-    let isFile = false; try { isFile = statSync(value).isFile(); } catch { /* missing */ }
-    if (isFile && !file.startsWith(root)) return value;
+  if (value && localAbsolute(value, win)) {
+    try {
+      const checked = realpathSync.native(value);
+      if (localAbsolute(checked, win) && named.test(basename(checked)) && statSync(checked).isFile()) return checked;
+    } catch { /* missing or unreadable: fall back to PATH */ }
   }
   return trustedExe(name, { env, platform });
 }

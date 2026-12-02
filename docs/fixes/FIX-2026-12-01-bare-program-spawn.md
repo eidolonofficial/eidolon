@@ -60,3 +60,16 @@ Added on 2026-12-01, after an automated security review of commit 861da5c. Two g
   folder, not the project.
 
 `hooks/trusted-exe.test.mjs` covers both, red on 861da5c for the null and UNC cases.
+
+## Addendum: the program path leaves the project's file
+
+Added on 2026-12-01, after a third automated security review. Taking `exe` from the project's
+`.claude/codebase-memory.json`, even with the checks above, still let a file that a repository can commit
+choose which program runs, and the hook showed the model that raw value. The program path now lives in the
+user's own `~/.claude/codebase-memory.json` (`userProgram`): an absolute path on a local disk whose real
+path, after links, is a file named `codebase-memory-mcp`; the real path that was checked is the one run and
+shown. Without a user entry the program is looked up on PATH, and an `exe` in the project's file is ignored.
+The project's file now gives only the project name, which must be a plain identifier (letters, digits,
+`.`, `_`, `-`) because the model is shown it. `references/setup-workflow.md` says where setup writes each
+value. Tests: `hooks/trusted-exe.test.mjs` (userProgram) and `hooks/codebase-memory-orient.test.mjs`
+(resolveOrientation).

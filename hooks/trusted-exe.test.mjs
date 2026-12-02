@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathS
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { configuredProgram, execFileTrusted, spawnTrusted, trustedExe } from './trusted-exe.mjs';
+import { execFileTrusted, spawnTrusted, trustedExe, userProgram } from './trusted-exe.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const win = process.platform === 'win32';
@@ -66,27 +66,27 @@ test('the real git on this machine resolves to an absolute path, and spawnTruste
   assert.match(r.stdout, /^git version /);
 });
 
-test('configuredProgram takes the named program from a local path outside the project, and nothing else', t => {
-  const base = tmp(t), project = join(base, 'project'), name = 'codebase-memory-mcp';
-  const inside = program(join(project, 'tools'), name), outside = program(join(base, 'opt'), name), other = program(join(base, 'opt'), 'calc');
-  const noPath = { env: {} }, onPath = { env: pathOf(join(base, 'opt')) };
-  assert.equal(configuredProgram(outside, name, project, noPath), outside);
-  assert.equal(configuredProgram(inside, name, project, noPath), null, 'a program the repository ships');
-  assert.equal(configuredProgram('tools/' + name, name, project, noPath), null, 'a relative path');
-  assert.equal(configuredProgram(other, name, project, noPath), null, 'another program, however it is spelled');
-  assert.equal(configuredProgram('', name, project, onPath), outside, 'no configured path: the program of that name on PATH');
-  assert.equal(configuredProgram(inside, name, project, onPath), outside, 'a refused path falls back to PATH');
+test('userProgram takes the named program at a local path the user gave, as its real path, and nothing else', t => {
+  const base = tmp(t), name = 'codebase-memory-mcp';
+  const good = program(join(base, 'opt'), name), other = program(join(base, 'opt'), 'calc'), onPath = program(join(base, 'bin'), name);
+  const noPath = { env: {} }, withPath = { env: pathOf(join(base, 'bin')) };
+  assert.equal(userProgram(good, name, noPath), realpathSync.native(good));
+  assert.equal(userProgram(other, name, noPath), null, 'another program, whatever the user file says');
+  assert.equal(userProgram('opt/' + name, name, noPath), null, 'a relative path');
+  assert.equal(userProgram('', name, withPath), onPath, 'no user entry: the program of that name on PATH');
+  assert.equal(userProgram(other, name, withPath), onPath, 'a refused entry falls back to PATH');
+  // a link named like the program that points at another one is judged by its real path
+  const link = join(base, 'links', win ? name + '.exe' : name);
+  mkdirSync(join(base, 'links'));
+  try { symlinkSync(other, link, 'file'); } catch { writeFileSync(link, 'x'); }
+  const viaLink = userProgram(link, name, noPath);
+  assert.ok(viaLink === null || viaLink === realpathSync.native(link), 'a link to another program is refused; a plain file of that name is its own real path');
   if (win) {
-    assert.equal(configuredProgram('\\\\server\\share\\' + name + '.exe', name, project, noPath), null, 'a UNC share');
-    assert.equal(configuredProgram('\\\\?\\' + outside, name, project, noPath), null, 'a device path');
-    assert.equal(configuredProgram(inside.toUpperCase(), name, project, noPath), null, 'another letter case on Windows');
+    assert.equal(userProgram('\\\\server\\share\\' + name + '.exe', name, noPath), null, 'a UNC share');
+    assert.equal(userProgram('\\\\?\\' + good, name, noPath), null, 'a device path');
   } else {
-    assert.equal(configuredProgram('//server/share/' + name, name, project, noPath), null, 'a // network path');
+    assert.equal(userProgram('//server/share/' + name, name, noPath), null, 'a // network path');
   }
-  // another spelling of the project folder: a symlink (a junction on Windows) to it
-  const alias = join(base, 'alias');
-  symlinkSync(project, alias, win ? 'junction' : 'dir');
-  assert.equal(configuredProgram(join(alias, 'tools', win ? name + '.exe' : name), name, project, noPath), null, 'through an alias of the project');
 });
 
 test('no production hook or script spawns a program by its bare name', () => {

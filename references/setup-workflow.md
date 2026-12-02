@@ -250,8 +250,10 @@ file:    .mcp.json at the project root, shown in the plan; write the bare comman
 ```bash
 codebase-memory-mcp cli index_repository '{"repo_path":"<repo>","persistence":true}'
 codebase-memory-mcp cli list_projects '{}'   # the exact project name it registered
-# then write .claude/codebase-memory.json: { "project": "<name>", "exe": "<abs path>" }
-# (machine-specific and gitignored: the CLI scopes by project name, and the agent's PATH may not hold the binary yet)
+# then write .claude/codebase-memory.json: { "project": "<name>" }   (the CLI scopes by project name)
+# and, when the binary is not on PATH, ~/.claude/codebase-memory.json: { "exe": "<abs path>" }
+# (the program path lives in the user's folder: a repository can commit its own .claude file, so the hook never
+#  runs a program that file names, and it looks codebase-memory-mcp up on PATH when the user file has no entry)
 ```
 
 ---
