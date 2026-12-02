@@ -93,7 +93,8 @@ test('F53 a laned worker cannot write into the project through a /tmp link: scra
   t.after(() => rmSync(join(slashTmp, name), {recursive: true, force: true}));
   // the lane policy itself, a record, a file outside the lane, and one inside it: a link into the project is not scratch
   for (const p of ['.claude/agent-scopes.json', 'docs/decisions/x.md', 'docs/new.md', 'src/new.ts'])
-    blocked(wr(root, via + '/' + p, WORKER), 'WRITE LANE GUARD', 'Write ' + via + '/' + p);
+    // the runtime-integrity guard (F42, F49) now refuses an alias spelling of the project before the lane guard reads it
+    blocked(wr(root, via + '/' + p, WORKER), 'WRITE LANE GUARD|RUNTIME INTEGRITY GUARD', 'Write ' + via + '/' + p);
   for (const c of [`rm -f ${via}/docs/*.md`, `node -e "require('fs').writeFileSync('${via}/docs/new.md', 'x')"`, `echo x > ${via}/docs/new.md`])
     blocked(sh(root, c, WORKER), 'WRITE LANE GUARD', c);
   // a /tmp path that no link leads elsewhere is still scratch
@@ -108,7 +109,7 @@ test('F92 a link at the predictable temp scratch name is not trusted: no lane ex
   t.after(() => rmSync(temp, {recursive: true, force: true}));
   link(root, temp);
   for (const p of ['docs/decisions/x.md', 'docs/new.md', '.claude/agent-scopes.json'])
-    blocked(wr(root, join(temp, p), WORKER), 'WRITE LANE GUARD', 'Write through the planted link: ' + p);
+    blocked(wr(root, join(temp, p), WORKER), 'WRITE LANE GUARD|RUNTIME INTEGRITY GUARD', 'Write through the planted link: ' + p);
   blocked(sh(root, `rm -f "${join(temp, 'docs').replace(/\\/g, '/')}"/*.md`, WORKER), 'WRITE LANE GUARD', 'a glob through the planted link');
   const start = run(root, 'subagent-start.mjs', {hook_event_name: 'SubagentStart', ...WORKER});
   assert.equal(start.status, 0, start.stderr);

@@ -151,7 +151,8 @@ test('F71 checkout <rev> -- with nothing after the -- switches the tree, so it g
   branch('side-src', {'src/a.ts': 'export const a = 1;\n'});
   const sha = g('rev-parse', 'side-hooks').trim();
   each(['git checkout side-hooks --', `git checkout ${sha} --`, 'git switch side-hooks --'], c => asked(sh(root, c), PROTECTED, c));
-  asked(sh(root, 'git checkout side-hooks --', WORKER), PROTECTED, 'a worker with a lane, which the lane guard lets through on the lone --');
+  // with every fix merged, the lane guard (F18) blocks a laned worker's whole-tree checkout, the lone -- included
+  blocked(sh(root, 'git checkout side-hooks --', WORKER), /rewrite the whole worktree/, 'a worker with a lane: the lane guard blocks the lone --', 'WRITE LANE GUARD');
   each(['git checkout -f side-src --', 'git checkout -f --', 'git checkout --force HEAD --'], c => asked(sh(root, c), /throws away uncommitted work/, c));
   each(['git checkout side-src --', 'git checkout -- src/a.ts', 'git checkout side-hooks -- src/a.ts', 'git checkout -f -- src/a.ts'], c => silent(sh(root, c), c));
 });

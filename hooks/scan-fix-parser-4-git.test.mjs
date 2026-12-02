@@ -94,8 +94,10 @@ test('F21 --config-env takes its value from the environment variable it names, a
   const r = repo(t);
   each(["X='commit --no-verify' git --config-env=alias.ci=X ci -m wip", "F='push --force' git --config-env=alias.p=F p origin main",
     'M=true git --config-env=remote.origin.mirror=M push', "export X='commit -n'; git --config-env alias.ci=X ci -m wip",
-    "X='commit -n' git --config-env=alias.ci=X -c alias.ci=status ci -m wip"], c => blocked(sh(r, c), 'COMMIT QUALITY GUARD', c));
-  each(['git --config-env=alias.ci=X ci -m wip', 'git --config-env=remote.origin.mirror=M push', 'git --config-env=http.extraHeader=AUTH fetch origin'],
+    "X='commit -n' git --config-env=alias.ci=X -c alias.ci=status ci -m wip",
+    // a mirror setting whose value cannot be read is blocked by the commit-quality guard (F24), which is stricter than an ask
+    'git --config-env=remote.origin.mirror=M push'], c => blocked(sh(r, c), 'COMMIT QUALITY GUARD', c));
+  each(['git --config-env=alias.ci=X ci -m wip', 'git --config-env=http.extraHeader=AUTH fetch origin'],
     c => asked(sh(r, c), 'RUNTIME INTEGRITY GUARD', c));
   each(['AUTH=x git --config-env=http.extraHeader=AUTH fetch origin', "L='log --oneline' git --config-env=alias.lg=L lg"], c => silent(sh(r, c), c));
 });
