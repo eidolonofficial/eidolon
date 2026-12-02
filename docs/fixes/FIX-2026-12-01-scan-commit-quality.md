@@ -15,17 +15,22 @@ and `-h`) and were not run one by one.
   `git checkout side-hooks`, and the hook files changed with neither the lane block nor the controller's protected-file ask.
 - F20: `git rebase --onto=evil HEAD` (also `--o`, `--on`, `--ont`) moved the branch to `evil`; the guard read it as `rebase HEAD` and
   compared HEAD with itself. Even the exact `git rebase --onto HEAD~1 HEAD` passed: it drops the last commit, and `HEAD...HEAD~1` is empty.
+  Decoys also passed: `--onto=HEAD --no-onto side-hooks`, `-x --onto=HEAD side-hooks` (the `--onto` word is the value of `-x`),
+  `--onto=side-hooks -x --onto=HEAD HEAD` and `--exe true side-hooks` each moved the hooks in git 2.56, and `--update-refs side-hooks`
+  hid its upstream because the guard thought `--update-refs` takes a value.
 - F23: `git config --type path include.path ../evil.cfg`, `git config set include.path ...`, `git config -f .git/config remote.origin.push
   '+refs/heads/*:refs/heads/*'` and `git config --comment x alias.ci 'commit -n'` were stored; the guard took `path`, `set`,
   `.git/config` or `x` as the key.
 - F24: `git push --mirr origin`, `git -c remote.origin.mirror push origin` (a key with no value is true), `-c remote.origin.mirror=2`,
-  and `git push backup` after `git remote add --mirror=push backup <url>` all mirror-pushed, deleting remote branches.
+  and `git push backup` after `git remote add --mirror=push backup <url>` all mirror-pushed, deleting remote branches; so did
+  `git push --repo origin --repo=backup`, where `origin` is only an option value.
 - F30: `git commit -a -nC@` skipped the pre-commit hook (git reads `-nC@` as `-n -C @`); an alias `commit -nC@` could be stored; and
   `git merge`, `pull`, `rebase`, `am --no-verify`, `am -n` and `am --no-v` were not blocked at all.
 - F31: `git push -4f origin main` force-pushed (confirmed), `-foci.skip` and `-fox=1` are `-f` plus a push option, `-dox=1` deleted with
   no ask, and `git send-pack` reached no push check.
 - F52: `git cherry-pick evil --not HEAD` and `git cherry-pick ^HEAD evil` applied both commits of a range, the first of which changed a
-  hook; the guard diffed only the tip commit and HEAD's own last commit.
+  hook; the guard diffed only the tip commit and HEAD's own last commit. `git cherry-pick -s A B` also hid pick A, because the guard
+  thought `-s` (and the glued-only `-S` and `--gpg-sign`) took the next word as a value.
 - F71: `git checkout <sha> --` switched the tree (the lone `--` only ends the revisions), and `git checkout -f <rev> --` discarded work;
   the guard treated any `--` as a pathspec restore.
 - F74: `git push --prune origin 'refs/heads/*:refs/heads/*'` deleted every remote branch with no local branch, and `--del`, `--dele`
@@ -54,28 +59,35 @@ starts with a dash to its own `git diff` without `--end-of-options`.
 
 All in `hooks/commit-quality-guard.mjs`. Two small helpers follow git's rules: `opt` matches a long option by its whole name or an
 unambiguous prefix (minimum lengths taken from `git <cmd> --git-completion-helper-all`), and `cluster` walks a short cluster up to the
-first option that takes a value. Every existing exact-spelling check is kept and the new forms are added to it, so no case that blocked
-or asked before now passes.
+first option that takes a value. Every existing exact-spelling check is kept and the new forms are added to it. The only commands that
+asked before and can now pass are ones the old option lists misread: `git cherry-pick -s <commit>` and `git rebase --update-refs
+<upstream>` asked as unresolved because the commit was taken for an option value; they are now compared with that commit, and ask when it
+changes a protected file.
 
 - F19 (test `F19 ...`): the whole-tree check runs for every actor. A worker with a lane is still blocked by the lane guard, which runs
   first; a worker with no lane now gets the controller's ask.
-- F20 (test `F20 ...`): `--onto` is read with its prefixes and a glued value, the last one winning, and HEAD is compared with the onto
-  commit itself (a two-dot diff), so an older onto commit that drops a protected change also asks. Known cost: a branch whose own replayed
-  commits change a protected file asks on `rebase --onto` even when the result keeps those changes.
+- F20 (test `F20 ...`): every `--onto` word is read, with its prefixes and a glued value, and HEAD is compared with each onto commit
+  itself (a two-dot diff), so an older onto commit that drops a protected change also asks. Since an `--onto` word may be another option's
+  value or be cancelled by `--no-onto`, HEAD is also compared (three-dot, as for a plain rebase) with every positional, or with the
+  upstream when there is none; `--update-refs` no longer hides the word after it. Known cost: a branch whose own replayed commits change a
+  protected file asks on `rebase --onto` even when the result keeps those changes, and `--onto` with no upstream named or configured asks
+  as unresolved (git refuses that command too).
 - F23 (test `F23 ...`): every non-option word of `git config` is tested as a possible key or value, for the include, mirror, push-refspec
   and alias rules.
 - F24 (test `F24 ...`): `--mirror` by prefix; `-c remote.<name>.mirror` is true unless its value reads false, no or off, or is empty or
   zero; at push time one `git config --get-regexp` reads the stored `remote.<name>.mirror` and `remote.<name>.push` keys for the remotes
-  the push names, or for all remotes when it names none. A stored mirror or a `+` refspec blocks, a `:` refspec asks, and a config that
-  cannot be read asks. Known cost: a plain `git push` with no remote named blocks in a repository that has any mirror remote; naming the
-  remote passes.
+  the push names, or for all remotes when it names none or carries an option that takes a value (`--repo`, `-o`, `--push-option`,
+  `--exec`, `--receive-pack`, `--recurse-submodules`), since such an option can name the remote or turn a remote's name into its value. A
+  stored mirror or a `+` refspec blocks, a `:` refspec asks, and a config that cannot be read asks. Known cost: in a repository that has
+  any mirror remote, a push that names no remote, or uses one of those options, blocks; naming the remote plainly passes.
 - F30 (test `F30 ...`): the hook-skip block walks the short cluster for commit and am, takes `--no-v` and longer prefixes, and covers
   merge, pull, am, rebase and cherry-pick as well as commit and push (cherry-pick has no `--no-verify`; git refuses it, so the block costs
   nothing). The alias rule accepts a cluster that ends in a glued value and digits in a cluster.
 - F31 (test `F31 ...`): the force and delete checks walk the push cluster with `-o` as the option that takes a value; `git send-pack`
   is blocked with advice to use `git push`.
 - F52 (test `F52 ...`): cherry-pick and revert ask when an option word is not one of their own (git reads those by exact name and hands
-  every other one to the revision walk), or when a pick is `^rev`, `rev^@`, `rev^-` or `rev^!`. No git spawn is added.
+  every other one to the revision walk), or when a pick is `^rev`, `rev^@`, `rev^-` or `rev^!`. No git spawn is added. `-s`, `-S` and
+  `--gpg-sign` no longer hide the pick after them.
 - F71 (test `F71 ...`): checkout is a pathspec restore only when operands follow the `--`, for both the protected-file check and the
   forced-checkout ask; switch takes no pathspec, so a `--` never exempts it.
 - F74 (test `F74 ...`): `--prune` (from `--pru`) and `--delete` (from `--de`) ask like `--delete`.
@@ -88,13 +100,16 @@ No existing test was changed. Left for files this change does not own: `hooks/la
 revision as a pathspec form, so a laned worker's `git checkout <rev> --` passes the lane guard (the protected-file ask from this guard
 now covers it); the raw `-n` fallback in `hooks/runtime-integrity-guard.mjs` line 17 still needs letters followed by whitespace; and
 `hooks/README.md` lines 68, 156 and 189 still describe the old scope (the whole-tree check for the controller only, no send-pack block,
-no prune ask).
+no prune ask). Seen in this file and left for its own change, since no finding covers it: merge's list of options that take a value
+holds `-S` and `--gpg-sign`, which take only a glued value, so `git merge -S a b` is judged by `b` alone.
 
 ## Verification
 
-`hooks/scan-fix-commit-quality.test.mjs` run against the unfixed guard (a copy of `hooks/` with the guard from HEAD): tests 11, pass 0,
+`hooks/scan-fix-commit-quality.test.mjs` run against the unfixed guard (a copy of `hooks/` with the guard from the base commit, 71cd118): tests 11, pass 0,
 fail 11, each failing at its finding's exploit command; F86 shows DECISIONS.md rewritten to the diff listing. Against the fixed guard:
-tests 11, pass 11, fail 0. Each verdict is checked by its reason text, so an ask raised for another reason does not pass a case. The full
+tests 11, pass 11, fail 0. Each verdict is checked by its reason text, so an ask raised for another reason does not pass a case. The
+decoy cases (the decoy forms listed under F20, the `--repo` cases of F24 and the `-s` cases of F52) were found in review after the first
+commit, 3daa5d3; they were added to those tests, failed against that commit's guard, and pass now. The full
 suite, `node --test "hooks/*.test.mjs" "scripts/*.test.mjs"`, gave tests 337, pass 337, fail 0, skipped 0 (326 before this change), and
 selfcheck, audit, hooks-readme-check and persona-lint printed PASS. `scripts/emit-agents.mjs` does not exist in this checkout (its
 CLAUDE.md lists the other gates only), so that check was not run. Not checked: a live Claude Code session, PowerShell spellings of these

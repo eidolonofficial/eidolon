@@ -82,21 +82,23 @@ function treeTarget(op, cwd) {
     return refs.length ? {refs, diffs: refs.map(r => ['HEAD...' + r])} : {unresolved: '(no commit named)'};
   }
   if (sub === 'rebase') {
-    // --onto takes an unambiguous prefix (--o, --on, --ont) and a glued =value, and the last one wins. The branch ends as the onto commit
-    // plus the replayed commits, so HEAD is compared with that commit itself: an older one undoes HEAD's own protected changes.
-    let onto;
-    for (let k = 0; k < args.length && args[k] !== '--'; k++) { const m = /^--o(?:n(?:to?)?)?(?:=([^]*))?$/.exec(args[k]); if (m) onto = m[1] ?? args[++k] ?? ''; }
-    if (onto !== undefined) return onto ? {refs: [onto], diffs: [['HEAD', onto]]} : {unresolved: 'an --onto with no commit'};
-    const pos = positionals(args, /^(?:--onto|-s|-X|-x|--exec|--strategy|--strategy-option|-C|--empty|--update-refs)$/);
-    const ref = pos[0] ?? UPSTREAM;
-    return ref ? {refs: [ref], diffs: [['HEAD...' + ref]]} : {unresolved: 'the upstream of the current branch'};
+    // Every --onto word is judged, by an unambiguous prefix (--o, --on, --ont) and with a glued =value, since one may be another option's
+    // value (-x --onto=HEAD) or be cancelled by --no-onto. The branch ends as the onto commit plus the replayed commits, so HEAD is compared
+    // with each onto commit itself (an older one undoes HEAD's own protected changes), and with every positional, or the upstream when there
+    // is none, which git uses when no --onto holds (an abbreviated valued option such as --exe can move which word is the upstream).
+    const ontos = [];
+    for (let k = 0; k < args.length && args[k] !== '--'; k++) { const m = /^--o(?:n(?:to?)?)?(?:=([^]*))?$/.exec(args[k]); if (m) ontos.push(m[1] ?? args[++k] ?? ''); }
+    if (ontos.includes('')) return {unresolved: 'an --onto with no commit'};
+    const pos = positionals(args, /^(?:--onto|-s|-X|-x|--exec|--strategy|--strategy-option|-C|--empty)$/); // --update-refs takes no value
+    const ups = pos.length ? pos : [UPSTREAM];
+    return {refs: [...ontos, ...ups], diffs: [...ontos.map(o => ['HEAD', o]), ...ups.map(u => ['HEAD...' + u])]};
   }
   if (sub === 'cherry-pick' || sub === 'revert') {
     // An option word that is not one of their own (--not, --all, --do-walk) goes to the revision walk, and a negated or parent-set revision
     // (^A B, B^@, B^-, B^!) makes the picks a range; the guard does not list a range's commits, so both ask.
     const end = args.indexOf('--');
     if (args.slice(0, end < 0 ? args.length : end).some(a => a.startsWith('-') && !PICK_OPTION.test(a))) return {unresolved: 'a revision-walk option, so a range of commits'};
-    const picks = positionals(args, /^(?:-m|--mainline|-S|--gpg-sign|-s|-X|--strategy|--strategy-option|--cleanup)$/);
+    const picks = positionals(args, /^(?:-m|--mainline|-X|--strategy|--strategy-option|--cleanup)$/); // -s takes no value, -S only a glued one
     if (!picks.length) return {unresolved: '(no commit named)'};
     if (picks.some(p => /^\^|\^[!@-]/.test(p))) return {unresolved: 'a negated or parent-set revision, so a range of commits'};
     const refs = [], diffs = [];
@@ -157,7 +159,8 @@ function treeChange(op, root) {
   return `git ${op.subcommand} would change protected files (hooks, settings, the policy manifest or a record): ${list.slice(0, 10).join(', ')}${list.length > 10 ? ', and ' + (list.length - 10) + ' more' : ''}. Confirm the command.`;
 }
 // remote.<name>.mirror and remote.<name>.push as the git config holds them, read when a push runs: a mirror or a forced refspec blocks, a
-// deleting refspec asks. The remotes judged are the configured ones the push names, or all of them when it names none (git then picks a default).
+// deleting refspec asks. The remotes judged are the configured ones the push names, or all of them when it names none (git then picks a
+// default) or carries an option that takes a value.
 function storedPush(op) {
   const r = spawnGit(op.cwd, ['config', '-z', '--get-regexp', String.raw`^remote\..*\.(url|mirror|push)$`]);
   if (r.error || (r.status !== 0 && r.status !== 1)) return {kind: 'ask', why: 'the guard could not read the remote config, so it cannot tell whether this push mirrors, forces or deletes. Confirm the command.'};
@@ -167,7 +170,10 @@ function storedPush(op) {
     const s = remotes.get(m[1]) ?? {mirror: false, push: []}; remotes.set(m[1], s);
     if (m[2].toLowerCase() === 'mirror') s.mirror = gitTrue(m[3]); else if (m[2].toLowerCase() === 'push' && m[3] !== undefined) s.push.push(m[3]);
   }
-  const named = op.args.filter(a => remotes.has(a)), why = named.length ? '' : ', and this push names no remote, so git may push to it';
+  // A push option that takes a value (--repo, -o or --push-option, --exec, --receive-pack, --recurse-submodules) can name the remote, or make
+  // a remote's name an option value, so with one present every configured remote is judged.
+  const valued = op.args.some(a => ['repo', 'push-option', 'exec', 'receive-pack', 'recurse-submodules'].some(n => opt(a.split('=')[0], n, 1)) || cluster(a, 'o').includes('o'));
+  const named = valued ? [] : op.args.filter(a => remotes.has(a)), why = named.length ? '' : ', and this command may push to it';
   let ask = null;
   for (const name of named.length ? named : remotes.keys()) {
     const s = remotes.get(name), forced = s.push.find(p => p.startsWith('+'));

@@ -76,11 +76,15 @@ test('F20 rebase --onto in every spelling compares HEAD with the onto commit its
   branch('side-hooks', {'hooks/lib.mjs': '// changed\n'});
   commit('harden', {'hooks/lib.mjs': '// hardened\n'});
   branch('side-src', {'src/a.ts': 'export const a = 1;\n'});
-  each(['git rebase --onto=side-hooks HEAD', 'git rebase --ont=side-hooks HEAD', 'git rebase --o side-hooks HEAD', 'git rebase --on=side-hooks', 'git rebase --onto side-hooks HEAD',
+  each(['git rebase --onto=side-hooks HEAD', 'git rebase --ont=side-hooks HEAD', 'git rebase --o side-hooks HEAD', 'git rebase --on=side-hooks HEAD', 'git rebase --onto side-hooks HEAD',
     'git rebase -i --onto=side-hooks HEAD'], c => asked(sh(root, c), PROTECTED, c));
-  each(['git rebase --onto=HEAD~1 HEAD', 'git rebase --onto HEAD~1 HEAD', 'git rebase --o HEAD~1'], c => asked(sh(root, c), PROTECTED, c + ' (an older onto commit drops the hook change)'));
+  each(['git rebase --onto=HEAD~1 HEAD', 'git rebase --onto HEAD~1 HEAD', 'git rebase --o HEAD~1 HEAD'], c => asked(sh(root, c), PROTECTED, c + ' (an older onto commit drops the hook change)'));
+  // Decoys: --no-onto cancels an --onto, an --onto word can be the value of -x or --exec, and an abbreviated valued option moves the upstream.
+  each(['git rebase --onto=HEAD --no-onto side-hooks', 'git rebase -x --onto=HEAD side-hooks', 'git rebase --onto=side-hooks -x --onto=HEAD HEAD', 'git rebase --exe side-src side-hooks',
+    'git rebase --update-refs side-hooks'], c => asked(sh(root, c), PROTECTED, c));
   each(['git rebase --onto=side-src HEAD', 'git rebase side-src', 'git rebase --continue'], c => silent(sh(root, c), c));
   asked(sh(root, 'git rebase --onto'), UNRESOLVED, 'an --onto with no commit');
+  asked(sh(root, 'git rebase --on=side-hooks'), UNRESOLVED, 'an --onto with no upstream named and none configured');
 });
 
 test('F23 git config: the key is found past set, --type, -f and --comment, so include, mirror, push-refspec and alias settings block', t => {
@@ -103,7 +107,9 @@ test('F24 a mirror push blocks in every spelling: an abbreviated --mirror, -c re
   each(['git -c remote.origin.mirror=false push origin main', 'git -c remote.origin.mirror= push origin main'], c => silent(sh(root, c), c + ' (a mirror setting that reads false)'));
   asked(sh(root, 'git push --dele origin main'), /deletes remote refs/, 'an abbreviated --delete');
   g('remote', 'add', '--mirror=push', 'backup', 'https://example.invalid/backup.git');
-  each(['git push backup', 'git push --repo=backup', 'git push'], c => blocked(sh(root, c), /mirror push.*remote\.backup\.mirror/, c + ' (remote.backup.mirror stored in .git/config)'));
+  // A valued option (--repo, -o) can name the remote or make a remote's name an option value, so it does not narrow the remotes judged.
+  each(['git push backup', 'git push --repo=backup', 'git push', 'git push --repo origin --repo=backup', 'git push --repo=backup -o origin', 'git push --rep backup'],
+    c => blocked(sh(root, c), /mirror push.*remote\.backup\.mirror/, c + ' (remote.backup.mirror stored in .git/config)'));
   each(['git push origin main', 'git push -u origin HEAD'], c => silent(sh(root, c), c + ' (names a remote that is not a mirror)'));
   g('config', 'remote.origin.push', '+refs/heads/*:refs/heads/*');
   blocked(sh(root, 'git push origin'), /force push/, 'a forced push refspec stored for origin');
@@ -133,6 +139,8 @@ test('F52 cherry-pick and revert with a negated revision or a revision-walk opti
   each(['git cherry-pick side-two --not HEAD', 'git cherry-pick ^HEAD side-two', 'git revert side-two --not HEAD~1', 'git cherry-pick --do-walk side-two', 'git cherry-pick --branches=side-two',
     'git cherry-pick side-two^@', 'git cherry-pick side-two^-1', 'git cherry-pick -- ^HEAD side-two'], c => asked(sh(root, c), UNRESOLVED, c));
   asked(sh(root, 'git cherry-pick HEAD..side-two'), PROTECTED, 'a two-dot range is diffed end to end');
+  // -s takes no value and -S only a glued one, so the word after either is a pick.
+  each(['git cherry-pick -s side-two~1 side-two', 'git cherry-pick -S side-two~1 side-two', 'git revert --gpg-sign side-two~1 side-two'], c => asked(sh(root, c), PROTECTED, c));
   each(['git cherry-pick side-two', 'git cherry-pick -x side-two', 'git cherry-pick --no-commit side-two', 'git cherry-pick -n --ff side-two', 'git cherry-pick --strategy=ort side-two'],
     c => silent(sh(root, c), c + ' (the tip commit alone changes only src)'));
 });
