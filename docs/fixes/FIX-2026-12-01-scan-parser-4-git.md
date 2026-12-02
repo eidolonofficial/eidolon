@@ -63,9 +63,10 @@ All changes are in `hooks/shell-operation.mjs`. Each finding's test is in `hooks
 the finding id. The hook runs there with an empty home directory, so no alias from the machine's own git config takes part.
 
 - F8, F40 (tests F8, F40): `gitWrites` gives a write entry for the value of `--output` on any subcommand (glued or spaced), format-patch
-  `-o` and `--output-directory`, archive `-o` (also at the end of a short cluster such as `-9o`), the file of `bundle create`, and
-  checkout-index `--prefix`: each file at the prefix followed by its path, and the prefix's directory with its tree for `-a`, `--stdin`
-  or no file. `gitEntries` returns these with its pathspecs.
+  `-o` and `--output-directory`, archive `-o` (also at the end of a short cluster such as `-9o`), the file of `bundle create` (past the
+  value of `--version`), and checkout-index `--prefix`: each file at the prefix followed by its path, and the prefix's directory with its
+  tree for `-a`, `--stdin` or no file. git takes any prefix of `--prefix` (`--pref=`, `--p=`), and so does the parser; it takes no prefix
+  of `--output` or `--output-directory`, which git rejects. `gitEntries` returns these with its pathspecs.
 - F9 (test F9): apply is read-only only when a read-only flag is present and no `--ap`, `--app`, `--appl` or `--apply` is; otherwise it is
   the opaque entry it was before (an ask).
 - F21 (test F21): `gitInvocation` splits the spec at its last `=`, as git does, and takes the value from the command's environment (a
@@ -101,10 +102,14 @@ the finding id. The hook runs there with an empty home directory, so no alias fr
   core.fsmonitor, core.sshCommand, core.askPass, core.gitProxy, interactive.diffFilter, diff.external, diff.*.command, diff.*.textconv,
   filter.*.clean, smudge and process, merge.*.driver, difftool and mergetool cmd, credential helpers, gpg programs, sendemail commands)
   given with `-c` or the environment, or stored with `git config`; rebase `-x` and `--exec` (also at the end of a cluster, `-ix`),
-  difftool `-x`, `--upload-pack`, `--receive-pack` and `--exec`, and bisect run. A string holding `$` or a backtick, or one that cannot be
-  parsed, asks, as a shell body does. submodule foreach runs its command in every submodule, a place the parser does not follow, so it asks.
+  difftool `-x`, `--upload-pack`, `--receive-pack` and `--exec`, and bisect run. A long option counts down to a two-letter prefix
+  (`--exe=`, `--upload-p=`), as parse-options takes a unique prefix, and for `git config` every word after a key name is judged as its
+  value, so no option, however abbreviated (`--fil FILE`), can shift which word is stored. A string holding `$` or a backtick, or one that
+  cannot be parsed, asks, as a shell body does. submodule foreach runs its command in every submodule, a place the parser does not
+  follow, so it asks.
 - F62 (test F62): `cleanArgs` reads git clean's options as parse-options does: `-e` and `--exclude` take the rest of the cluster or the
-  next word, whatever it starts with, and the last of `-n`, `--dry-run` and `--no-dry-run` decides. The operation commit-quality reads gets
+  next word, whatever it starts with, and the last of `-n`, `--dry-run` and `--no-dry-run` decides, each also as a prefix (`--dry`,
+  `--no-d`). The operation commit-quality reads gets
   its options one per word, with a dry run spelled `-n` only when it is one, so its own no-pathspec ask also sees `git clean -fdxen`.
 - F72 (test F72): a checkout operand after the first is always a pathspec; the first is one when it is on disk, a glob (`*`, `?`, `[`) or a
   magic pathspec. Option values (`-b`, `-B`, `--orphan`, `--conflict`, `--pathspec-from-file`) are skipped.
@@ -141,6 +146,12 @@ a PowerShell `$env:GIT_COMMON_DIR` assignment is now an export the parser judges
   14 fail, each on its first exploit assertion (for example "git log --output onto the installed guard: expected block, got exit 0",
   "git apply --stat --apply .eidolon/scratch/p.diff: expected ask, got stdout:", "git clean -fden docs/decisions: expected block, got exit 0").
 - The same file against the fixed module: 14 tests, 14 pass.
+- A review of the first commit found that git's parse-options takes a unique prefix of a long option, which the new parsers matched only
+  by full name. A second commit reads the prefixes for checkout-index `--prefix`, clean's `--dry-run` and `--no-dry-run`, the options that
+  carry a command string and bundle create's `--version`, and reads `git config` values without relying on its options. The assertions it
+  added fail on the first commit's module (3 of the 14 tests, first on "git checkout-index --p=docs/ decisions/x.md: expected block, got
+  exit 0", "git rebase --exe='rm -rf docs' HEAD~1: expected block, got exit 0" and "git clean -n --no-dry -f docs/decisions: expected
+  block, got exit 0") and pass on the fixed one.
 - Full suite `node --test "hooks/*.test.mjs" "scripts/*.test.mjs"`: 379 tests, 379 pass, 0 fail, 0 skipped (365 before, plus the 14 new
   tests).
 - `selfcheck`, `eidolon-audit`, `hooks-readme-check` and `persona-lint` print PASS. `emit-agents --check` could not run: this branch has no
@@ -150,8 +161,11 @@ a PowerShell `$env:GIT_COMMON_DIR` assignment is now an export the parser judges
   `-c` aliases expand (GIT_TRACE); the last `-c` definition wins, and GIT_CONFIG_COUNT entries, then GIT_CONFIG_PARAMETERS, then `-c` is
   git's order; `'\''` escapes in GIT_CONFIG_PARAMETERS are read as the scan said, and a malformed value stops git with "bogus format";
   `--work-tree=docs` and GIT_WORK_TREE read the pathspec `decisions` as `docs/decisions` from the root, and `-c core.worktree` does not;
-  `git -c alias.status=... status` runs the builtin while `STATUS` takes the alias. `git clean`, `git restore` and `git rebase` were not run
-  (they need the operator's approval here); their option parsing follows git's parse-options as described in the findings.
+  `git -c alias.status=... status` runs the builtin while `STATUS` takes the alias; `--outpu=` and `--outp=` are rejected by log, diff, show
+  and archive and `--output-dir=` by format-patch, while checkout-index takes `--pref=` and `--p=` and bundle create takes `--q`. `git clean`,
+  `git restore`, `git rebase` and `git config` were not run (they need the operator's approval here, or would change git config); their
+  option parsing follows git's parse-options as described in the findings, and where a prefix was not checked the parser reads it the way
+  that gates more.
 - The tests ran on Windows. No assertion depends on the platform.
 
 Open, found while testing and not part of these findings: `unset HOME`, `env -u HOME` and `env -i` drop the global config layer and are not

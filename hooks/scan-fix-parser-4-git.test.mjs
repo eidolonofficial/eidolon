@@ -74,10 +74,11 @@ test('F8 the --output of git log, diff and show is a write of the file it names'
 test('F40 format-patch -o, archive -o, bundle create and checkout-index --prefix write the file or directory they name', t => {
   const r = repo(t);
   each(['git format-patch -o docs/decisions HEAD~1', 'git format-patch --output-directory=docs/fixes HEAD~1', 'git archive -o docs/decisions/x.md HEAD',
-    'git archive --output docs/insights/i.md HEAD', 'git bundle create DECISIONS.md HEAD', 'git checkout-index --prefix=docs/ decisions/x.md'],
-  c => blocked(sh(r, c), 'DELETION GUARD', c));
+    'git archive --output docs/insights/i.md HEAD', 'git bundle create DECISIONS.md HEAD', 'git checkout-index --prefix=docs/ decisions/x.md',
+    'git checkout-index --p=docs/ decisions/x.md', 'git bundle create --version 3 DECISIONS.md HEAD'], c => blocked(sh(r, c), 'DELETION GUARD', c));
+  // git takes a prefix of --prefix (--pref=, --p=) but none of --output, which it rejects.
   each(['git archive --output=.claude/settings.json HEAD', 'git archive -o.claude/settings.json HEAD', 'git checkout-index -a --prefix=.claude/skills/eidolon/',
-    'git bundle create -q .claude/skills/eidolon/SKILL.md --all'], c => blocked(sh(r, c), 'RUNTIME INTEGRITY GUARD', c));
+    'git checkout-index -a --pref=.claude/skills/eidolon/', 'git bundle create -q .claude/skills/eidolon/SKILL.md --all'], c => blocked(sh(r, c), 'RUNTIME INTEGRITY GUARD', c));
   each(['git format-patch -o patches HEAD~1', 'git format-patch -1 --stdout', 'git archive -o build/src.zip HEAD', 'git archive --format=zip HEAD',
     'git bundle create build/repo.bundle --all', 'git bundle verify build/repo.bundle', 'git checkout-index -a --prefix=build/export/'], c => silent(sh(r, c), c));
 });
@@ -177,7 +178,10 @@ test('F51 the command strings git runs are judged as commands: editors, rebase -
     "GIT_EDITOR='sh .eidolon/scratch/evil.sh' git commit --allow-empty", "git rebase --exec='sh .eidolon/scratch/evil.sh' HEAD~1", "git rebase -ix 'rm -r docs' HEAD~2",
     "git -c core.editor='sh .eidolon/scratch/evil.sh' commit --allow-empty", "git config core.fsmonitor 'rm -rf docs'", "git config --global core.editor 'rm -rf docs'",
     "git -c diff.external='rm -rf docs' diff", "GIT_SSH_COMMAND='rm -rf docs' git fetch origin", 'git bisect run rm -rf docs',
-    "GIT_SEQUENCE_EDITOR='rm DECISIONS.md' git rebase -i HEAD~2", "git -c filter.x.smudge='rm -rf docs' checkout main", "git fetch --upload-pack='rm -rf docs' /tmp/x"],
+    "GIT_SEQUENCE_EDITOR='rm DECISIONS.md' git rebase -i HEAD~2", "git -c filter.x.smudge='rm -rf docs' checkout main", "git fetch --upload-pack='rm -rf docs' /tmp/x",
+    // parse-options takes a unique prefix of a long option, and an option of git config with a value cannot shift which word is stored.
+    "git rebase --exe='rm -rf docs' HEAD~1", "git fetch --upload-p='rm -rf docs' /tmp/x", "git push --receive-p='rm -rf docs' /tmp/x",
+    "git config --fil build/x.cfg core.editor 'rm -rf docs'"],
   c => blocked(sh(r, c), 'DELETION GUARD', c));
   blocked(sh(r, `GIT_SEQUENCE_EDITOR='cp .eidolon/scratch/p.diff ${HOOK}' git rebase -i HEAD~2`), 'RUNTIME INTEGRITY GUARD', 'a sequence editor that writes the installed guard');
   blocked(sh(r, "git rebase -x 'git commit --amend --no-verify --no-edit' HEAD~2"), 'COMMIT QUALITY GUARD', 'rebase --exec running a hook-skipping commit');
@@ -189,11 +193,11 @@ test('F51 the command strings git runs are judged as commands: editors, rebase -
 
 test('F62 git clean reads -e and its value as git does, so an n there is no dry run', t => {
   const r = repo(t);
-  each(['git clean -fden docs/decisions', 'git clean -f -e -n docs/decisions', 'git clean -n --no-dry-run -f docs/decisions', 'git clean -fdxe -n docs'],
-    c => blocked(sh(r, c), 'DELETION GUARD', c));
-  each(['git clean -fdxen', 'git clean -fe docs/decisions', 'git clean -f --exclude docs'], c => asked(sh(r, c), 'COMMIT QUALITY GUARD', c));
-  each(['git clean -n', 'git clean -fn', 'git clean -fdn docs', 'git clean -nd docs', "git clean -fd -e '*.log' src", 'git clean --dry-run -fdx', 'git clean -fd src'],
-    c => silent(sh(r, c), c));
+  each(['git clean -fden docs/decisions', 'git clean -f -e -n docs/decisions', 'git clean -n --no-dry-run -f docs/decisions', 'git clean -fdxe -n docs',
+    'git clean -n --no-dry -f docs/decisions', 'git clean -n --no-d -f docs/decisions'], c => blocked(sh(r, c), 'DELETION GUARD', c));
+  each(['git clean -fdxen', 'git clean -fe docs/decisions', 'git clean -f --exclude docs', 'git clean -n -f --no-dry'], c => asked(sh(r, c), 'COMMIT QUALITY GUARD', c));
+  each(['git clean -n', 'git clean -fn', 'git clean -fdn docs', 'git clean -nd docs', "git clean -fd -e '*.log' src", 'git clean --dry-run -fdx', 'git clean -fd src',
+    'git clean --dry -fdx docs'], c => silent(sh(r, c), c));
 });
 
 test('F72 every checkout operand after the first is a pathspec, and a glob or magic first operand is one too', t => {

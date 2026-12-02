@@ -1455,7 +1455,7 @@ function gitStringSteps(w, env, current, ctx) {
     if (GIT_RUNS_OPTION[sub]) strings.push(...gitOptionValues(rest, GIT_RUNS_OPTION[sub]));
     if (sub === 'bisect' && rest[0] === 'run') strings.push(rest.slice(1).map(x => "'" + x.replace(/'/g, "'\\''") + "'").join(' '));
     if (sub === 'submodule' && rest.includes('foreach')) out.push(unparsedStep(current, ''));
-    if (sub === 'config') {const set = configSet(rest); if (set) stored(set.key, set.value);}
+    if (sub === 'config') for (const [key, value] of configSets(rest)) stored(key, value);
   }
   for (const text of strings) if (text.trim()) out.push(...shellStringSteps(text, git.inv.top, ctx));
   return out;
@@ -1468,24 +1468,24 @@ function shellStringSteps(text, current, ctx) {
   catch (e) {if (e instanceof ShellParseError) return [unparsedStep(current, '')]; throw e;}
 }
 // The values a git command's options give, for the option names in `names` (a one-letter name is a short option): --name=VALUE,
-// --name VALUE, -xVALUE and -x VALUE, also at the end of a cluster of short options (rebase -ix CMD).
+// --name VALUE and a prefix of the name down to two letters (--exe=CMD, as parse-options takes it), -xVALUE and -x VALUE, also at the end
+// of a cluster of short options (rebase -ix CMD).
 function gitOptionValues(args, names) {
   const out = [];
   for (let k = 0; k < args.length && args[k] !== '--'; k++) {
     const a = args[k], long = /^--([^=]+)(?:=([^]*))?$/.exec(a);
-    if (long) {if (names.includes(long[1])) {const v = long[2] ?? args[++k]; if (v !== undefined) out.push(v);} continue;}
+    if (long) {if (names.some(n => n.length > 1 && abbreviates(long[1], n, 2))) {const v = long[2] ?? args[++k]; if (v !== undefined) out.push(v);} continue;}
     const at = /^-[^-]/.test(a) ? [...a.slice(1)].findIndex(c => names.includes(c)) : -1;
     if (at >= 0) {const v = a.slice(at + 2) || args[++k]; if (v !== undefined) out.push(v);}
   }
   return out;
 }
-// The NAME and VALUE that git config [set] [options] NAME VALUE stores, or null for a read, an unset or an edit.
-function configSet(rest) {
-  if (/^(?:get|list|unset|rename-section|remove-section|edit)$/.test(rest[0] ?? '')) return null;
-  const args = rest[0] === 'set' ? rest.slice(1) : rest;
-  if (args.some(a => /^(?:--get(?:-all|-regexp|-urlmatch|-color|-colorbool)?|--list|-l|--unset(?:-all)?|--rename-section|--remove-section|--edit|-e)$/.test(a))) return null;
-  const [key, value] = gitOperands(args, new Set(['f', 'file', 'blob', 't', 'type', 'default', 'comment', 'value']));
-  return key !== undefined && value !== undefined ? {key, value} : null;
+// What git config [set] [options] NAME VALUE may store, as [NAME, VALUE] pairs: every word that is no option, with the word after it, so
+// no option, however git abbreviates it (--fil FILE), can shift which word is the value. None for a read, an unset or an edit.
+function configSets(rest) {
+  if (/^(?:get|list|unset|rename-section|remove-section|edit)$/.test(rest[0] ?? '')) return [];
+  if (rest.some(a => /^(?:--get(?:-all|-regexp|-urlmatch|-color|-colorbool)?|--list|-l|--unset(?:-all)?|--rename-section|--remove-section|--edit|-e)$/.test(a))) return [];
+  return rest.flatMap((a, j) => !a.startsWith('-') && rest[j + 1] !== undefined ? [[a, rest[j + 1]]] : []);
 }
 export function gitOperations(source, cwd = process.cwd(), language = 'bash', root = undefined) {
   const result = [];
@@ -1904,29 +1904,32 @@ function pathEntries(verb, args, {ps = false, expanded = true} = {}) {
   else return null;
   return out;
 }
+// A long option git reads as `full`: the name or a prefix of it down to `least` characters, since parse-options takes a unique prefix.
+const abbreviates = (a, full, least) => a.length >= least && full.startsWith(a);
 // git's operands as parse-options reads them: an option may stand anywhere, the first letter of a short cluster that takes a value (one in
-// `valued`) takes the rest of the word or the next word, a long option in `valued` takes the next word when no = gives its value, and
-// every word after -- or --end-of-options is an operand.
+// `valued`) takes the rest of the word or the next word, a long option in `valued` (or a prefix of one) takes the next word when no = gives
+// its value, and every word after -- or --end-of-options is an operand.
 function gitOperands(args, valued) {
   const out = [];
   for (let k = 0; k < args.length; k++) {
     const a = args[k];
     if (a === '--' || a === '--end-of-options') {out.push(...args.slice(k + 1)); break;}
-    if (a.startsWith('--')) {if (!a.includes('=') && valued.has(a.slice(2))) k++; continue;}
+    if (a.startsWith('--')) {if (!a.includes('=') && [...valued].some(n => n.length > 1 && abbreviates(a, '--' + n, 3))) k++; continue;}
     if (/^-./.test(a)) {for (let j = 1; j < a.length; j++) if (valued.has(a[j])) {if (j === a.length - 1) k++; break;} continue;}
     out.push(a);
   }
   return out;
 }
 // git clean's arguments: -e and --exclude take a value (the rest of a short cluster, or the next word whatever it starts with), and the
-// last of -n, --dry-run and --no-dry-run decides whether it only lists. `words` spells the options one per word, each value after its
-// option, a dry run as one -n and the pathspecs after --, for the checks that read a git command's flags.
+// last of -n, --dry-run and --no-dry-run (or a prefix of either: --dry, --no-d) decides whether it only lists. `words` spells the options
+// one per word, each value after its option, a dry run as one -n and the pathspecs after --, for the checks that read a git command's flags.
 function cleanArgs(rest) {
   let dryRun = false; const pathspec = [], words = [], value = v => words.push(...v === undefined ? [] : [v]);
   for (let k = 0; k < rest.length; k++) {
     const a = rest[k];
     if (a === '--' || a === '--end-of-options') {pathspec.push(...rest.slice(k + 1)); break;}
-    if (a === '--dry-run' || a === '--no-dry-run') dryRun = a === '--dry-run';
+    if (abbreviates(a, '--no-dry-run', 6)) dryRun = false;
+    else if (abbreviates(a, '--dry-run', 3)) dryRun = true;
     else if (a === '--exclude') {words.push(a); value(rest[++k]);}
     else if (a.startsWith('--')) words.push(a);
     else if (/^-./.test(a)) {
@@ -1942,7 +1945,7 @@ function cleanArgs(rest) {
 // The files git options write: the diff option --output (diff, log, show and every command that takes diff options), the -o and
 // --output-directory of format-patch (a directory it fills with patches), the -o of archive, bundle create FILE, and checkout-index
 // --prefix, which writes each file it checks out at the prefix followed by its path (any file under the prefix's directory with -a or
-// --stdin, since the index can hold any path).
+// --stdin, since the index can hold any path). git takes no prefix of --output or --output-directory, and any prefix of --prefix (--p=).
 function gitWrites(sub, rest) {
   const out = [], write = (value, extra = {}) => {if (value) out.push({value, op: 'write', ...extra});}, short = /^(?:format-patch|archive)$/.test(sub);
   for (let k = 0; k < rest.length && rest[k] !== '--'; k++) {
@@ -1951,12 +1954,12 @@ function gitWrites(sub, rest) {
     // -o, also at the end of a short cluster (archive -9o FILE): the rest of the word, or the next word.
     else if (short && /^-[a-zA-Z0-9]*o/.test(a)) write(a.slice(a.indexOf('o') + 1) || rest[++k]);
   }
-  if (sub === 'bundle' && rest[0] === 'create') write(rest.slice(1).find(x => !x.startsWith('-')));
+  if (sub === 'bundle' && rest[0] === 'create') write(gitOperands(rest.slice(1), new Set(['version']))[0]);
   if (sub === 'checkout-index') {
     let prefix; const files = [];
     for (let k = 0; k < rest.length; k++) {
-      const a = rest[k], m = /^--prefix(?:=([^]*))?$/.exec(a);
-      if (m) prefix = m[1] ?? rest[++k];
+      const a = rest[k], m = /^(--[^=]*)(?:=([^]*))?$/.exec(a);
+      if (m && abbreviates(m[1], '--prefix', 3)) prefix = m[2] ?? rest[++k];
       else if (a === '--') {files.push(...rest.slice(k + 1)); break;}
       else if (a === '--stage') k++;
       else if (!a.startsWith('-')) files.push(a);
