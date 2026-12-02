@@ -50,9 +50,13 @@ test('1: a character outside printable ASCII outside the message keeps every mes
     blocked(sh(root, command, 'PowerShell'), 'DELETION GUARD', JSON.stringify(command));
   }
   // the other way round: JavaScript splits at U+00A0 and U+FEFF where bash does not, so the scan took git for the first
-  // word of a command whose first word is another program
-  for (const command of ['git' + ch(0xa0) + "commit -m 'rm -rf docs/fixes'", 'git' + ch(0xfeff) + "commit -m 'rm -rf docs/fixes'"])
+  // word of a command whose first word is another program, and took cat for the program a message heredoc is fed to
+  // (the opener goes with the body, so it is judged here, before the body is dropped)
+  for (const command of ['git' + ch(0xa0) + "commit -m 'rm -rf docs/fixes'", 'git' + ch(0xfeff) + "commit -m 'rm -rf docs/fixes'",
+    ...[0xa0, 0xfeff, 0x0b, 0x0d, 0x2028].map(n => 'git commit -m "$(' + ch(n) + "cat <<'EOF'\nrm -rf docs/fixes\nEOF\n)\"")]) {
     assert.ok(withoutMessage(command).includes('rm -rf docs/fixes'), JSON.stringify(command));
+    blocked(sh(root, command), 'DELETION GUARD', JSON.stringify(command));
+  }
 });
 
 test('1: a character outside printable ASCII only inside the quoted message still lets the message go', t => {
@@ -62,6 +66,11 @@ test('1: a character outside printable ASCII only inside the quoted message stil
     assert.ok(!withoutMessage(command).includes('docs/fixes'), JSON.stringify(command));
     silent(sh(root, command), JSON.stringify(command));
   }
+  // a space, tab or newline before cat is a blank to bash, so these message heredocs still go (only the scan is asked:
+  // the runtime-integrity guard reads a command substitution's body on its own and asks when it names a record)
+  for (const command of ["git commit -m \"$( \tcat <<'EOF'\nfix: rm stale docs/fixes link, caf" + ch(0xe9) + "\nEOF\n)\"",
+    "git commit -m \"$(\ncat <<'EOF'\nfix: rm stale docs/fixes link\nEOF\n)\""])
+    assert.ok(!withoutMessage(command).includes('docs/fixes'), JSON.stringify(command));
 });
 
 test('2: git notes -c, --reedit-message and its prefixes keep the message, before or after -m', t => {
@@ -69,7 +78,9 @@ test('2: git notes -c, --reedit-message and its prefixes keep the message, befor
   // git 2.56 opens the editor on the -m text for -c, a cluster ending in c, a glued -c value, --ree and longer; --r and
   // --re are refused there as ambiguous and keep the message all the same
   for (const flags of ['-c HEAD:README.md', '-fc HEAD:README.md', '-cHEAD:README.md', '--ree HEAD:README.md',
-    '--reedit-message=HEAD:README.md', '--re HEAD:README.md', '--r HEAD:README.md', '--re=HEAD:README.md', '"--re" HEAD:README.md']) {
+    '--reedit-message=HEAD:README.md', '--re HEAD:README.md', '--r HEAD:README.md', '--re=HEAD:README.md', '"--re" HEAD:README.md',
+    // a > glued to the word is a redirection, so git still gets --re
+    '--re>out.txt HEAD:README.md']) {
     for (const command of [`git -c core.editor=sh notes add ${flags} ${msg}`, `git -c core.editor=sh notes append ${msg} ${flags}`]) {
       assert.ok(withoutMessage(command).includes('rm -rf docs/fixes'), command);
       blocked(sh(root, command), 'DELETION GUARD', command);

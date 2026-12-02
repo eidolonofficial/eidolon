@@ -89,7 +89,9 @@ const PLAIN_WORD = /^[\w./:=+,-]+$/;
 const WORD_SUB = /(?:commit|tag|merge|notes|stash)(?=[\s;&|(){}]|$)/y;
 // the delimiter word must end at its closing quote: <<'EOF'x has the delimiter EOFx
 const QUOTED_HEREDOC = /<<(-?)[ \t]*(['"])(\w+)\2(?=[\s;&|()<>]|$)/y;
-const WRAPPER = /"\$\(\s*cat[ \t]*<<(-?)[ \t]*(['"])(\w+)\2[ \t]*\n/y;
+// only a space, a tab or a newline before cat is a blank to bash; any other character makes the program another name,
+// and this opener is dropped with the body, so the check in withoutMessage never sees it
+const WRAPPER = /"\$\([ \t\n]*cat[ \t]*<<(-?)[ \t]*(['"])(\w+)\2[ \t]*\n/y;
 // The index of the end of the first line at or after `from` that is exactly the delimiter (tabs dropped first for
 // <<-), as the shell ends a heredoc body; -1 when no line ends it.
 function heredocEnd(s, from, tag, dash) {
