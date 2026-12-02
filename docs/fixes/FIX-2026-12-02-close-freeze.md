@@ -36,6 +36,17 @@ or a computed name was not on it.
 One existing test changed: `item 4` in `hooks/scan-close-commit-quality.test.mjs` asserted that `git {push,--force,origin,main}`
 only asks; judged as bash expands it, that command is a force push and now blocks, so the test expects the block.
 
+Addendum, the same day: the review of `694b5df` found the narrowed rule above incomplete. A name list of git and home
+variables leaves out others git and its programs read (`PATH`, `PROGRAMDATA`, `EDITOR`, `PAGER`, `SSH_ASKPASS`), a Copy-Item,
+Move-Item or Rename-Item on `env:` can name its target in ways the reader does not follow, and a `SetEnvironmentVariable`
+literal may be only part of its first argument. The rule now fails closed: any environment write in a PowerShell command
+that runs git asks unless it plainly names one of a few variables known to be harmless (`NODE_ENV`, `CI`, `DEBUG`, `NO_COLOR`,
+`FORCE_COLOR`, `TERM`, `TZ`, `LANG`, `LC_ALL`); Copy-Item, Move-Item and Rename-Item on `env:`, a relative item after
+`Set-Location env:` and a `SetEnvironmentVariable` whose first argument is not one plain quoted word followed by a comma
+always ask. A second existing test changed: `item 7` in `hooks/scan-close-commit-quality.test.mjs` pinned
+`$env:HOMEBREW_PREFIX = 'x'; git status` as silent; it now asks (still no block, since HOMEBREW_PREFIX is not a home
+variable). `hooks/scan-close-freeze.test.mjs` asserts the new asks and the silent known-harmless names.
+
 ## Verification
 
 - `hooks/scan-close-freeze.test.mjs`, 3 tests: on `213f490` (a frozen copy) 0 pass, 3 fail; after the fix 3 pass, 0 fail.

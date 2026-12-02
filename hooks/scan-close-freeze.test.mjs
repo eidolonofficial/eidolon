@@ -64,13 +64,19 @@ test('a brace group the reader cannot expand asks', t => {
 
 test('a PowerShell command that runs git and writes the environment in a way the setter list does not name asks', t => {
   const r = repo(t);
-  const WRITES = /writes a git or home environment variable/;
+  const WRITES = /writes an environment variable and also runs git/;
   asked(ps(r, '$env:GIT_DIR ??= "C:/x"; git status'), WRITES, '??= on a git variable');
   asked(ps(r, '$env:GIT_EXEC_PATH = "C:/x"; git status'), WRITES, 'a git variable the setter list does not name');
+  asked(ps(r, '$env:EDITOR = "x"; git commit --amend'), WRITES, 'an editor git starts');
+  asked(ps(r, '$env:PATH = "C:/x;" + $env:PATH; git status'), WRITES, 'PATH, which picks the programs git starts');
+  asked(ps(r, '$env:PROGRAMDATA = "C:/x"; git status'), WRITES, 'PROGRAMDATA, which holds the system config of Git for Windows');
   asked(ps(r, '$n = "GIT_DIR"; [Environment]::SetEnvironmentVariable($n, "C:/x"); git status'), WRITES, 'a variable as the name');
+  asked(ps(r, "[Environment]::SetEnvironmentVariable('GIT_' + 'DIR', 'C:/x'); git status"), WRITES, 'a name built from pieces');
   asked(ps(r, 'Copy-Item env:PATH env:GIT_DIR; git status'), WRITES, 'Copy-Item onto env:');
+  asked(ps(r, 'Rename-Item env:FOO GIT_DIR; git status'), WRITES, 'Rename-Item names its target in its own way');
   asked(ps(r, 'Set-Location env:; Set-Item GIT_DIR C:/x; git status'), WRITES, 'a relative item after Set-Location env:');
-  silent(ps(r, '$env:NODE_ENV = "test"; git status'), 'an ordinary variable next to git');
+  silent(ps(r, '$env:NODE_ENV = "test"; git status'), 'a known-harmless variable next to git');
+  silent(ps(r, "[Environment]::SetEnvironmentVariable('NODE_ENV', 'x'); git status"), 'a known-harmless literal name');
   silent(ps(r, '$env:PATH -split ";" | Select-Object -First 1; git status'), 'reading the environment is not a write');
   silent(ps(r, '$env:GIT_DIR ??= "C:/x"; npm --version'), 'a git variable with no git in the command');
 });

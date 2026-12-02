@@ -181,8 +181,11 @@ test('item 7: the PowerShell setters of GIT_COMMON_DIR, GIT_WORK_TREE and the ho
   c => blocked(ps(r, c), /environment variable in the same command that runs git/, 'PowerShell: ' + c));
   // Windows reads environment names without case; the parser already blocks this spelling of GIT_COMMON_DIR, and the setter list does too.
   blocked(ps(r, "$env:git_common_dir = 'C:/x/.git'; git status"), /GIT_DIR at a repository other than|environment variable in the same command/, 'PowerShell: a lower-case name');
-  each(['Set-Item env:NODE_ENV test; git status', "$env:HOMEBREW_PREFIX = 'x'; git status", 'Write-Output $env:HOME; git status',
+  each(['Set-Item env:NODE_ENV test; git status', 'Write-Output $env:HOME; git status',
     "[Environment]::SetEnvironmentVariable('NODE_ENV', 'x'); git status", "git commit -m 'docs: Set-Item env:HOME is blocked'"], c => silent(ps(r, c), 'PowerShell: ' + c));
+  // HOMEBREW_PREFIX is not a home variable, so it does not block; any environment write next to git that is not a known-harmless
+  // name asks since FIX-2026-12-02-close-freeze.md, because git and the programs it starts read many variables
+  asked(ps(r, "$env:HOMEBREW_PREFIX = 'x'; git status"), /writes an environment variable and also runs git/, 'PowerShell: HOMEBREW_PREFIX asks, not blocks');
   // A $env: read of a home or work-tree name after an item cmdlet only names a folder, so this guard gives no verdict (through the wired hook
   // a write outside the project may still ask).
   const cq = command => evalCommitQuality({tool_name: 'PowerShell', tool_input: {command}, cwd: r.root, eidolon_root: r.root, session_id: 's1'});

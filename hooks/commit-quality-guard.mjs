@@ -28,19 +28,28 @@ const ARG_ARRAY = /(?:^|[^\\])\$(?:@|\*|args\b)|\$\{[^}]*\[[@*]\]\}/;
 // an item cmdlet, the names in GIT_PLACE_ENV count in an env: path only, not in a $env: read: "$env:USERPROFILE\x" only names a folder.
 const GIT_ENV = String.raw`GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_DIR`;
 const GIT_PLACE_ENV = String.raw`GIT_COMMON_DIR|GIT_WORK_TREE|HOME|XDG_CONFIG_HOME|USERPROFILE|HOMEDRIVE|HOMEPATH`;
-// The names a PowerShell command writes in the environment, each as written; '' stands for a name the command computes (a
-// variable, a wildcard, a relative item after Set-Location env:, a SetEnvironmentVariable name that is no string literal).
-const PS_ITEM_WRITE = /\b(?:Set-Item|si|New-Item|ni|Copy-Item|copy|cpi|cp|Move-Item|mi|move|mv|Rename-Item|ren|rni|Remove-Item|ri|rm|del|erase|rd|rmdir|Clear-Item|cli|Set-Content|sc|Add-Content|ac|Clear-Content|clc)\b([^;\n|]*)/gi;
+// The names a PowerShell command writes in the environment; '' stands for a name the reader cannot be sure of: one that is no
+// plain word, a Copy-Item, Move-Item or Rename-Item on env: (which can name its target in many ways), a relative item after
+// Set-Location env:, and a SetEnvironmentVariable whose first argument is not one plain quoted word followed by a comma.
+const PS_ITEM_WRITE = /\b(Set-Item|si|New-Item|ni|Copy-Item|copy|cpi|cp|Move-Item|mi|move|mv|Rename-Item|ren|rni|Remove-Item|ri|rm|del|erase|rd|rmdir|Clear-Item|cli|Set-Content|sc|Add-Content|ac|Clear-Content|clc)\b([^;\n|]*)/gi;
+const PLAIN = name => (/^\w+$/.test(name) ? name : '');
 function psEnvWrites(command) {
   const names = [];
-  for (const m of command.matchAll(/\$\{?env:([^\s=}]*)\}?\s*(?:[-+*\/%]|\?\?)?=(?!=)/gi)) names.push(m[1]);
-  for (const m of command.matchAll(PS_ITEM_WRITE)) for (const e of m[1].matchAll(/(?<![$\w{])env:[\\/]?([^\s'";,)]*)/gi)) names.push(e[1]);
+  for (const m of command.matchAll(/\$\{?env:([^\s=}]*)\}?\s*(?:[-+*\/%]|\?\?)?=(?!=)/gi)) names.push(PLAIN(m[1]));
+  for (const m of command.matchAll(PS_ITEM_WRITE)) {
+    if (!/(?<![$\w{])env:/i.test(m[2])) continue;
+    if (/^(?:Copy-Item|copy|cpi|cp|Move-Item|mi|move|mv|Rename-Item|ren|rni)$/i.test(m[1])) { names.push(''); continue; }
+    for (const e of m[2].matchAll(/(?<![$\w{])env:[\\/]?([^\s'";,)]*)/gi)) names.push(PLAIN(e[1]));
+  }
   if (/\b(?:Set-Location|sl|cd|chdir|Push-Location|pushd)\b[^;\n]*\benv:/i.test(command)) names.push('');
-  for (const m of command.matchAll(/SetEnvironmentVariable\s*\(\s*(?:(['"])([^'"]*)\1)?/gi)) names.push(m[1] ? m[2] : '');
+  for (const m of command.matchAll(/SetEnvironmentVariable\s*\(\s*(?:'(\w+)'|"(\w+)")?(\s*,)?/gi)) names.push((m[1] || m[2]) && m[3] ? m[1] || m[2] : '');
   return names;
 }
-// A name git or the home folder hangs on, or one the reader cannot see.
-const GIT_REACHED = name => !name || /[$*?[\]()]/.test(name) || /^(?:GIT_\w*|HOME|XDG_CONFIG_HOME|USERPROFILE|HOMEDRIVE|HOMEPATH)$/i.test(name);
+// git and the programs it starts read many variables (a config or home folder, an editor, a pager, PATH, PROGRAMDATA on
+// Windows), so a write next to git asks unless the name is one of a few known to be harmless. shortcut: an allowlist of plain
+// names; widen it when an everyday variable keeps asking.
+const HARMLESS_ENV = /^(?:NODE_ENV|CI|DEBUG|NO_COLOR|FORCE_COLOR|TERM|TZ|LANG|LC_ALL)$/i;
+const GIT_REACHED = name => !HARMLESS_ENV.test(name);
 const GIT_ENV_SETTER = new RegExp(String.raw`\$\{?env:(?:${GIT_ENV}|${GIT_PLACE_ENV})\}?\s*\+?=|\b(?:Set-Item|si|New-Item|ni|Set-Content|sc)\b[^;\n]*(?:\benv:[\\/]?(?:${GIT_ENV})|(?<!\$\{?)\benv:[\\/]?(?:${GIT_PLACE_ENV}))\b|SetEnvironmentVariable\(\s*['"](?:${GIT_ENV}|${GIT_PLACE_ENV})['"]`, 'i');
 // A git subcommand that discards uncommitted work when nothing narrows it: a forced switch, a stash that takes untracked or ignored files, a clean with no pathspec.
 const FORCED = f => opt(f, 'force') || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(f);
@@ -285,10 +294,10 @@ export const evalCommitQuality = tolerant(j => {
   }
   if (/core\.hooksPath\s*=/i.test(withoutMessage(command))) return B('Overriding core.hooksPath changes hook authority.');
   if (ops.length && GIT_ENV_SETTER.test(withoutMessage(command))) return B('Setting a Git config, config-file, git-dir, work-tree or home environment variable in the same command that runs git changes the config, hooks and files git uses; use operator-reviewed maintenance.');
-  // The setter list above names the usual spellings; another write to a git or home variable in a PowerShell command that runs git
-  // (another item cmdlet on env:, ??= and the other assignment operators), or a write whose name the command computes, asks.
+  // The setter list above blocks the usual spellings of the git and home variables; any other environment write in a PowerShell
+  // command that runs git asks, unless it plainly names a variable known to be harmless.
   if (ops.length && language === 'powershell' && psEnvWrites(withoutMessage(command)).some(GIT_REACHED))
-    A('this PowerShell command writes a git or home environment variable, or one whose name it computes, and also runs git, so the config, hooks or files git uses may change. Confirm the command.');
+    A('this PowerShell command writes an environment variable and also runs git; git and the programs it starts read many of them (a config or home folder, an editor, a pager, PATH), so the config, hooks or files git uses may change. Confirm the command.');
   // bash expands an unquoted brace group before git reads its words (git commit {--no-verify,-m} x is git commit --no-verify
   // -m x), so the command is judged again as bash expands it; a group the reader cannot expand asks.
   if (language !== 'powershell' && !j.braceReading && command.includes('{')) {
