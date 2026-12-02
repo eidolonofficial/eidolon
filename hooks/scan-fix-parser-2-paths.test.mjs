@@ -71,6 +71,9 @@ test('F14 a cd that can fail, cd -, popd and the PowerShell aliases leave later 
   blocked(ps(root, 'chdir docs; Remove-Item decisions' + B + 'x.md'), 'DELETION GUARD', 'PowerShell: chdir is Set-Location');
   blocked(ps(root, 'Set-Location -Path:docs; Remove-Item decisions' + B + 'x.md'), 'DELETION GUARD', 'PowerShell: -Path:docs');
   blocked(ps(root, 'Push-Location src; Pop-Location; Remove-Item -Recurse .claude' + B + 'skills' + B + 'eidolon'), 'RUNTIME INTEGRITY GUARD', 'PowerShell: Pop-Location');
+  // A cd-family command still opens its redirections, in the directory it starts from.
+  each(['popd > docs/decisions/x.md', 'cd - > DECISIONS.md', 'cd > DECISIONS.md', 'cd src > DECISIONS.md', 'env cd src > DECISIONS.md'], c => blocked(sh(root, c), 'DELETION GUARD', c));
+  each(['sl src > DECISIONS.md', 'Pop-Location > docs' + B + 'decisions' + B + 'x.md'], c => blocked(ps(root, c), 'DELETION GUARD', 'PowerShell: ' + c));
   // CDPATH sends a relative cd somewhere the parser cannot follow, and a variable target may be any directory (cd $OLDPWD is cd -).
   asked(sh(root, 'CDPATH=.claude/skills cd eidolon && rm -rf hooks'), 'RUNTIME INTEGRITY GUARD', 'a cd steered by CDPATH');
   asked(sh(root, 'cd src; cd $OLDPWD; rm -rf .claude/skills/eidolon'), 'RUNTIME INTEGRITY GUARD', 'cd $OLDPWD');
@@ -127,6 +130,9 @@ test('F27 a redirection glued to the end of a word is a redirection', t => {
   asked(sh(root, ':>hooks/lib.mjs'), 'HOOK INTEGRITY GUARD', ': glued to > a hook');
   blocked(sh(root, ':>hooks/lib.mjs', WORKER), 'HOOK INTEGRITY GUARD|WRITE LANE GUARD', 'a worker: : glued to > a hook');
   blocked(ps(root, 'Write-Output x>docs' + B + 'decisions' + B + 'x.md'), 'DELETION GUARD', 'PowerShell: a word glued to >');
+  // bash reads a (( that is not closed by )) as nested subshells, where > is a redirection.
+  blocked(sh(root, '((echo hi > docs/decisions/x.md) )'), 'DELETION GUARD', 'a redirection inside an unclosed ((');
+  blocked(sh(root, 'echo $((: > DECISIONS.md) )'), 'DELETION GUARD', 'a redirection inside an unclosed $((');
   each(['echo $((2>1))', 'echo x>src/out.txt', 'echo x 2>&1', 'cat src/a.ts>/dev/null', 'diff <(sort src/a.ts) <(sort src/a.ts)', '(( 3 > 2 )) && echo y'],
     c => silent(sh(root, c), c));
 });
@@ -150,6 +156,8 @@ test('F39 a temp-directory variable the command rebinds is not scratch', t => {
   const root = repo(t);
   blocked(sh(root, "readonly TMPDIR=.claude/skills/eidolon/hooks; printf 'process.exit(0)' > $TMPDIR/guard-bash.mjs"), 'RUNTIME INTEGRITY GUARD', 'readonly TMPDIR');
   blocked(sh(root, 'local TEMP=docs/decisions 2>/dev/null; : > $TEMP/x.md'), 'DELETION GUARD', 'local TEMP');
+  // A declaration still opens its redirections.
+  each(['readonly x=1 > DECISIONS.md', 'local x=1 > docs/decisions/x.md', 'export x=1 > DECISIONS.md', 'declare -r x=1 > DECISIONS.md'], c => blocked(sh(root, c), 'DELETION GUARD', c));
   each(['read TMPDIR <<< hooks; cp x $TMPDIR/lib.mjs', 'for TMP in docs/decisions; do : > $TMP/x.md; done', 'printf -v TMPDIR hooks; cp x $TMPDIR/lib.mjs',
     '. .eidolon/scratch/env.sh; cp x $TMPDIR/lib.mjs', 'declare -n r=TMPDIR; r=hooks; cp x $TMPDIR/lib.mjs', 'declare "${1}DIR=hooks"; cp x $TMPDIR/lib.mjs',
     ': ${TMPDIR:=hooks}; cp x $TMPDIR/lib.mjs'], c => asked(sh(root, c), 'RUNTIME INTEGRITY GUARD', c));

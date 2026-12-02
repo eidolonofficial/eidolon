@@ -73,6 +73,9 @@ finding id in its name.
   target such as `cd $OLDPWD`, a relative target when CDPATH is set) adds an unknown place, where a later relative mutation asks.
   A cd behind a wrapper, in a pipe or in the background does not move the shell. bash matches `cd`, `pushd` and `popd` by exact
   case; PowerShell adds `sl`, `chdir`, `Push-Location` and `Pop-Location` and reads `-Path`, `-LiteralPath` and `-Path:x`.
+  A cd, an export or a declaration that the walk consumes still has its redirections judged, in the place it starts from, so
+  `popd > docs/decisions/x.md` keeps the block it had and `cd src > DECISIONS.md` and `export x=1 > DECISIONS.md`, silent before,
+  now block.
 - F15 (test F15): a leading `~` or `~/` is read from the home directory (`~+` from the working directory) as well as literally;
   `~user`, `~-` and a `~` after a command that rebinds HOME ask. A bare bash `cd` goes home.
 - F17 (test F17): a copy or move into a directory also writes `<dir>/<name>` for each source, with the whole tree under it
@@ -81,7 +84,8 @@ finding id in its name.
   rsync `--delete` and its kin and robocopy `/MIR` and `/PURGE` delete what lands there; rsync `--remove-source-files` and robocopy
   `/MOV` and `/MOVE` delete the sources. robocopy's destination is its second operand.
 - F27 (test F27): an unquoted `<` or `>` ends the word before it unless that word is a descriptor number, `&` or `{fd}`. Inside
-  `(( ))` and `$(( ))` both are operators and never start a redirection.
+  `(( ))` and `$(( ))` the word is not split, since there they compare or shift; the operator itself is read there as before,
+  because bash reads a `((` that `))` does not close as nested subshells (checked in Git Bash: `((echo hi > f) )` writes `f`).
 - F32 (test F32): an operand with a `..` after its first glob or variable character is judged folded (`scr[i]pts/../x` is `x`);
   when nothing protected is found and the `..` climbs out of a name that is not on disk, it asks, and the lane check gets a prefix
   outside the root.
@@ -109,7 +113,8 @@ finding id in its name.
 No existing test was changed. Deliberate verdict changes, found by a differential run of 143 everyday commands through the
 original and the fixed module: `cp -r node_modules/.bin/* .` asks (a glob copied into a directory that holds protected paths);
 `rm -rf src/*/../dist` asks (a glob followed by `..`); on Windows `cp src/a.ts src/b:c.ts` asks (its `<dir>/<name>` reading has a
-colon in an earlier segment) and `Remove-Item HKCU:\Software\X` asks (a PowerShell drive); `cd no-such; rm -rf docs` blocks. Also
+colon in an earlier segment) and `Remove-Item HKCU:\Software\X` asks (a PowerShell drive); `cd no-such; rm -rf docs` blocks; a
+redirection on a cd or a declaration blocks where it names a record (above). Also
 by design: a write to a `.git/hooks/*.sh` file is authority (it blocks, as `.git/hooks/pre-commit` already did), and a `;`-joined
 cd after any other command judges the next commands in both places, so `rm -rf dist; cd build; rm -rf *` blocks.
 
@@ -132,10 +137,15 @@ outside the root from this file instead); and judging a Write or Edit through an
   branch's base has no `scripts/emit-agents.mjs` and no `agents/` directory.
 - The tests ran on Windows. F60, F64 and F67 give POSIX its own assertions (a colon and a trailing dot are ordinary name
   characters there); those POSIX branches were not run here.
+- A differential run of 143 everyday commands (cd and pushd forms, copies, moves, syncs, redirections, temp variables, links,
+  PowerShell cmdlets, a worker's commands) through the original and the fixed module changed the 5 verdicts listed under Fix.
+- The cd tests, the existing `cd src; rm hooks/useAuth.ts` among them, assume CDPATH is unset in the hook's environment: a set
+  CDPATH makes every relative cd uncertain, so commands after it are also judged at the root and in an unknown place.
 
 Open, found while testing and not part of these findings: a variable at the start of an operand is judged as if it expanded under
 the working directory (`couldReach` holds a `$` check that never fires), so `cd src && rm -rf $X` stays silent while the same
-command from the root asks; `cd x || exit` judges the commands after it in both places although the shell would have exited.
+command from the root asks; `cd x || exit` judges the commands after it in both places although the shell would have exited; and a
+redirection glued to a word inside an unclosed `((` (`((echo hi>DECISIONS.md) )`) is still not split, as before this fix.
 
 ## What would catch it earlier
 

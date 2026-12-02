@@ -307,11 +307,12 @@ export function shellCommands(source, language = 'bash', nested = false) {
     // A comment runs to the end of its line; the newline is read next, so the heredocs opened on that line start after it.
     if (c === '#' && !active && !arith()) {while (i + 1 < source.length && source[i + 1] !== '\n') i++; end(); continue;}
     if (c === '<' || c === '>') {
-      if (arith()) {append(c); continue;} // a comparison or a shift inside (( )) or $(( ))
       // An unquoted < or > ends the word before it, as in bash and PowerShell (printf x>file writes file): only a descriptor
-      // number, & or {fd} right before it belongs to the operator. A <( ) or >( ) glued to a word stays in it, as before.
+      // number, & or {fd} right before it belongs to the operator. A <( ) or >( ) glued to a word stays in it, as before, and so
+      // does a < or > inside (( )) or $(( )), where it compares or shifts (bash reads an unclosed (( as subshells, so the
+      // operator itself is still read there as before).
       const descriptor = ps ? /^(?:\d*|\*)$/ : /^(?:\d*|&|\{\w+\})$/;
-      if (!operator && (literal || !descriptor.test(token)) && !(!ps && next === '(')) word();
+      if (!operator && !arith() && (literal || !descriptor.test(token)) && !(!ps && next === '(')) word();
       if (!operator && !literal && descriptor.test(token)) redir = true;
       append(c); operator = true; opaque = true; continue;
     }
@@ -1037,14 +1038,23 @@ function steps(source, cwd, language, ctx = {}) {
     }
     const at = executable(words), prefix = words.slice(0, at); let w = words.slice(at);
     if (!w.length) {prefix.filter(x => ASSIGNMENT.test(x)).forEach(remember); continue;}
+    // A command the walk consumes (a declaration, an export, a cd) still opens its redirections, where the shell is before it runs:
+    // they are judged as a step of their own.
+    const redirections = () => {
+      const r = []; for (let k = 1; k < w.length; k++) {const m = REDIRECT.exec(w[k]); if (m) {r.push(w[k]); if (!m[2] && w[k + 1] !== undefined) r.push(w[++k]);}}
+      if (r.length) for (const {current, pending} of new Map(places.map(p => [p.current + '\0' + p.pending, p])).values())
+        out.push({w: [w[0], ...r], prefix, current, pending, depth, language, bound, exported: [...exported], piped: segment.piped, opaque: segment.opaque});
+    };
     // readonly and local assign as declare does (a name that steers a path, TMPDIR among them, is then read from its value).
     const declare = /^(?:declare|typeset|readonly|local)$/.test(w[0]);
     if (/^export$/i.test(w[0]) || declare) {
+      redirections();
       const exporting = !declare || w.slice(1).some(f => /^-[a-zA-Z]*x/.test(f));
       for (const x of w.slice(1).filter(x => ASSIGNMENT.test(x))) {if (exporting) exported.push(x); remember(x);}
       continue;
     }
     if (ps ? PS_CD.test(w[0]) : BASH_CD.test(w[0])) {
+      redirections();
       const wrapped = prefix.some(x => !ASSIGNMENT.test(x) && !KEYWORD.test(x) && !/^(?:command|builtin)$/.test(x));
       if (wrapped || segment.term === '&' || (!ps && (segment.piped || segment.term === '|'))) continue;
       const moves = places.map(p => moveDirectory(p, w, ps, language, root, bound));
