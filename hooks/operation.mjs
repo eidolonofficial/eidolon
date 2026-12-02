@@ -23,6 +23,17 @@ export function normalizeEvent(raw, project) {
     j.shell_language = /^powershell$/i.test(raw.tool_name) ? 'powershell' : 'bash';
     j.tool_name = 'Bash';
   }
+  // MultiEdit (edits on one file_path) and NotebookEdit (a notebook_path) change one existing file, so every write check
+  // judges them as an Edit of that path; proposedFile applies the edits of a MultiEdit. new_string carries their new text,
+  // where a content check reads an Edit's.
+  if (raw.tool_name === 'MultiEdit' || raw.tool_name === 'NotebookEdit') {
+    const ti = raw.tool_input || {};
+    j.original_tool_name = raw.tool_name;
+    j.tool_name = 'Edit';
+    j.tool_input = raw.tool_name === 'MultiEdit'
+      ? {...ti, new_string: Array.isArray(ti.edits) ? ti.edits.map(e => e?.new_string).filter(s => typeof s === 'string').join('\n') : undefined}
+      : {...ti, file_path: ti.notebook_path, path: undefined, new_string: ti.new_source};
+  }
   return j;
 }
 // The one canonical spelling of the root (normalizeEvent already stores it; an event built without it gets the same
@@ -42,21 +53,30 @@ export function proposedFile(j) {
   const root = policyRoot(j);
   const path = escapesRoot(j) && SETTINGS_FILE.test(rawTarget(j)) ? rawTarget(j) : confinedPath(j.eidolon_path_root||root, j.eidolon_path_cwd||j.cwd||root, given);
   const present = existsSync(path);
-  const before = present ? boundedRead(path) : Buffer.alloc(0);
+  // A NotebookEdit's result is not modeled (below), so its notebook, often large, is not read either.
+  const before = present && j.original_tool_name !== 'NotebookEdit' ? boundedRead(path) : Buffer.alloc(0);
   let after;
   if (j.tool_name === 'Write') {
     if (typeof ti.content !== 'string') throw Error('Write requires content');
     after = Buffer.from(ti.content, 'utf8');
+  } else if (j.original_tool_name === 'NotebookEdit') {
+    after = null; // the host serializes the notebook, so its new bytes are unknown; a check that needs them fails closed
   } else {
-    if (!present || typeof ti.old_string !== 'string' || !ti.old_string || typeof ti.new_string !== 'string') throw Error('Edit requires exact existing text');
-    if (ti.replace_all != null && typeof ti.replace_all !== 'boolean') throw Error('Invalid replace_all');
-    const old = new TextDecoder('utf-8', {fatal: true}).decode(before);
-    const pieces = old.split(ti.old_string);
-    const count = pieces.length - 1;
-    if (count === 0 || (count > 1 && ti.replace_all !== true)) throw Error('Ambiguous or missing edit context');
-    after = Buffer.from(ti.replace_all === true ? pieces.join(ti.new_string) : old.replace(ti.old_string, () => ti.new_string), 'utf8');
+    // An Edit is one edit; a MultiEdit applies its edits in order, each to the text the one before it left.
+    const edits = j.original_tool_name === 'MultiEdit' ? ti.edits : [ti];
+    if (!present || !Array.isArray(edits) || !edits.length) throw Error('Edit requires exact existing text');
+    let text = new TextDecoder('utf-8', {fatal: true}).decode(before);
+    for (const e of edits) {
+      if (!e || typeof e.old_string !== 'string' || !e.old_string || typeof e.new_string !== 'string') throw Error('Edit requires exact existing text');
+      if (e.replace_all != null && typeof e.replace_all !== 'boolean') throw Error('Invalid replace_all');
+      const pieces = text.split(e.old_string);
+      const count = pieces.length - 1;
+      if (count === 0 || (count > 1 && e.replace_all !== true)) throw Error('Ambiguous or missing edit context');
+      text = e.replace_all === true ? pieces.join(e.new_string) : text.replace(e.old_string, () => e.new_string);
+    }
+    after = Buffer.from(text, 'utf8');
   }
-  if (after.length > MAX_FILE_BYTES) throw Error('Proposed file exceeds limit');
+  if (after && after.length > MAX_FILE_BYTES) throw Error('Proposed file exceeds limit');
   return {root, path, present, before, after, beforeSha256: sha256(before)};
 }
 export function actorIdentity(j) {
@@ -96,7 +116,7 @@ export const rawTarget = j => {
 // A Claude Code settings file is a policy authority wherever it lives, in this project or in a home directory.
 const SETTINGS_FILE = /[\\/]\.claude[\\/]settings(?:\.local)?\.json$/i;
 // True when the target leaves the project root. Symlinks and malformed paths inside the root still fail in
-// confinedPath, and keep blocking.
+// confinedPath, and keep blocking, as does a path spelled outside the root that leads inside it (ALIAS_PATH).
 export function escapesRoot(j) {
   try { fileTarget(j); return false; } catch (e) { return e.message === 'Path escapes project'; }
 }

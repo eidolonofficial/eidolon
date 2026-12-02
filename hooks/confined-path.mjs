@@ -1,6 +1,9 @@
 // Resolve a tool path inside the project root; refuses escapes and symlinks.
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+
+// The error for a path spelled outside the root that still leads inside it. It is not an escape: the write lands in the project.
+export const ALIAS_PATH = 'Path is another spelling of a place inside the project';
 
 // The real spelling of a path: the deepest existing ancestor goes through the OS (so an 8.3 short
 // name such as DECISI~1 becomes decisions) and the absent tail is appended unchanged.
@@ -8,6 +11,20 @@ export function canonicalPath(path) {
   let parent = path; const rest = [];
   while (!existsSync(parent) && dirname(parent) !== parent) { rest.unshift(basename(parent)); parent = dirname(parent); }
   try { return join(realpathSync.native(parent), ...rest); } catch { return path; }
+}
+
+// True when a path outside the root by its spelling leads inside it: its real spelling is inside (a link or junction, an 8.3
+// short name, a volume GUID path, /proc/self/root), or one of its real ancestors is the root directory by device and inode
+// (an administrative share such as \\localhost\C$, a drive mapped to one, a bind mount, a case variant).
+function leadsInside(root, path, inside) {
+  const real = canonicalPath(path);
+  if (inside(root, real)) return true;
+  let id; try { id = statSync(root, {bigint: true}); } catch { return false; }
+  if (!id.ino) return false; // no inode numbers on this file system, so identity cannot be compared
+  for (let dir = real; ; dir = dirname(dir)) {
+    try { const s = statSync(dir, {bigint: true}); if (s.ino === id.ino && s.dev === id.dev) return true; } catch { /* not there */ }
+    if (dirname(dir) === dir) return false;
+  }
 }
 
 export function confinedPath(root, cwd, name) {
@@ -24,7 +41,11 @@ export function confinedPath(root, cwd, name) {
     if(inside(alias,path)){path=resolve(canonical,relative(alias,path));break;}
   }
   const rel = relative(root, path);
-  if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) throw Error('Path escapes project');
+  if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
+    // Another name for a place inside the root is refused like a symlink inside it, never let through as outside.
+    if (rel && leadsInside(root, path, inside)) throw Error(ALIAS_PATH);
+    throw Error('Path escapes project');
+  }
   let cursor = root;
   for (const part of rel.split(sep)) {
     cursor = resolve(cursor, part);
