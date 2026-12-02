@@ -142,3 +142,27 @@ agent that reads text from the web holds no tool that reads local files.
 - Not a finding, noted: `emit-agents.mjs` still reads `references/personas/` and `references/agents/`
   through a link. A link there copies outside bytes into the project's own `agents/` folder, which stays
   inside the project.
+
+## Addendum: a home folder the system cannot name, and the Linux run
+
+Added on 2026-12-01, after a review of 419f222.
+
+- The F69 fix put the default cache under the home folder. `os.homedir()` throws when HOME is unset and the
+  account has no entry, as in some containers. The call sat in a default parameter outside every try, so
+  the check could throw where the temp folder never did. With no home folder there is now no cache, and the
+  check still answers from the network (458aabf). Test: "F69 with no home folder the system can name, the
+  check runs without a cache instead of throwing". Under the same stub, the check at 419f222 throws "no home
+  folder".
+- Linux, run natively: WSL2 (Linux 6.18, Node 24.15.0), on exports of 458aabf and 2a6a57a. On 458aabf, the
+  11 tests of the new file and the 10 of `scripts/check-updates.test.mjs` pass, 0 skipped. That run is the
+  first to execute the FIFO step, the file name with ESC, the file and dangling links, and the `O_NOFOLLOW`,
+  `O_NONBLOCK` and owner paths of the cache read. On 2a6a57a, 10 of the 11 fail, each on its exploit, the
+  F69 and F139 link and FIFO test among them. The one that passes there is the no-home test, which guards
+  the follow-up and is not a finding's test.
+- Full suite on the two Linux exports: 532 tests, 527 pass, 0 fail, 5 skipped on 458aabf; 521 tests, 516
+  pass, 0 fail, 5 skipped on 2a6a57a. The 5 skipped are the Windows-only tests that `hooks/README.md` lists,
+  and no test fails on one export only. On the 458aabf export, selfcheck, hooks-readme-check and
+  `emit-agents --check` pass. macOS did not run.
+- This supersedes the Verification line that says the suite and gates "are quoted in the commit report".
+  On Windows 11 with Node 24.22.1 at 458aabf, the full suite ran 532 tests: 532 pass, 0 fail, 0 skipped.
+  selfcheck, eidolon-audit, hooks-readme-check, persona-lint and `emit-agents --check` each printed PASS.
