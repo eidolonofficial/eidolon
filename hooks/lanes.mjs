@@ -1,12 +1,13 @@
 // Per-agent write lanes from .claude/agent-scopes.json: { "<agent>": { "read": [...], "write": [...] } }.
 // Roots are prefixes relative to the project root: "src/**" and "docs/" mean a subtree, "hooks/x.mjs" one file.
-import {existsSync, lstatSync, readFileSync} from 'node:fs';
+import {lstatSync, readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
-import {canonicalPath} from './confined-path.mjs';
+import {canonicalPath, linkedPath} from './confined-path.mjs';
 import {actorIdentity, policyRoot, escapesRoot, fileTarget, rawTarget} from './operation.mjs';
-import {gitOperations, inlineBodies, inlineOperands, shellPathFacts, tolerant} from './shell-operation.mjs';
+import {gitOperations, inlineBodies, inlineOperands, shellPathFacts, tolerant, ShellParseError} from './shell-operation.mjs';
+import {braceReadings} from './persona-conduct-guard.mjs';
 
 export function scopeOf(root, agentType) {
   try {
@@ -59,39 +60,51 @@ function ownDirectory(dir) {
   return s.isDirectory() && (typeof process.getuid !== 'function' || s.uid === process.getuid());
 }
 const SCRATCH_REL = /^\.eidolon\/scratch(?:\/|$)/i;
-// Scratch is decided on the canonical path alone, so a /tmp/ or temp spelling that a link leads into the project, or anywhere
-// else, is not scratch. The temp root's own name is not resolved: a link planted there does not move the root.
+// Scratch is decided on where a write lands alone: the canonical path, with a link in its absent tail (a dangling link, whose
+// target the write would create) followed to that target, so a /tmp/ or temp spelling that a link leads into the project, or
+// anywhere else, is not scratch, and neither is a chain of links too deep to follow. The temp root's own name is not resolved: a
+// link planted there does not move the root.
 function scratch(path, root) {
-  const real = lc(canonicalPath(path)), under = dir => real.startsWith(lc(dir) + sep);
+  const landed = linkedPath(path);
+  if (landed === null) return false;
+  const real = lc(landed), under = dir => real.startsWith(lc(dir) + sep);
   const temp = scratchRoots(root).temp, keep = scratchPolicy(root);
   return under(join(canonicalPath(dirname(temp)), basename(temp))) || (keep.literal && under(canonicalPath(resolve(root, '/tmp'))))
     || (keep.osTemp && under(canonicalPath(tmpdir())));
 }
 // A git command that rewrites the whole worktree or its index. No lane covers the whole tree.
 const TREE_REWRITE = /^(?:switch|merge|pull|rebase|am|cherry-pick|revert|read-tree|checkout-index)$/;
-// bisect checks out other commits and sparse-checkout drops every file outside its patterns; only their read-only verbs pass.
-const READ_ONLY = {bisect: /^(?:log|view|visualize|terms|help)$/, 'sparse-checkout': /^(?:list|check-rules)$/};
+// bisect checks out other commits, sparse-checkout drops every file outside its patterns, and submodule checks out, adds, drops,
+// absorbs or repoints submodules (foreach runs a command in each); only their read-only verbs pass, and submodule with no verb
+// prints its status.
+const READ_ONLY = {bisect: /^(?:log|view|visualize|terms|help)$/, 'sparse-checkout': /^(?:list|check-rules)$/, submodule: /^(?:status|summary)?$/};
+// The subcommands whose verdict below turns on their arguments.
+const ARGS_DECIDE = /^(?:stash|bisect|sparse-checkout|submodule|reset|checkout)$/;
 function rewritesTree(op) {
   const {subcommand, args} = op, verb = args.find(a => !a.startsWith('-')) ?? '';
-  // bash expands a brace group before git reads the word (git {checkout,main} is git checkout main), so such a word is unknown.
-  if (subcommand.includes('{')) return true;
+  // bash expands a brace group before git reads the word (git {checkout,main} is git checkout main, git reset {--hard,x} a hard
+  // reset), so a subcommand that holds a brace, or an argument that may hold a group (a {, a } and a comma or a ..) where the
+  // arguments decide, is unknown. includes() keeps this linear on a long word.
+  if (subcommand.includes('{') || (ARGS_DECIDE.test(subcommand) && args.some(a => a.includes('{') && a.includes('}') && (a.includes(',') || a.includes('..')))))
+    return true;
   if (subcommand === 'stash') return !/^(?:list|show)$/.test(args[0] ?? '');
   if (TREE_REWRITE.test(subcommand)) return true;
   if (Object.hasOwn(READ_ONLY, subcommand)) return !READ_ONLY[subcommand].test(verb);
-  if (subcommand === 'submodule') return verb === 'update' || verb.includes('{');
   // git takes an unambiguous prefix of a long option, so --ha is --hard (--m alone is ambiguous with --mixed and fails).
   if (subcommand === 'reset') return op.flags.some(f => /^--(?:h|ha|har|hard|me|mer|merg|merge|k|ke|kee|keep)$/.test(f));
   if (subcommand !== 'checkout') return false;
   // A path after -- makes a restore of that path, judged by its path facts; checkout <rev> -- with nothing after it is a switch.
   const dd = args.indexOf('--');
   if (dd >= 0 && dd < args.length - 1) return false;
-  // checkout <rev> with no pathspec switches the tree; checkout -b <name> alone does not.
-  const revs = []; for (let k = 0; k < (dd < 0 ? args.length : dd); k++) {
+  // checkout <rev> with no pathspec switches the tree; checkout -b <name> alone does not. git switches to a lone operand that names
+  // a revision whatever files exist, and it reads an operand as a path only where it reads pathspecs, which --work-tree,
+  // GIT_WORK_TREE and core.worktree move away from the directory the parser sees. So no file on disk decides it here: any operand
+  // before -- may name a revision, and a worker that restores files names them after --.
+  for (let k = 0; k < (dd < 0 ? args.length : dd); k++) {
     if (/^(?:-b|-B|--orphan|--conflict)$/.test(args[k])) k++;
-    else if (args[k] === '-' || !args[k].startsWith('-')) revs.push(args[k]);
+    else if (args[k] === '-' || !args[k].startsWith('-')) return true;
   }
-  // git switches to a lone operand that names a revision even when a file has the same name, and a worker can make either one.
-  return revs.length === 1 || revs.some(r => r === '-' || !existsSync(resolve(op.cwd, r)));
+  return false;
 }
 // ponytail: the shell lane sees redirects, the verbs shellPathFacts models (rm, mv, cp, ln, touch, mkdir, tee, sed -i,
 // Set-Content, git checkout...) and the path-shaped string literals of an interpreter's inline body; a script file is
@@ -141,9 +154,25 @@ export const evalLane = tolerant(j => {
     const verdict = outside(rel);
     if (verdict) return verdict;
   }
-  for (const op of gitOperations(command, cwd, j.shell_language, root))
-    if (rewritesTree(op)) return block(`worker ${lane.type} may not rewrite the whole worktree (git ${op.subcommand}); no lane covers the whole tree.${
-      op.subcommand === 'checkout' ? ' To restore a file, name it after -- (git checkout -- <path>).' : ''} Return the change to the controller.`);
+  // bash brace-expands every word before it runs one ({git,checkout,main} is git checkout main), so git is also looked for in the
+  // command's brace readings (persona-conduct-guard.mjs): as bash expands it and, where braces stay as written, as a shell that
+  // reads the text again would. A reading that cannot be made, or a bash reading the parser cannot read that still names git, leaves
+  // the git command unknown, and the lane fails closed; the other two readings only approximate, so their parse errors say nothing.
+  const readings = j.shell_language === 'powershell' || !command.includes('{') ? [] : braceReadings(command);
+  const unknown = block(`worker ${lane.type}: a brace group in this command cannot be expanded here as bash expands it, so the git command it runs cannot be checked against the lane. Spell the words out.`);
+  if (readings === null) return unknown;
+  for (const text of new Set([command, ...readings])) {
+    let ops;
+    try { ops = gitOperations(text, cwd, j.shell_language, root); }
+    catch (e) {
+      if (text === command || !(e instanceof ShellParseError)) throw e;
+      if (text === readings[0] && /\bgit\b/i.test(text)) return unknown;
+      continue;
+    }
+    for (const op of ops)
+      if (rewritesTree(op)) return block(`worker ${lane.type} may not rewrite the whole worktree (git ${op.subcommand}); no lane covers the whole tree.${
+        op.subcommand === 'checkout' ? ' To restore a file, name it after -- (git checkout -- <path>).' : ''} Return the change to the controller.`);
+  }
   // The argv of an inline interpreter body can name the path it writes (node -e "...argv[1]..." docs/y.md).
   for (const operand of inlineOperands(command, j.shell_language)) {
     const abs = resolve(cwd, operand.replace(/\\/g, '/')), rel = toRel(abs);
