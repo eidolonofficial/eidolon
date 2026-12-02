@@ -22,11 +22,16 @@ const FORCE = f => f === '--force' || f === '--force-if-includes' || /^-[a-zA-Z]
 const ALIAS_BYPASS = /(?:^|\s)(?:--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?|-[a-zA-Z\d]*[nf]\S*|--force(?:-if-includes)?|\+\S)(?=\s|$)/;
 // A shell argument array ($@, $*, ${arr[@]}) or $args: the words it expands to are not on the command line.
 const ARG_ARRAY = /(?:^|[^\\])\$(?:@|\*|args\b)|\$\{[^}]*\[[@*]\]\}/;
-// PowerShell (and .NET) ways to set the variables that point Git at another config file, config value or git dir for the commands that follow.
+// PowerShell (and .NET) ways to set the variables that point Git at another config file, config value or git dir, or at another work tree or
+// home directory (where git finds its global config), for the commands that follow. The env: drive also takes a separator (Env:\HOME). After
+// an item cmdlet, the names in GIT_PLACE_ENV count in an env: path only, not in a $env: read: "$env:USERPROFILE\x" only names a folder.
 const GIT_ENV = String.raw`GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_DIR`;
-const GIT_ENV_SETTER = new RegExp(String.raw`\$\{?env:(?:${GIT_ENV})\}?\s*\+?=|\b(?:Set-Item|si|New-Item|ni|Set-Content|sc)\b[^;\n]*\benv:(?:${GIT_ENV})\b|SetEnvironmentVariable\(\s*['"](?:${GIT_ENV})['"]`, 'i');
+const GIT_PLACE_ENV = String.raw`GIT_COMMON_DIR|GIT_WORK_TREE|HOME|XDG_CONFIG_HOME|USERPROFILE|HOMEDRIVE|HOMEPATH`;
+const GIT_ENV_SETTER = new RegExp(String.raw`\$\{?env:(?:${GIT_ENV}|${GIT_PLACE_ENV})\}?\s*\+?=|\b(?:Set-Item|si|New-Item|ni|Set-Content|sc)\b[^;\n]*(?:\benv:[\\/]?(?:${GIT_ENV})|(?<!\$\{?)\benv:[\\/]?(?:${GIT_PLACE_ENV}))\b|SetEnvironmentVariable\(\s*['"](?:${GIT_ENV}|${GIT_PLACE_ENV})['"]`, 'i');
 // A git subcommand that discards uncommitted work when nothing narrows it: a forced switch, a stash that takes untracked or ignored files, a clean with no pathspec.
 const FORCED = f => opt(f, 'force') || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(f);
+// The reset modes that make the worktree match the commit named: --hard, --merge and --keep, by any prefix.
+const RESETS_TREE = f => opt(f, 'hard') || opt(f, 'merge') || opt(f, 'keep');
 const MIRROR_CONFIG =/^remote\.[^=]*\.(?:mirror|push)$/i;
 const INCLUDE_CONFIG = /^include(?:if\.[^=]*)?\.path$/i;
 // A git boolean is true unless it reads false: a key given with no value is true, and so is any number but zero.
@@ -69,6 +74,10 @@ function positionals(args, valued) {
   }
   return out;
 }
+// git hands the word after an option that takes a value to that option, a -- included (rebase -x --, cherry-pick -X --), and reads the
+// words after it as options again, so an option word after the first -- may be one git applies: an --onto, or a revision-walk option.
+const AFTER_DASHES = 'an option after a -- that may be the value of the option before it';
+const optionAfterDashes = args => { const end = args.indexOf('--'); return end >= 0 && args.slice(end + 1).some(a => a.startsWith('-')); };
 const NO_TARGET = /^--(?:abort|continue|skip|quit|edit-todo|show-current-patch)$/;
 // cherry-pick's and revert's own options, which git reads by their exact names; every other option word goes to the revision walk.
 const PICK_OPTION = /^(?:--(?:no-)?(?:cleanup|commit|edit|signoff|mainline|rerere-autoupdate|strategy|strategy-option|gpg-sign|ff|allow-empty|allow-empty-message|keep-redundant-commits|reference)(?:=[^]*)?|--empty(?:=[^]*)?|-[nesxr]*(?:[mXS][^]*)?)$/;
@@ -76,7 +85,9 @@ const PICK_OPTION = /^(?:--(?:no-)?(?:cleanup|commit|edit|signoff|mainline|rerer
 // diffs to run), {unresolved: why}, or null when it names no other tree. `orPath` marks a checkout operand that may be a path.
 function treeTarget(op, cwd) {
   const {subcommand: sub, args} = op;
-  if (args.some(a => NO_TARGET.test(a))) return null;
+  // A control word names no other tree only where it cannot be the value of an option before it: in git rebase -x --continue <upstream>
+  // and git merge -m --abort <commit> it is that value, and the command runs.
+  if (args.some((a, k) => NO_TARGET.test(a) && (k === 0 || !args[k - 1].startsWith('-')))) return null;
   if (sub === 'checkout' || sub === 'switch') {
     if (sub === 'checkout' && pathspecForm(args)) return null; // switch takes no pathspec, so a -- never makes it a restore
     const pos = positionals(args, sub === 'checkout' ? /^(?:-b|-B|--orphan|--conflict|--pathspec-from-file)$/ : /^(?:-c|-C|--create|--force-create|--conflict)$/);
@@ -86,7 +97,8 @@ function treeTarget(op, cwd) {
     return {refs: [ref], diffs: [['HEAD', ref]], orPath: sub === 'checkout' && !args.includes('--') && existsSync(resolve(cwd, ref))};
   }
   if (sub === 'merge') {
-    const refs = positionals(args, /^(?:-m|-F|-s|-X|--message|--file|--strategy|--strategy-option|-S|--gpg-sign)$/);
+    // -S and --gpg-sign take only a glued value (-S<key>, --gpg-sign=<key>), so the word after them is a commit to merge.
+    const refs = positionals(args, /^(?:-m|-F|-s|-X|--message|--file|--strategy|--strategy-option)$/);
     return refs.length ? {refs, diffs: refs.map(r => ['HEAD...' + r])} : {unresolved: '(no commit named)'};
   }
   if (sub === 'rebase') {
@@ -94,6 +106,8 @@ function treeTarget(op, cwd) {
     // value (-x --onto=HEAD) or be cancelled by --no-onto. The branch ends as the onto commit plus the replayed commits, so HEAD is compared
     // with each onto commit itself (an older one undoes HEAD's own protected changes), and with every positional, or the upstream when there
     // is none, which git uses when no --onto holds (an abbreviated valued option such as --exe can move which word is the upstream).
+    // The scan below stops at the first --, so an option word after it (-x -- --onto=X) leaves the onto commit unknown.
+    if (optionAfterDashes(args)) return {unresolved: AFTER_DASHES};
     const ontos = [];
     for (let k = 0; k < args.length && args[k] !== '--'; k++) { const m = /^--o(?:n(?:to?)?)?(?:=([^]*))?$/.exec(args[k]); if (m) ontos.push(m[1] ?? args[++k] ?? ''); }
     if (ontos.includes('')) return {unresolved: 'an --onto with no commit'};
@@ -105,6 +119,7 @@ function treeTarget(op, cwd) {
     // An option word that is not one of their own (--not, --all, --do-walk) goes to the revision walk, and a negated or parent-set revision
     // (^A B, B^@, B^-, B^!) makes the picks a range; the guard does not list a range's commits, so both ask.
     const end = args.indexOf('--');
+    if (optionAfterDashes(args)) return {unresolved: AFTER_DASHES}; // -X -- --not HEAD walks a range
     if (args.slice(0, end < 0 ? args.length : end).some(a => a.startsWith('-') && !PICK_OPTION.test(a))) return {unresolved: 'a revision-walk option, so a range of commits'};
     const picks = positionals(args, /^(?:-m|--mainline|-X|--strategy|--strategy-option|--cleanup)$/); // -s takes no value, -S only a glued one
     if (!picks.length) return {unresolved: '(no commit named)'};
@@ -116,6 +131,12 @@ function treeTarget(op, cwd) {
     }
     return {refs, diffs};
   }
+  if (sub === 'reset') {
+    // reset --hard, --merge and --keep make the worktree match the commit named (HEAD when none is); git refuses paths with them.
+    if (!args.some(RESETS_TREE)) return null;
+    const pos = positionals(args, /^--pathspec-from-file$/);
+    return pos.length ? {refs: pos, diffs: pos.map(r => ['HEAD', r])} : null;
+  }
   if (sub === 'pull') {
     const pos = positionals(args, /^(?:-s|-X|--strategy|--strategy-option|--depth|--deepen|--shallow-since|-j|--jobs|--upload-pack|--negotiation-tip)$/);
     const ref = pos.length >= 2 ? pos[0] + '/' + pos[1] : UPSTREAM;
@@ -123,7 +144,7 @@ function treeTarget(op, cwd) {
   }
   return null;
 }
-const WHOLE_TREE = /^(?:checkout|switch|merge|rebase|cherry-pick|revert|pull)$/;
+const WHOLE_TREE = /^(?:checkout|switch|merge|rebase|cherry-pick|revert|pull|reset)$/;
 // An ask reason, or null. Added record files are appends; every other change to a protected path counts. The common case costs two
 // git spawns: one rev-parse for the top level, HEAD and every ref, and one diff per comparison. Only a failed rev-parse looks further.
 function treeChange(op, root) {
@@ -205,10 +226,11 @@ export const evalCommitQuality = tolerant(j => {
     const flags = op.flags, push = op.subcommand === 'push';
     { const why = treeChange(op, root); if (why) A(why); }
     if (op.subcommand.startsWith('-')) A('a git global option this guard does not know precedes the subcommand, so the real subcommand is hidden. Confirm the command.');
+    if (op.subcommand.includes('{')) A('the git subcommand word holds a brace, which bash may expand (git {checkout,main} is git checkout main) and PowerShell reads as a script block, so the real subcommand is hidden. Confirm the command.');
     if ([op.subcommand, ...op.args.filter(a => !op.messages.includes(a))].some(a => ARG_ARRAY.test(a) || (language === 'powershell' && /^@\w+$/.test(a))))
       A('a splat or an expanded argument array supplies git arguments this guard cannot read. Confirm the command.');
     // Whole-tree commands that throw away uncommitted work. Switching, merging, pulling, rebasing and stashing leave the prior tree in history.
-    if ((op.subcommand === 'reset' && flags.some(f => opt(f, 'hard') || opt(f, 'merge') || opt(f, 'keep')))
+    if ((op.subcommand === 'reset' && flags.some(RESETS_TREE))
       || (op.subcommand === 'checkout-index' && flags.some(f => opt(f, 'force') || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(f)))
       || (op.subcommand === 'read-tree' && flags.some(f => opt(f, 'reset') || /^-[a-zA-Z]*u[a-zA-Z]*$/.test(f))))
       A('this command overwrites the worktree and can discard uncommitted work. Confirm the command.');
@@ -244,11 +266,11 @@ export const evalCommitQuality = tolerant(j => {
       A('this push deletes remote refs (--delete, --prune or a :ref refspec). Confirm the branch or tag.');
     if (['filter-branch','filter-repo'].includes(op.subcommand))
       return B('History surgery requires explicit operator maintenance, not ordinary agent work.');
-    if (op.subcommand === 'send-pack')
-      return B('git send-pack updates remote refs past every push check (force, mirror, delete); use git push.');
+    if (op.subcommand === 'send-pack' || op.subcommand === 'http-push')
+      return B(`git ${op.subcommand} updates remote refs past every push check (force, mirror, delete); use git push.`);
   }
   if (/core\.hooksPath\s*=/i.test(withoutMessage(command))) return B('Overriding core.hooksPath changes hook authority.');
-  if (ops.length && GIT_ENV_SETTER.test(withoutMessage(command))) return B('Setting a Git config, config-file or git-dir environment variable in the same command that runs git changes hook authority; use operator-reviewed maintenance.');
+  if (ops.length && GIT_ENV_SETTER.test(withoutMessage(command))) return B('Setting a Git config, config-file, git-dir, work-tree or home environment variable in the same command that runs git changes the config, hooks and files git uses; use operator-reviewed maintenance.');
   return consent;
 });
 if (process.argv[1]?.replace(/\\/g,'/').endsWith('/commit-quality-guard.mjs')) runHook(j => emitVerdict(evalCommitQuality(j)));
