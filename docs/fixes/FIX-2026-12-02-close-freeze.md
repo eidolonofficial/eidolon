@@ -47,6 +47,13 @@ always ask. A second existing test changed: `item 7` in `hooks/scan-close-commit
 `$env:HOMEBREW_PREFIX = 'x'; git status` as silent; it now asks (still no block, since HOMEBREW_PREFIX is not a home
 variable). `hooks/scan-close-freeze.test.mjs` asserts the new asks and the silent known-harmless names.
 
+Second addendum, the same day: the review of `de6e12e` found the Environment provider's other names
+(`Microsoft.PowerShell.Core\Environment::NAME`, a drive `New-PSDrive` maps to it) and `Start-Process -Environment`. Any
+mention of `Environment` or `New-PSDrive` in a PowerShell command that runs git now asks, past the two plain
+`[Environment]::GetEnvironmentVariable` and `SetEnvironmentVariable` calls read above. This closes the PowerShell
+environment class for the commit-quality guard; under the freeze, a later spelling goes to "Known gaps" in
+`hooks/README.md`.
+
 ## Verification
 
 - `hooks/scan-close-freeze.test.mjs`, 3 tests: on `213f490` (a frozen copy) 0 pass, 3 fail; after the fix 3 pass, 0 fail.

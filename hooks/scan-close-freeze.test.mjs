@@ -75,6 +75,9 @@ test('a PowerShell command that runs git and writes the environment in a way the
   asked(ps(r, 'Copy-Item env:PATH env:GIT_DIR; git status'), WRITES, 'Copy-Item onto env:');
   asked(ps(r, 'Rename-Item env:FOO GIT_DIR; git status'), WRITES, 'Rename-Item names its target in its own way');
   asked(ps(r, 'Set-Location env:; Set-Item GIT_DIR C:/x; git status'), WRITES, 'a relative item after Set-Location env:');
+  asked(ps(r, 'Set-Item Microsoft.PowerShell.Core' + String.fromCharCode(92) + 'Environment::GIT_DIR C:/x; git status'), WRITES, 'the provider-qualified path');
+  asked(ps(r, "New-PSDrive -Name E -PSProvider Environment -Root ''; Set-Item E:GIT_DIR C:/x; git status"), WRITES, 'a drive mapped to the Environment provider');
+  silent(ps(r, "[Environment]::GetEnvironmentVariable('HOME'); git status"), 'reading a variable through [Environment]');
   silent(ps(r, '$env:NODE_ENV = "test"; git status'), 'a known-harmless variable next to git');
   silent(ps(r, "[Environment]::SetEnvironmentVariable('NODE_ENV', 'x'); git status"), 'a known-harmless literal name');
   silent(ps(r, '$env:PATH -split ";" | Select-Object -First 1; git status'), 'reading the environment is not a write');

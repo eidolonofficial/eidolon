@@ -42,6 +42,9 @@ function psEnvWrites(command) {
     for (const e of m[2].matchAll(/(?<![$\w{])env:[\\/]?([^\s'";,)]*)/gi)) names.push(PLAIN(e[1]));
   }
   if (/\b(?:Set-Location|sl|cd|chdir|Push-Location|pushd)\b[^;\n]*\benv:/i.test(command)) names.push('');
+  // The Environment provider has other names (Microsoft.PowerShell.Core\Environment::NAME, a drive New-PSDrive maps to it) and
+  // Start-Process takes -Environment; past the two plain [Environment] calls read above, any mention of them is a write it cannot name.
+  if (/\bNew-PSDrive\b|\bEnvironment\b/i.test(command.replace(/\[(?:System\.)?Environment\]::(?:Get|Set)EnvironmentVariables?\b/gi, ''))) names.push('');
   for (const m of command.matchAll(/SetEnvironmentVariable\s*\(\s*(?:'(\w+)'|"(\w+)")?(\s*,)?/gi)) names.push((m[1] || m[2]) && m[3] ? m[1] || m[2] : '');
   return names;
 }
