@@ -68,8 +68,12 @@ export async function bundledVersion(tag, { fetch: f = globalThis.fetch, url = p
 }
 
 // The cache belongs to the person who runs the check: $XDG_CACHE_HOME when it is absolute, else ~/.cache. A fixed name
-// in the shared temp folder could be written first by another account on the same machine.
-const defaultCacheFile = () => join(isAbsolute(process.env.XDG_CACHE_HOME || '') ? process.env.XDG_CACHE_HOME : join(homedir(), '.cache'), 'eidolon', 'update-check.json');
+// in the shared temp folder could be written first by another account on the same machine. With no home folder the
+// system can name (no HOME and no account entry, as in some containers) there is no cache, rather than a throw.
+const defaultCacheFile = () => {
+  try { return join(isAbsolute(process.env.XDG_CACHE_HOME || '') ? process.env.XDG_CACHE_HOME : join(homedir(), '.cache'), 'eidolon', 'update-check.json'); }
+  catch { return null; }
+};
 const plainVersion = v => typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v);
 
 // A cache entry is taken only from a regular file (never through a link, never a FIFO, whose open would wait for a
@@ -97,16 +101,18 @@ function readCache(cacheFile, now, bundled) {
 export async function checkForUpdate({ current, bundled = false, fetch: f, url, timeoutMs, cacheFile = process.env.EIDOLON_UPDATE_CACHE || defaultCacheFile(), force = false, now = Date.now(), env = process.env } = {}) {
   if (env.EIDOLON_UPDATE_CHECK === '0') return { skipped: 'EIDOLON_UPDATE_CHECK=0', current };
   if (!current) return { skipped: 'installed version unknown', current };
-  let latest = force ? null : readCache(cacheFile, now, bundled);
+  let latest = force || !cacheFile ? null : readCache(cacheFile, now, bundled);
   if (!latest) {
     try {
       latest = await latestRelease({ fetch: f, url, timeoutMs });
       if (bundled) latest.eidolon = await bundledVersion(latest.tag, { fetch: f, url, timeoutMs });
     } catch (e) { return { skipped: 'no answer from GitHub: ' + (e?.message || e), current }; }
     // A new file renamed into place: a link or a FIFO at the cache path is replaced, never written through.
-    const stage = cacheFile + '.' + randomUUID() + '.tmp';
-    try { mkdirSync(dirname(cacheFile), { recursive: true }); writeFileSync(stage, JSON.stringify({ checkedAt: now, latest }), { flag: 'wx' }); renameSync(stage, cacheFile); }
-    catch {} finally { try { rmSync(stage, { force: true }); } catch {} }
+    const stage = cacheFile && cacheFile + '.' + randomUUID() + '.tmp';
+    if (stage) {
+      try { mkdirSync(dirname(cacheFile), { recursive: true }); writeFileSync(stage, JSON.stringify({ checkedAt: now, latest }), { flag: 'wx' }); renameSync(stage, cacheFile); }
+      catch {} finally { try { rmSync(stage, { force: true }); } catch {} }
+    }
   }
   if (!bundled) return { current, latest: latest.version, url: latest.url, newer: isNewer(latest.version, current) };
   return { current, latest: latest.eidolon, hearth: latest.version, url: latest.url, newer: isNewer(latest.eidolon, current) };

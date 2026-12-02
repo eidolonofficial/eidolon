@@ -208,6 +208,23 @@ test('F69 and F139 the cache is never read or written through a link, and a FIFO
   assert.equal(JSON.parse(out.stdout).latest, '0.1.3');
 });
 
+test('F69 with no home folder the system can name, the check runs without a cache instead of throwing', t => {
+  const dir = tmp(t);
+  // os.homedir() throws when HOME is unset and the account has no entry, as in some containers; the child makes it
+  // throw, then imports the check and runs it from an empty folder.
+  const code = `import os from 'node:os';
+    import { syncBuiltinESMExports } from 'node:module';
+    os.homedir = () => { throw new Error('no home folder'); };
+    syncBuiltinESMExports();
+    const { checkForUpdate } = await import(${JSON.stringify(pathToFileURL(script('check-updates.mjs')).href)});
+    const f = async () => ({ ok: true, status: 200, json: async () => ({ tag_name: 'v0.1.2', html_url: 'u' }) });
+    console.log(JSON.stringify(await checkForUpdate({ current: '0.1.1', fetch: f, env: {} })));`;
+  const out = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: dir, encoding: 'utf8', timeout: 20000, env: envWith({}, ['EIDOLON_UPDATE_CACHE', 'XDG_CACHE_HOME']) });
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(JSON.parse(out.stdout), { current: '0.1.1', latest: '0.1.2', url: 'u', newer: true });
+  assert.deepEqual(readdirSync(dir), [], 'nothing is written in the working folder');
+});
+
 test('F93 a long run of digits in a version cannot stall the update check', t => {
   const dir = tmp(t), cacheFile = join(dir, 'cache.json');
   // A cache file a megabyte long is refused for its size alone, so the megabyte goes to the functions directly, and the
