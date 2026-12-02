@@ -78,8 +78,9 @@ Every case below is a worker's tool call that the guard the finding names let th
   split where bash splits them, at whitespace outside quotes and not after a backslash, so `git {clean,-fdx,-e,"a b"}`
   and `git {clean,-fdx,-e,a\ b}` keep the group whole (a quote left open falls back to splitting at every space). The
   reading only adds blocks. It fails closed when a word expands past 256 words or a megabyte of work, or when the
-  command gains more than 256 words in all: each added word is a path the parser looks up on disk, and before this
-  bound 2000 groups (`git status src/{a,b}.ts ...`) took 11 seconds against 29 milliseconds unexpanded.
+  command gains more than 256 words in all: each added word is a path the parser looks up on disk. Without that bound
+  (a0ed4ad) a command of 2000 groups (`git status src/{a,b}.ts ...`) took 3.8 seconds in the evaluator, against 30
+  milliseconds before the fix and after it.
 - F77: a worker's Write or Edit blocks when its canonical target (`rawTarget`) is the canonical seat path, both folded
   by one shared `fold`: lowercase on Windows and macOS, and on Windows without a trailing dot or space. The raw regex
   stays as an extra check. The shell route uses the same `fold`, so it now folds case on macOS too.
