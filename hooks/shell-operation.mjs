@@ -523,6 +523,10 @@ function moveDirectory(place, w, ps, language, root, bound) {
 // TMPDIR, TEMP and TMP (scratch). The ones a command may rebind, so the parser stops trusting them: a name written anywhere but
 // where it is read, or '*' when the command sources a file or binds a name it builds at run time, which may rebind any of them.
 const STEERING = ['HOME', 'OLDPWD', 'CDPATH', 'DIRSTACK', 'TMPDIR', 'TEMP', 'TMP'];
+// The variables that name the user's home directory come from the environment, so assigning one changes it for the programs that follow,
+// as export does: git reads its global config from there (git for Windows falls back to USERPROFILE, HOMEDRIVE and HOMEPATH). Any case
+// counts, since Windows reads environment names without it.
+const INHERITED = /^(?:HOME|XDG_CONFIG_HOME|USERPROFILE|HOMEDRIVE|HOMEPATH)=/i;
 const BINDERS = /^(?:declare|typeset|export|readonly|local|read|mapfile|readarray|printf|getopts|let|unset)$/;
 // PowerShell cmdlets that act on a provider path, env: included, and the forms that run PowerShell code in this process (a script,
 // a module, a call, dot-sourcing), which can set $env: variables for the commands after them.
@@ -1126,6 +1130,9 @@ function steps(source, cwd, language, ctx = {}) {
     const subst = x => x.replace(/\$(?:\{(\w+)\}|(\w+))/g, (m, a, b) => vars[key(a ?? b)] ?? m);
     const words = expandWrapperStrings(segment.words).map(subst);
     if (ps) {
+      // $env:NAME = value sets an environment variable for the programs that follow, as export does in bash.
+      const env = /^\$(?:\{env:(\w+)\}|env:(\w+))(?:=([^]*))?$/i.exec(segment.words[0] ?? ''), set = env && (env[3] !== undefined ? [subst(env[3]), ...words.slice(1)] : segment.words[1] === '=' ? words.slice(2) : null);
+      if (set) exported.push((env[1] ?? env[2]).toUpperCase() + '=' + set.join(' '));
       // $name = value (spaced or glued): one literal value is remembered; any other value is forgotten, and the words after the = are
       // code PowerShell runs ($null = [IO.File]::Delete(...), $x = Remove-Item docs), judged next as a command of their own. A statement
       // longer than one value word is still judged whole too, as before, so a protected name in it reaches the net ($f = Get-Item x).
@@ -1140,7 +1147,7 @@ function steps(source, cwd, language, ctx = {}) {
       }
     }
     const at = executable(words), prefix = words.slice(0, at); let w = words.slice(at);
-    if (!w.length) {prefix.filter(x => ASSIGNMENT.test(x)).forEach(remember); continue;}
+    if (!w.length) {prefix.filter(x => ASSIGNMENT.test(x)).forEach(remember); exported.push(...prefix.filter(x => INHERITED.test(x))); continue;}
     // A command the walk consumes (a declaration, an export, a cd) still opens its redirections, where the shell is before it runs:
     // they are judged as a step of their own.
     const redirections = () => {
@@ -1153,7 +1160,7 @@ function steps(source, cwd, language, ctx = {}) {
     if (/^export$/i.test(w[0]) || declare) {
       redirections();
       const exporting = !declare || w.slice(1).some(f => /^-[a-zA-Z]*x/.test(f));
-      for (const x of w.slice(1).filter(x => ASSIGNMENT.test(x))) {if (exporting) exported.push(x); remember(x);}
+      for (const x of w.slice(1).filter(x => ASSIGNMENT.test(x))) {if (exporting || INHERITED.test(x)) exported.push(x); remember(x);}
       continue;
     }
     if (ps ? PS_CD.test(w[0]) : BASH_CD.test(w[0])) {
@@ -1187,6 +1194,7 @@ function steps(source, cwd, language, ctx = {}) {
       out.push({w, prefix, current, pending, depth, language, bound, exported: [...exported], piped: segment.piped, opaque: segment.opaque, xargs: prefix.some(x => exeName(x) === 'xargs'), xargsFile: prefix.some(x => /^(?:-a.*|--arg-file(?:=.*)?)$/.test(x)), heredoc: segment.heredocText !== undefined});
       const body = bodyOf(w); if (body) out.push(...bodySteps(body, current, pending, inner));
       const name = exeName(w[0] ?? '');
+      if (name === 'git') out.push(...gitStringSteps(w, [...exported, ...prefix.filter(x => ASSIGNMENT.test(x))], current, inner));
       if (PS_NAME.test(name)) {
         const value = encodedValue(w.slice(1)), text = value === undefined ? null : decodeEncoded(value);
         if (text !== null && depth < 3) {
@@ -1204,19 +1212,21 @@ function steps(source, cwd, language, ctx = {}) {
   if (ps) out.push(...scanSteps(source, 'ps', resolve(cwd), {root}, false, true));
   return out;
 }
-// A parsed git option or environment variable that points core.hooksPath somewhere else, or swaps the
-// global or system config file that could set it.
+// A parsed git option or environment variable that points core.hooksPath somewhere else, or swaps the global or system config file
+// that could set it: GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM and GIT_CONFIG_NOSYSTEM, and the home variables (INHERITED) that choose
+// ~/.gitconfig and $XDG_CONFIG_HOME/git/config.
 export const overridesHooksPath = op =>
   op.config.some(c => /^core\.hookspath\b/i.test(c)) ||
-  op.env.some(e => /^GIT_CONFIG_KEY_\d+=core\.hookspath$/i.test(e) || /^GIT_CONFIG_VALUE_\d+=.*hookspath/i.test(e) || /^GIT_CONFIG_PARAMETERS=.*core\.hookspath/i.test(e) || /^GIT_CONFIG_(?:GLOBAL|SYSTEM)=/i.test(e));
-// GIT_DIR pointed anywhere but the project's own .git makes git read another repository's config and hooks.
-export const overridesGitDir = (op, root) => op.env.filter(e => /^GIT_DIR=/.test(e)).some(e => {
-  const value = e.slice(e.indexOf('=') + 1);
+  op.env.some(e => /^GIT_CONFIG_KEY_\d+=core\.hookspath$/i.test(e) || /^GIT_CONFIG_VALUE_\d+=[^]*hookspath/i.test(e) || /^GIT_CONFIG_PARAMETERS=[^]*core\.hookspath/i.test(e)
+    || /^GIT_CONFIG_(?:GLOBAL|SYSTEM|NOSYSTEM)=/i.test(e) || INHERITED.test(e));
+// GIT_DIR or --git-dir pointed anywhere but the project's own .git, or GIT_COMMON_DIR pointed anywhere but it, makes git read another
+// repository's config, aliases and hooks.
+export const overridesGitDir = (op, root) => [...op.env.filter(e => /^GIT_(?:DIR|COMMON_DIR)=/.test(e)).map(e => e.slice(e.indexOf('=') + 1)), ...op.gitDir === undefined ? [] : [op.gitDir]].some(value => {
   if (!value || /[$`]/.test(value)) return true;
   return lc(canonicalPath(resolve(op.cwd, value.replace(/\\/g, '/')))) !== lc(canonicalPath(join(resolve(root), '.git')));
 });
 // Git aliases come from the repository's config and the user's config files (read directly, never through git). Git ignores an alias
-// that names a built-in command, so those are skipped.
+// that names a built-in command (matched by exact case, as git matches them), so a config-file alias of that name is skipped.
 const GIT_BUILTIN = new Set(['add', 'am', 'apply', 'archive', 'bisect', 'blame', 'branch', 'bundle', 'cat-file', 'checkout', 'checkout-index', 'cherry-pick', 'clean', 'clone', 'commit', 'config', 'describe', 'diff',
   'fetch', 'filter-branch', 'format-patch', 'gc', 'grep', 'help', 'init', 'log', 'ls-files', 'ls-tree', 'merge', 'merge-base', 'mv', 'notes', 'pull', 'push', 'range-diff', 'read-tree', 'rebase', 'reflog', 'remote',
   'reset', 'restore', 'rev-list', 'rev-parse', 'revert', 'rm', 'send-email', 'shortlog', 'show', 'sparse-checkout', 'stash', 'status', 'submodule', 'switch', 'symbolic-ref', 'tag', 'update-ref', 'version', 'worktree']);
@@ -1285,90 +1295,228 @@ export function branchTracking(directory, branch) {
   }
   return out.remote && out.merge ? out : null;
 }
-function configAlias(directory, name) {
-  const home = gitHome(), xdg = process.env.XDG_CONFIG_HOME || join(home, '.config');
-  let found;
+// The definitions of alias.<name> in the config files git reads, in its order (the XDG file, ~/.gitconfig, then the repository's); each
+// file gives its last one.
+function configAliases(directory, name) {
+  const home = gitHome(), xdg = process.env.XDG_CONFIG_HOME || join(home, '.config'), out = [];
   for (const file of [join(xdg, 'git', 'config'), join(home, '.gitconfig'), repoConfig(directory)]) {
     if (!file) continue;
-    const aliases = readAliases(file); if (Object.hasOwn(aliases, name.toLowerCase())) found = aliases[name.toLowerCase()];
+    const aliases = readAliases(file); if (Object.hasOwn(aliases, name)) out.push(aliases[name]);
   }
-  return found;
+  return out;
 }
-const GIT_FLAG = /^(?:-p|-P|--paginate|--no-pager|--exec-path(?:=.*)?|--html-path|--man-path|--info-path|--bare|--no-replace-objects|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-optional-locks|--no-lazy-fetch|--git-dir=.*|--work-tree=.*|--namespace=.*|--super-prefix=.*)$/;
-const GIT_VALUE = /^(?:--git-dir|--work-tree|--namespace|--super-prefix)$/;
-// Skip git's global options. `i` is the index of the subcommand, which still starts with `-` when the
-// option is one this list does not know.
-function gitInvocation(w, directory) {
-  const config = []; let i = 1;
+const GIT_FLAG = /^(?:-p|-P|--paginate|--no-pager|--exec-path(?:=.*)?|--html-path|--man-path|--info-path|--bare|--no-replace-objects|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-optional-locks|--no-lazy-fetch|--namespace=.*|--super-prefix=.*)$/;
+const GIT_VALUE = /^(?:--namespace|--super-prefix)$/;
+const envValue = (env, name) => env.findLast(e => e.startsWith(name + '='))?.slice(name.length + 1);
+const gitEnv = step => [...step.exported, ...step.prefix.filter(x => ASSIGNMENT.test(x))];
+// Skip git's global options. `i` is the index of the subcommand, which still starts with `-` when the option is one this list does not
+// know. The last --git-dir and --work-tree are kept, as git keeps them. --config-env=<key>=<variable> gives <key> the value of that
+// environment variable (git splits at the last =); one the command does not set comes from an environment the parser cannot see, so
+// the value is spelled $<variable> and `opaque` says why the command asks.
+function gitInvocation(w, directory, env = []) {
+  const config = [], opaque = []; let i = 1, gitDir, workTree, m;
   for (; i < w.length; i++) {
     const v = w[i];
     if (v === '-C') {if (!w[i + 1]) throw new ShellParseError('Missing Git directory'); directory = resolve(directory, w[++i]);}
-    else if (v === '-c' || v === '--config-env') {if (!w[++i]) throw new ShellParseError('Missing Git option'); config.push(w[i]);}
+    else if (v === '-c') {if (!w[++i]) throw new ShellParseError('Missing Git option'); config.push(w[i]);}
+    else if (v === '--config-env' || v.startsWith('--config-env=')) {
+      const spec = v === '--config-env' ? w[++i] : v.slice(13), at = spec ? spec.lastIndexOf('=') : -1;
+      if (!spec) throw new ShellParseError('Missing Git option');
+      const key = spec.slice(0, at), value = at > 0 ? envValue(env, spec.slice(at + 1)) : undefined;
+      if (at > 0 && value === undefined) opaque.push('git --config-env sets ' + key + ' from an environment variable the command does not set, so its value cannot be read');
+      config.push(at > 0 ? key + '=' + (value ?? '$' + spec.slice(at + 1)) : spec);
+    }
+    else if ((m = /^--(git-dir|work-tree)(?:=([^]*))?$/.exec(v))) {
+      const value = m[2] ?? w[++i]; if (value === undefined) throw new ShellParseError('Missing Git option');
+      if (m[1] === 'git-dir') gitDir = value; else workTree = value;
+    }
     else if (GIT_VALUE.test(v)) {if (!w[++i]) throw new ShellParseError('Missing Git option');}
     else if (/^-C.+/.test(v)) directory = resolve(directory, v.slice(2));
-    else if (v.startsWith('--config-env=')) config.push(v.slice(13));
     else if (/^-c.+/.test(v)) config.push(v.slice(2));
     else if (GIT_FLAG.test(v)) continue;
     else break;
   }
-  return {i, directory, config};
+  return {i, directory, config, opaque, gitDir, workTree};
 }
-// The git subcommand a command line reaches, with its aliases resolved: `git -c alias.x=...` first, then the config files.
-// ponytail: one alias level. A plain alias is expanded in place; a shell alias (!...) is returned as {name, body, fromConfig}.
-// GIT_CONFIG_COUNT with GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n, and GIT_CONFIG_PARAMETERS, set config for the git they reach, as -c does.
-function envConfig(env) {
-  const value = key => env.findLast(e => e.startsWith(key + '='))?.slice(key.length + 1), out = [];
+// The config the environment gives git, as -c does: each GIT_CONFIG_KEY_<n> with its GIT_CONFIG_VALUE_<n> (whatever GIT_CONFIG_COUNT
+// says, so none is missed), then GIT_CONFIG_PARAMETERS read as git reads it. A GIT_CONFIG_PARAMETERS git would reject asks.
+function envConfig(env, opaque) {
+  const out = [];
   for (const e of env) {
-    const m = /^GIT_CONFIG_KEY_(\d+)=(.*)$/s.exec(e), v = m && value('GIT_CONFIG_VALUE_' + m[1]);
+    const m = /^GIT_CONFIG_KEY_(\d+)=(.*)$/s.exec(e), v = m && envValue(env, 'GIT_CONFIG_VALUE_' + m[1]);
     if (m && v !== undefined) out.push(m[2] + '=' + v);
-    if (e.startsWith('GIT_CONFIG_PARAMETERS=')) for (const p of e.matchAll(/'([^']*)'(?:='([^']*)')?/g)) out.push(p[2] === undefined ? p[1] : p[1] + '=' + p[2]);
+  }
+  const parameters = envValue(env, 'GIT_CONFIG_PARAMETERS');
+  if (parameters !== undefined) {
+    const entries = configParameters(parameters);
+    if (entries) out.push(...entries); else opaque.push('GIT_CONFIG_PARAMETERS is in a form git rejects or the parser cannot read');
   }
   return out;
 }
-function resolveGit(w, directory, env = []) {
-  const inv = gitInvocation(w, directory);
-  inv.config.push(...envConfig(env));
-  if (inv.i >= w.length) return {inv, sub: undefined, rest: []};
-  let sub = w[inv.i], rest = w.slice(inv.i + 1), shell = null;
-  const named = inv.config.map(c => /^alias\.([^=]+)=([^]*)$/i.exec(c)).find(m => m && m[1].toLowerCase() === sub.toLowerCase());
-  let value = named?.[2], fromConfig = false;
-  if (value === undefined && !sub.startsWith('-') && !GIT_BUILTIN.has(sub.toLowerCase())) {value = configAlias(inv.directory, sub); fromConfig = value !== undefined;}
-  if (value !== undefined) {
-    if (value.startsWith('!')) shell = {name: sub, body: value.slice(1), fromConfig};
-    else {
-      const expansion = shellCommands(value, 'bash').find(c => c.words.length)?.words ?? [];
-      if (expansion.length) {sub = expansion[0]; rest = [...expansion.slice(1), ...rest];}
+// GIT_CONFIG_PARAMETERS as git reads it (parse_config_env_list in config.c, sq_dequote_step in quote.c): entries separated by blanks,
+// each 'key=value', 'key'='value' or 'key'= (an implicit true), where every part is a run of single-quoted text that '\'' and '\!' join
+// with a quote or a !. Returns the entries as key=value, or null where git stops with "bogus format".
+function configParameters(text) {
+  const out = [], blank = c => /^[ \t\n\v\f\r]$/.test(c ?? ''); let i = 0;
+  const quoted = () => {
+    if (text[i] !== "'") return null;
+    let s = '';
+    for (i++; i < text.length;) {
+      const c = text[i++];
+      if (c !== "'") {s += c; continue;}
+      if (text[i] === '\\' && (text[i + 1] === "'" || text[i + 1] === '!') && text[i + 2] === "'") {s += text[i + 1]; i += 3; continue;}
+      return s;
     }
+    return null;
+  };
+  while (i < text.length) {
+    const key = quoted(); if (key === null) return null;
+    if (i >= text.length || blank(text[i])) out.push(key);
+    else if (text[i] !== '=') return null;
+    else if (text[++i] === "'") {const value = quoted(); if (value === null || (i < text.length && !blank(text[i]))) return null; out.push(key + '=' + value);}
+    else if (i >= text.length || blank(text[i])) out.push(key);
+    else return null;
+    while (blank(text[i])) i++;
   }
-  return {inv, sub, rest, shell};
+  return out;
+}
+// The git command a command line reaches: its invocation, where it reads pathspecs (gitPlaces), and every subcommand it may run once its
+// aliases are expanded (expandAlias).
+function resolveGit(w, directory, env = []) {
+  const inv = gitInvocation(w, directory, env);
+  inv.config.unshift(...envConfig(env, inv.opaque)); // git applies the environment's config before -c and --config-env
+  Object.assign(inv, gitPlaces(inv, env));
+  return {inv, resolutions: inv.i < w.length ? expandAlias(w[inv.i], w.slice(inv.i + 1), inv) : []};
+}
+// What git runs for a subcommand, as {sub, rest}, {shell} for a shell alias (!...) or {unknown: why}. A builtin runs as typed, and git
+// ignores an alias of its name; one given on the command line is judged as well. Any other name is looked up as an alias, by any case,
+// and the expansion is looked up again until it reaches a command, since git follows chained aliases and stops with an error at a loop.
+// Git uses the last definition of an alias; here every definition, from the config files and from the command line, is followed, so
+// neither the order of those scopes nor GIT_CONFIG_COUNT can hide the one that runs. A command-line value holding $ or a backtick is
+// expanded by the shell before git reads it, so what git runs is unknown.
+// ponytail: past 16 levels or 32 expansions the rest is unknown and asks; no real set of aliases comes near either.
+function expandAlias(sub, rest, inv) {
+  const out = [];
+  const walk = (name, args, seen) => {
+    const key = name.toLowerCase(), builtin = GIT_BUILTIN.has(name), skip = name.startsWith('-') || seen.includes(key);
+    const defs = skip ? [] : [
+      ...inv.config.flatMap(c => {const m = /^alias\.([^=]+)=([^]*)$/i.exec(c); return m && m[1].toLowerCase() === key ? [{value: m[2], line: true}] : [];}),
+      ...builtin ? [] : configAliases(inv.directory, key).map(value => ({value, line: false}))];
+    if (builtin || !defs.length) out.push({sub: name, rest: args});
+    for (const {value, line} of defs) {
+      if (out.length >= 32 || seen.length >= 16) {out.push({sub: name, rest: args, unknown: 'a chain of git aliases longer than the parser follows'}); return;}
+      if (value.startsWith('!')) out.push({sub: name, rest: args, shell: {name, body: value.slice(1), fromConfig: !line}});
+      else if (line && /[$`]/.test(value)) out.push({sub: name, rest: args, unknown: 'the git alias "' + name + '" is given a value the shell expands first, so what git runs cannot be read'});
+      else {
+        const words = shellCommands(value, 'bash').find(c => c.words.length)?.words ?? [];
+        if (words.length) walk(words[0], [...words.slice(1), ...args], [...seen, key]); else out.push({sub: name, rest: args});
+      }
+    }
+  };
+  walk(sub, rest, []);
+  return out;
+}
+// Where git reads pathspecs, writes the files its options name and runs command strings. --work-tree or GIT_WORK_TREE names the work
+// tree, and --git-dir or GIT_DIR with neither makes the directory git runs in the top of one. A pathspec is read from the directory git
+// runs in when that is inside the work tree, and from the top of the work tree otherwise. `shifted` marks a work tree other than the
+// repository's own, where every tracked path lands somewhere else and the files there look untracked; `unplaced` one the parser cannot read.
+function gitPlaces(inv, env) {
+  const own = gitTop(inv.directory) ?? inv.directory;
+  let named = inv.workTree ?? envValue(env, 'GIT_WORK_TREE');
+  if (named === undefined && (inv.gitDir ?? envValue(env, 'GIT_DIR')) !== undefined) named = '.';
+  if (named === undefined) return {base: inv.directory, top: own, shifted: false};
+  if (!named || /[$`]/.test(named)) return {base: inv.directory, top: own, shifted: true, unplaced: true};
+  const top = resolve(inv.directory, named.replace(/\\/g, '/')), rel = relative(top, inv.directory);
+  const inside = rel === '' || (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel));
+  return {base: inside ? inv.directory : top, top, shifted: lc(canonicalPath(top)) !== lc(canonicalPath(own))};
+}
+// The top of the repository a directory is in: the nearest directory, from it upward, that holds a .git.
+function gitTop(directory) {
+  for (let d = resolve(directory); ; d = dirname(d)) {
+    if (existsSync(join(d, '.git'))) return d;
+    if (dirname(d) === d) return null;
+  }
+}
+// Command strings git hands to the shell: an editor, a pager, an ssh, proxy or askpass program, an external diff, a filter, textconv or
+// merge driver, an fsmonitor hook, a credential helper, rebase --exec, bisect run, an upload or receive pack, and the value git config
+// stores under one of those keys for a later git command to run. Each is judged as a command line run from the top of the work tree.
+// submodule foreach runs its command in every submodule, places the parser does not follow, so it asks.
+const GIT_RUNS_ENV = /^(?:GIT_EDITOR|GIT_SEQUENCE_EDITOR|VISUAL|EDITOR|GIT_PAGER|PAGER|GIT_SSH_COMMAND|GIT_SSH|GIT_EXTERNAL_DIFF|GIT_PROXY_COMMAND|GIT_ASKPASS|SSH_ASKPASS)=/i;
+const GIT_RUNS_KEY = /^(?:core\.(?:editor|pager|fsmonitor|sshcommand|askpass|gitproxy)|sequence\.editor|pager\.[^=]+|interactive\.difffilter|diff\.external|diff\.[^=]+\.(?:command|textconv)|filter\.[^=]+\.(?:clean|smudge|process)|merge\.[^=]+\.driver|(?:diff|merge)tool\.[^=]+\.cmd|credential(?:\.[^=]+)?\.helper|gpg(?:\.[^=]+)?\.program|sendemail\.(?:sendmailcmd|tocmd|cccmd|smtpserver))$/i;
+const GIT_RUNS_OPTION = {rebase: ['x', 'exec'], difftool: ['x', 'extcmd'], fetch: ['upload-pack'], pull: ['upload-pack'], 'ls-remote': ['upload-pack'], clone: ['u', 'upload-pack'],
+  push: ['receive-pack', 'exec'], archive: ['exec']};
+function gitStringSteps(w, env, current, ctx) {
+  // The git command's own step reports what cannot be parsed.
+  let git; try {git = resolveGit(w, current, env);} catch (e) {if (e instanceof ShellParseError) return []; throw e;}
+  const out = [], strings = env.filter(e => GIT_RUNS_ENV.test(e)).map(e => e.slice(e.indexOf('=') + 1));
+  const stored = (key, value) => {if (GIT_RUNS_KEY.test(key)) strings.push(/\.helper$/i.test(key) ? value.replace(/^!/, '') : value);};
+  for (const c of git.inv.config) {const at = c.indexOf('='); if (at > 0) stored(c.slice(0, at), c.slice(at + 1));}
+  for (const {sub, rest} of git.resolutions) {
+    if (GIT_RUNS_OPTION[sub]) strings.push(...gitOptionValues(rest, GIT_RUNS_OPTION[sub]));
+    if (sub === 'bisect' && rest[0] === 'run') strings.push(rest.slice(1).map(x => "'" + x.replace(/'/g, "'\\''") + "'").join(' '));
+    if (sub === 'submodule' && rest.includes('foreach')) out.push(unparsedStep(current, ''));
+    if (sub === 'config') {const set = configSet(rest); if (set) stored(set.key, set.value);}
+  }
+  for (const text of strings) if (text.trim()) out.push(...shellStringSteps(text, git.inv.top, ctx));
+  return out;
+}
+// A command string run through the shell, judged like a command line run from `current`. One holding a variable or a substitution, one
+// nested too deep and one that cannot be parsed are an unparsed step, which asks.
+function shellStringSteps(text, current, ctx) {
+  if (/[$`]/.test(text) || (ctx.depth ?? 0) > 2) return [unparsedStep(current, '')];
+  try {return steps(text, current, 'bash', ctx).map(s => ({...s, inner: true}));}
+  catch (e) {if (e instanceof ShellParseError) return [unparsedStep(current, '')]; throw e;}
+}
+// The values a git command's options give, for the option names in `names` (a one-letter name is a short option): --name=VALUE,
+// --name VALUE, -xVALUE and -x VALUE, also at the end of a cluster of short options (rebase -ix CMD).
+function gitOptionValues(args, names) {
+  const out = [];
+  for (let k = 0; k < args.length && args[k] !== '--'; k++) {
+    const a = args[k], long = /^--([^=]+)(?:=([^]*))?$/.exec(a);
+    if (long) {if (names.includes(long[1])) {const v = long[2] ?? args[++k]; if (v !== undefined) out.push(v);} continue;}
+    const at = /^-[^-]/.test(a) ? [...a.slice(1)].findIndex(c => names.includes(c)) : -1;
+    if (at >= 0) {const v = a.slice(at + 2) || args[++k]; if (v !== undefined) out.push(v);}
+  }
+  return out;
+}
+// The NAME and VALUE that git config [set] [options] NAME VALUE stores, or null for a read, an unset or an edit.
+function configSet(rest) {
+  if (/^(?:get|list|unset|rename-section|remove-section|edit)$/.test(rest[0] ?? '')) return null;
+  const args = rest[0] === 'set' ? rest.slice(1) : rest;
+  if (args.some(a => /^(?:--get(?:-all|-regexp|-urlmatch|-color|-colorbool)?|--list|-l|--unset(?:-all)?|--rename-section|--remove-section|--edit|-e)$/.test(a))) return null;
+  const [key, value] = gitOperands(args, new Set(['f', 'file', 'blob', 't', 'type', 'default', 'comment', 'value']));
+  return key !== undefined && value !== undefined ? {key, value} : null;
 }
 export function gitOperations(source, cwd = process.cwd(), language = 'bash', root = undefined) {
   const result = [];
   for (const step of steps(source, cwd, language, root ? {root: resolve(root)} : {})) {
     const w = step.w;
     if (!/^(?:git|git\.exe)$/i.test(basename(w[0] || '').replace(/\\/g, '/'))) continue;
-    const env = [...step.exported, ...step.prefix.filter(x => ASSIGNMENT.test(x))];
+    const env = gitEnv(step);
     // A command line a scan assembled from literals is a fragment: one git cannot parse is skipped, not an error.
     let resolved; try {resolved = resolveGit(w, step.current, env);} catch (e) {if (step.fragment && e instanceof ShellParseError) continue; throw e;}
-    const {inv: {directory, config}, sub, rest, shell} = resolved;
-    if (sub === undefined) continue;
-    // A shell alias given with -c is parsed here; one from a config file is an opaque fact in shellPathFacts.
-    if (shell) {if (!shell.fromConfig) result.push(...gitOperations(shell.body, directory, 'bash', root)); continue;}
-    const subcommand = sub;
-    const args = rest, flags = [], messages = []; let messageFile, m;
-    for (let k = 0; k < args.length; k++) {
-      const a = args[k];
-      if (subcommand === 'commit' && a === '--message') {if (args[k + 1] !== undefined) messages.push(args[++k]);}
-      else if (subcommand === 'commit' && (m = /^-([a-zA-Z]*?)m(.*)$/.exec(a))) {
-        if (m[1]) flags.push('-' + m[1]);
-        if (m[2]) messages.push(m[2]); else if (args[k + 1] !== undefined) messages.push(args[++k]);
+    const {inv: {directory, config, gitDir}, resolutions} = resolved;
+    // Every subcommand the aliases may reach is an operation of its own.
+    for (const {sub, rest, shell} of resolutions) {
+      // A shell alias given with -c is parsed here; one from a config file is an opaque fact in shellPathFacts.
+      if (shell) {if (!shell.fromConfig) result.push(...gitOperations(shell.body, directory, 'bash', root)); continue;}
+      const subcommand = sub;
+      // git clean's options are spelled one per word, as git reads them, so the checks that read flags see what git does.
+      const args = subcommand === 'clean' ? cleanArgs(rest).words : rest, flags = [], messages = []; let messageFile, m;
+      for (let k = 0; k < args.length; k++) {
+        const a = args[k];
+        if (subcommand === 'commit' && a === '--message') {if (args[k + 1] !== undefined) messages.push(args[++k]);}
+        else if (subcommand === 'commit' && (m = /^-([a-zA-Z]*?)m(.*)$/.exec(a))) {
+          if (m[1]) flags.push('-' + m[1]);
+          if (m[2]) messages.push(m[2]); else if (args[k + 1] !== undefined) messages.push(args[++k]);
+        }
+        else if (subcommand === 'commit' && a.startsWith('--message=')) messages.push(a.slice(10));
+        else if (subcommand === 'commit' && (a === '-F' || a === '--file')) messageFile = args[++k];
+        else if (subcommand === 'commit' && a.startsWith('--file=')) messageFile = a.slice(7);
+        else flags.push(a);
       }
-      else if (subcommand === 'commit' && a.startsWith('--message=')) messages.push(a.slice(10));
-      else if (subcommand === 'commit' && (a === '-F' || a === '--file')) messageFile = args[++k];
-      else if (subcommand === 'commit' && a.startsWith('--file=')) messageFile = a.slice(7);
-      else flags.push(a);
+      result.push({subcommand, args, flags, messages, messageFile, env, config, gitDir, cwd: directory, opaque: step.opaque});
     }
-    result.push({subcommand, args, flags, messages, messageFile, env, config, cwd: directory, opaque: step.opaque});
   }
   return result;
 }
@@ -1756,20 +1904,97 @@ function pathEntries(verb, args, {ps = false, expanded = true} = {}) {
   else return null;
   return out;
 }
-// Git pathspec operands. Restoring, stashing, cleaning or removing a path discards what the worktree holds.
-function gitEntries(sub, rest, dir) {
-  const dd = rest.indexOf('--'), before = dd < 0 ? rest : rest.slice(0, dd), after = dd < 0 ? [] : rest.slice(dd + 1);
-  // A magic pathspec (:/, :(top), :!x) names the whole tree or all but part of it, so it is judged as the whole tree.
-  const plain = list => list.filter(x => !x.startsWith('-')), del = list => list.map(value => ({value: value.startsWith(':') ? '.' : value, op: 'delete', dir}));
-  if (sub === 'checkout') return del([...after, ...plain(before).filter(x => x.startsWith(':') || existsSync(resolve(dir, x)))]);
-  if (sub === 'restore') return del([...after, ...plain(before.filter((x, i) => !/^(?:-s|--source)$/.test(before[i - 1] ?? '')))]);
-  if (sub === 'stash' || sub === 'reset') return del(after);
-  if (sub === 'clean') return rest.some(x => /^(?:--dry-run|-[a-zA-Z]*n[a-zA-Z]*)$/.test(x)) ? [] : del(plain(rest));
-  if (sub === 'rm') return del([...plain(before), ...after]);
-  if (sub === 'mv') {const p = [...plain(before), ...after]; return [...del(p.slice(0, -1)), ...p.slice(-1).map(value => ({value, op: 'write', dir}))];}
-  if (sub === 'apply') return rest.some(x => /^(?:--check|--stat|--numstat|--summary)$/.test(x)) ? [] : [{opaque: 'a patch names its own targets'}];
-  return [];
+// git's operands as parse-options reads them: an option may stand anywhere, the first letter of a short cluster that takes a value (one in
+// `valued`) takes the rest of the word or the next word, a long option in `valued` takes the next word when no = gives its value, and
+// every word after -- or --end-of-options is an operand.
+function gitOperands(args, valued) {
+  const out = [];
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k];
+    if (a === '--' || a === '--end-of-options') {out.push(...args.slice(k + 1)); break;}
+    if (a.startsWith('--')) {if (!a.includes('=') && valued.has(a.slice(2))) k++; continue;}
+    if (/^-./.test(a)) {for (let j = 1; j < a.length; j++) if (valued.has(a[j])) {if (j === a.length - 1) k++; break;} continue;}
+    out.push(a);
+  }
+  return out;
 }
+// git clean's arguments: -e and --exclude take a value (the rest of a short cluster, or the next word whatever it starts with), and the
+// last of -n, --dry-run and --no-dry-run decides whether it only lists. `words` spells the options one per word, each value after its
+// option, a dry run as one -n and the pathspecs after --, for the checks that read a git command's flags.
+function cleanArgs(rest) {
+  let dryRun = false; const pathspec = [], words = [], value = v => words.push(...v === undefined ? [] : [v]);
+  for (let k = 0; k < rest.length; k++) {
+    const a = rest[k];
+    if (a === '--' || a === '--end-of-options') {pathspec.push(...rest.slice(k + 1)); break;}
+    if (a === '--dry-run' || a === '--no-dry-run') dryRun = a === '--dry-run';
+    else if (a === '--exclude') {words.push(a); value(rest[++k]);}
+    else if (a.startsWith('--')) words.push(a);
+    else if (/^-./.test(a)) {
+      for (let j = 1; j < a.length; j++) {
+        if (a[j] === 'e') {words.push('-e'); value(j + 1 < a.length ? a.slice(j + 1) : rest[++k]); break;}
+        if (a[j] === 'n') dryRun = true; else words.push('-' + a[j]);
+      }
+    }
+    else pathspec.push(a);
+  }
+  return {dryRun, pathspec, words: [...words, ...dryRun ? ['-n'] : [], ...pathspec.length ? ['--', ...pathspec] : []]};
+}
+// The files git options write: the diff option --output (diff, log, show and every command that takes diff options), the -o and
+// --output-directory of format-patch (a directory it fills with patches), the -o of archive, bundle create FILE, and checkout-index
+// --prefix, which writes each file it checks out at the prefix followed by its path (any file under the prefix's directory with -a or
+// --stdin, since the index can hold any path).
+function gitWrites(sub, rest) {
+  const out = [], write = (value, extra = {}) => {if (value) out.push({value, op: 'write', ...extra});}, short = /^(?:format-patch|archive)$/.test(sub);
+  for (let k = 0; k < rest.length && rest[k] !== '--'; k++) {
+    const a = rest[k], m = /^--output(-directory)?(?:=([^]*))?$/.exec(a);
+    if (m && (!m[1] || sub === 'format-patch')) write(m[2] ?? rest[++k]);
+    // -o, also at the end of a short cluster (archive -9o FILE): the rest of the word, or the next word.
+    else if (short && /^-[a-zA-Z0-9]*o/.test(a)) write(a.slice(a.indexOf('o') + 1) || rest[++k]);
+  }
+  if (sub === 'bundle' && rest[0] === 'create') write(rest.slice(1).find(x => !x.startsWith('-')));
+  if (sub === 'checkout-index') {
+    let prefix; const files = [];
+    for (let k = 0; k < rest.length; k++) {
+      const a = rest[k], m = /^--prefix(?:=([^]*))?$/.exec(a);
+      if (m) prefix = m[1] ?? rest[++k];
+      else if (a === '--') {files.push(...rest.slice(k + 1)); break;}
+      else if (a === '--stage') k++;
+      else if (!a.startsWith('-')) files.push(a);
+    }
+    if (prefix !== undefined && (!files.length || rest.some(a => /^(?:-[a-zA-Z]*a[a-zA-Z]*|--all|--stdin)$/.test(a)))) write(prefix.slice(0, prefix.lastIndexOf('/') + 1) || '.', {parents: true});
+    if (prefix !== undefined) files.forEach(f => write(prefix + f));
+  }
+  return out;
+}
+const GIT_GLOB = /[*?[]/;
+const CHECKOUT_VALUED = new Set(['b', 'B', 'orphan', 'conflict', 'pathspec-from-file']);
+// Git pathspec operands, read from `dir`, and the files git options write. Restoring, stashing, cleaning or removing a path discards what
+// the worktree holds. `top` is the top of the work tree.
+function gitEntries(sub, rest, dir, top = dir) {
+  const dd = rest.indexOf('--'), before = dd < 0 ? rest : rest.slice(0, dd), after = dd < 0 ? [] : rest.slice(dd + 1);
+  // A magic pathspec (:/, :(top), :!x) names the whole tree or all but part of it, so it is judged as the whole tree from its top.
+  const plain = list => list.filter(x => !x.startsWith('-')), del = list => list.map(value => ({value: value.startsWith(':') ? top : value, op: 'delete', dir}));
+  const out = gitWrites(sub, rest);
+  // --pathspec-from-file (or an abbreviation of it) reads the pathspecs from a file or from standard input, which no argument shows.
+  if (/^(?:checkout|restore|stash|reset|rm)$/.test(sub) && rest.some(x => /^--pathspec-fr/.test(x))) out.push({opaque: 'git reads the pathspecs of a command that discards work from a file or from standard input (--pathspec-from-file)'});
+  if (sub === 'checkout') {
+    // Before --, only the first operand can name a commit: git reads it as one when it is one, and every operand after it as a pathspec.
+    // The first is a pathspec too when it is on disk, or a glob or a magic pathspec, which no commit name is.
+    const [first, ...others] = gitOperands(before, CHECKOUT_VALUED);
+    const path = first !== undefined && (first.startsWith(':') || GIT_GLOB.test(first) || existsSync(resolve(dir, first)));
+    return [...out, ...del([...after, ...others, ...path ? [first] : []])];
+  }
+  if (sub === 'restore') return [...out, ...del([...after, ...plain(before.filter((x, i) => !/^(?:-s|--source)$/.test(before[i - 1] ?? '')))])];
+  if (sub === 'stash' || sub === 'reset') return [...out, ...del(after)];
+  if (sub === 'clean') {const c = cleanArgs(rest); return [...out, ...c.dryRun ? [] : del(c.pathspec)];}
+  if (sub === 'rm') return [...out, ...del([...plain(before), ...after])];
+  if (sub === 'mv') {const p = [...plain(before), ...after]; return [...out, ...del(p.slice(0, -1)), ...p.slice(-1).map(value => ({value, op: 'write', dir}))];}
+  // --check, --stat, --numstat and --summary only read the patch, unless --apply (or its abbreviation, down to --ap) turns applying back on.
+  if (sub === 'apply') return rest.some(x => /^--(?:check|stat|numstat|summary)$/.test(x)) && !rest.some(x => /^--ap(?:p(?:ly?)?)?$/.test(x)) ? out : [...out, {opaque: 'a patch names its own targets'}];
+  return out;
+}
+// Git commands that write the work tree.
+const WORKTREE_WRITER = /^(?:checkout|restore|reset|clean|stash|rm|mv|apply|am|checkout-index|read-tree|switch|merge|pull|rebase|cherry-pick|revert|sparse-checkout)$/;
 // The possible values glued to a flag: after `=` or `:`, and for a single-dash flag everything after its first letter.
 function flagValues(flag) {
   const eq = flag.search(/[=:]/), out = eq > 0 ? [flag.slice(eq + 1)] : [];
@@ -1895,10 +2120,16 @@ export function shellPathFacts(source, cwd = process.cwd(), root = cwd, language
     let dir = current;
     const options = {ps: lang === 'powershell' && PS_CMDLET.test(verb), expanded: !!step.opaque};
     if (verb === 'git') {
-      let git; try {git = resolveGit(w, current, [...step.exported, ...step.prefix.filter(x => ASSIGNMENT.test(x))]);} catch (e) {if (step.fragment && e instanceof ShellParseError) continue; throw e;}
-      dir = git.inv.directory; args = git.rest;
-      // A shell alias runs a command line nobody parsed.
-      entries = git.sub === undefined ? [] : git.shell ? [{opaque: 'the git alias "' + git.shell.name + '" is a shell alias, so what it runs cannot be judged'}] : gitEntries(git.sub, git.rest, dir);
+      let git; try {git = resolveGit(w, current, gitEnv(step));} catch (e) {if (step.fragment && e instanceof ShellParseError) continue; throw e;}
+      const {inv} = git; dir = inv.directory; args = [...new Set(git.resolutions.flatMap(r => r.rest))];
+      // Pathspecs are judged where git reads them (inv.base) and, when that differs, where the command runs, as before. A shell alias runs
+      // a command line nobody parsed, a value the parser cannot read asks, and so does a command that writes a work tree other than the
+      // repository's own, where the paths are not the ones the project tracks.
+      const at = (r, base) => gitEntries(r.sub, r.rest, base, inv.top).map(e => e.value === undefined || base === dir ? e : {...e, value: resolve(base, e.value)});
+      entries = [...inv.opaque.map(opaque => ({opaque})), ...inv.unplaced ? [{opaque: 'git runs on a work tree the parser cannot place'}] : [],
+        ...git.resolutions.flatMap(r => r.unknown ? [{opaque: r.unknown}] : r.shell ? [{opaque: 'the git alias "' + r.shell.name + '" is a shell alias, so what it runs cannot be judged'}]
+          : [...at(r, dir), ...inv.base === dir ? [] : at(r, inv.base),
+            ...inv.shifted && WORKTREE_WRITER.test(r.sub) ? [{opaque: 'git ' + r.sub + ' writes a work tree other than the repository\'s own, where every tracked path lands somewhere else and the files there look untracked'}] : []])];
     } else {
       entries = pathEntries(verb, args, options);
       // ponytail: xargs-fed operands are unknown, so a piped xargs verb inherits its producer's operands, split at blanks as xargs splits
