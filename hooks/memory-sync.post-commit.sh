@@ -47,6 +47,15 @@ CLAUDE_DIR="$REPO_ROOT/.claude"
 LOG="$CLAUDE_DIR/.memory-sync.log"
 SENTINEL="$CLAUDE_DIR/.memory-synced-head"
 LOCK="$CLAUDE_DIR/.memory-sync.lock"   # a DIR: mkdir is the atomic lock primitive
+# A checkout can carry a link at .claude or at any of these paths, and a write through
+# it lands outside the repository (a commit SHA over .git/config, say). Refuse before
+# writing anything; the log may be the link, so the refusal goes to stderr.
+for p in "$CLAUDE_DIR" "$LOG" "$SENTINEL" "$LOCK"; do
+  if [ -L "$p" ]; then
+    printf 'memory-sync: not run: %s is a symbolic link\n' "$p" >&2
+    exit 0
+  fi
+done
 mkdir -p "$CLAUDE_DIR" 2>/dev/null
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$LOG" 2>/dev/null; }
 
@@ -92,8 +101,11 @@ log "MINING $HEAD_SHA"
   # fail on a placeholder.
   # <CAPTURE_CMD> --wing <WING> >/dev/null 2>&1; log "mined exit=$?"
 
-  # record the synced head so the next commit's dedup leg 1 can short-circuit
-  printf '%s\n' "$HEAD_SHA" > "$SENTINEL" 2>/dev/null
+  # record the synced head so the next commit's dedup leg 1 can short-circuit: a new
+  # file renamed into place, so a link that appears at the sentinel is replaced, not followed
+  if TMP_HEAD=$(mktemp "$SENTINEL.XXXXXX" 2>/dev/null); then
+    { printf '%s\n' "$HEAD_SHA" > "$TMP_HEAD" && mv -f "$TMP_HEAD" "$SENTINEL"; } 2>/dev/null || rm -f "$TMP_HEAD"
+  fi
   rm -rf "$LOCK" 2>/dev/null
   log "DONE $HEAD_SHA"
 ) &

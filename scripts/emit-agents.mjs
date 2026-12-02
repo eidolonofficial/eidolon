@@ -21,7 +21,7 @@
 //                                                 # PATH/references/personas/ in, PATH/agents/ out
 // Any other argument is refused and nothing is written, so a mistyped --check never becomes a write.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { frontmatter, listsAgentTool, personaHeader, section, validatePersona } from "./persona-lint.mjs";
@@ -104,8 +104,20 @@ export function generateAgents(root) {
   return out;
 }
 
+// A link at agents/ or inside it, which a project's checkout can carry, would take a write (or the read-back of --check)
+// outside the checkout: agents/x.md -> ../.git/config is enough. lstat sees a dangling link that existsSync calls absent.
+function linkProblems(root) {
+  const dir = join(root, "agents"), stat = (path) => { try { return lstatSync(path); } catch { return null; } };
+  const own = stat(dir);
+  if (!own) return [];
+  if (own.isSymbolicLink()) return ["is a link, not a folder: agents/"];
+  return own.isDirectory() ? readdirSync(dir).sort().filter((name) => stat(join(dir, name))?.isSymbolicLink()).map((name) => "is a link, not a file: agents/" + name) : [];
+}
+
 // What is wrong with agents/ under root; an empty list when it holds exactly what generateAgents returns.
 export function checkAgents(root, want = generateAgents(root)) {
+  const links = linkProblems(root);
+  if (links.length) return links;   // nothing is read through a link
   const dir = join(root, "agents");
   const have = existsSync(dir) ? readdirSync(dir).sort() : [];
   const problems = [];
@@ -130,6 +142,8 @@ if (invokedDirectly) {
   const root = paths[0] || join(here, "..");
   try {
     const want = generateAgents(root);
+    const links = linkProblems(root);
+    if (links.length) throw new Error("agents/ is a link, or holds one; nothing was written:\n  " + links.join("\n  ") + "\n  Replace each link with a plain folder or file, then run again.");
     if (!check) {
       mkdirSync(join(root, "agents"), { recursive: true });
       for (const [name, bytes] of want) writeFileSync(join(root, "agents", name), bytes);

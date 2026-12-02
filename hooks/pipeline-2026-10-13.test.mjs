@@ -231,10 +231,10 @@ test('N5 an install with the guards wires every hook in the exec form, with the 
     return `${event} ${g.matcher ?? ''} ${h.args[0].split('/').pop()}`;
   })));
   assert.deepEqual(wired.sort(), [
-    'PostToolUse Write|Edit post-tool-entry.mjs',
+    'PostToolUse Write|Edit|MultiEdit|NotebookEdit post-tool-entry.mjs',
     'PreToolUse Agent|Task guard-dispatch.mjs',
     'PreToolUse Bash|PowerShell guard-bash.mjs',
-    'PreToolUse Write|Edit guard-write.mjs',
+    'PreToolUse Write|Edit|MultiEdit|NotebookEdit guard-write.mjs',
     'SubagentStart  subagent-start.mjs',
     'SubagentStop  subagent-stop.mjs',
   ]);

@@ -16,6 +16,11 @@ const SKIP = new Set(['.git', '.github', '.claude', '.eidolon', '.venv', '__pyca
 const PROJECT_DIR = '${CLAUDE_PROJECT_DIR}';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => JSON.stringify(value, null, 2) + '\n';
+// Text the target project supplies (CLAUDE.md, .gitignore, file names, settings rules) reaches the terminal only through
+// this: every control character but a tab and a line feed is written as an escape, so the project cannot send the
+// terminal a sequence (a clipboard write, a line erased from the preview). A CR before a line feed is a line end and is
+// dropped. The escape is also a JSON escape, so a JSON result passed through it stays valid JSON.
+const visible = text => String(text).replace(/\r(?=\n)/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 // A source with .git ships tracked files only; a plain bundle directory (as Hearth ships) is walked.
 const gitOut = (source, ...args) => {
   const r = spawnTrusted('git', ['-C', source, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -298,7 +303,9 @@ export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], p
     if (conf.env !== undefined && !plain(conf.env)) throw Error(path + ': "env" must be an object');
     checkDeny(conf, path);
     const group =(matcher, file) => ({ matcher, hooks: [{ type: 'command', command: 'node', args: [PROJECT_DIR + '/.claude/skills/eidolon/hooks/' + file, '--project', PROJECT_DIR], timeout: 20, onFailure: 'block' }] });
-    const groups = {PreToolUse:[group(SHELL_TOOLS.join('|'),'guard-bash.mjs'),group('Write|Edit','guard-write.mjs'),group(DISPATCH_TOOLS.join('|'),'guard-dispatch.mjs')],PostToolUse:[group('Write|Edit','post-tool-entry.mjs')],SubagentStart:[group('','subagent-start.mjs')],SubagentStop:[group('','subagent-stop.mjs')]};
+    // Every built-in tool that edits a file reaches the write guards; a tool left out of the matcher reaches no lane or record check.
+    const writeTools = 'Write|Edit|MultiEdit|NotebookEdit';
+    const groups = {PreToolUse:[group(SHELL_TOOLS.join('|'),'guard-bash.mjs'),group(writeTools,'guard-write.mjs'),group(DISPATCH_TOOLS.join('|'),'guard-dispatch.mjs')],PostToolUse:[group(writeTools,'post-tool-entry.mjs')],SubagentStart:[group('','subagent-start.mjs')],SubagentStop:[group('','subagent-stop.mjs')]};
     // The wired hook files must ship in the bundle, or the wired hook would fail open.
     const shipped = bundles.get(sources.find(s => s.name === 'eidolon'));
     const lacking = [...new Set(Object.values(groups).flatMap(gs => gs.flatMap(g => g.hooks.map(h => 'hooks/' + h.args[0].slice(HOOK_DIR.length)))))].filter(rel => !shipped.has(rel));
@@ -409,7 +416,7 @@ function applyItems(plan, {dryRun=true,replace=false,beforeCommit,afterRename,af
     if(moved){
       if(Date.now()-statSync(tomb).mtimeMs<=STALE_MS){try{renameSync(tomb,lock);}catch{}throw held();}
       rmSync(tomb,{recursive:true,force:true});
-      console.error('EIDOLON INSTALL: removed a stale install lock older than 15 minutes; an earlier run was interrupted. Review its journal under '+join(root,'.eidolon/backups')+' for a half-finished install.');
+      console.error(visible('EIDOLON INSTALL: removed a stale install lock older than 15 minutes; an earlier run was interrupted. Review its journal under '+join(root,'.eidolon/backups')+' for a half-finished install.'));
     }
   }
   try {mkdirSync(lock);} catch {throw held();}
@@ -420,7 +427,7 @@ function applyItems(plan, {dryRun=true,replace=false,beforeCommit,afterRename,af
   const stageRoot=confinedPath(root,root,'.eidolon/stage');
   try {
     // Stage directories live outside .claude/skills so a crash can never leave a second SKILL.md for Claude Code to load.
-    if(existsSync(stageRoot))for(const name of readdirSync(stageRoot)){const dir=join(stageRoot,name);if(Date.now()-statSync(dir).mtimeMs>STALE_MS){rmSync(dir,{recursive:true,force:true});console.error('EIDOLON INSTALL: removed stale staging directory '+dir);}}
+    if(existsSync(stageRoot))for(const name of readdirSync(stageRoot)){const dir=join(stageRoot,name);if(Date.now()-statSync(dir).mtimeMs>STALE_MS){rmSync(dir,{recursive:true,force:true});console.error(visible('EIDOLON INSTALL: removed stale staging directory '+dir));}}
     assertFresh(plan);
     for(let i=0;i<items.length;i++) {
       const item=items[i],stage=confinedPath(root,root,'.eidolon/stage/'+id+'/'+i);
@@ -541,17 +548,17 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       throw Error('--yes needs --expect-plan so that exactly the previewed plan is applied. Run the preview first (without --yes), read it, then pass the digest it prints as --expect-plan.');
     }
     const result = install(options), notes = (result.notes ?? []).map(note => 'NOTE: ' + note).join('\n');
-    if (options.unwire && !result.paths.length) console.log('EIDOLON UNWIRE: nothing is wired in ' + resolve(options.project) + ' that --unwire removes; nothing was written.\n' + notes);
-    else if (!result.dryRun) console.log(json(result));
+    if (options.unwire && !result.paths.length) console.log(visible('EIDOLON UNWIRE: nothing is wired in ' + resolve(options.project) + ' that --unwire removes; nothing was written.\n' + notes));
+    else if (!result.dryRun) console.log(visible(json(result)));
     else {
-      console.log('EIDOLON ' + (options.unwire ? 'UNWIRE' : 'INSTALL') + ' PREVIEW (nothing written)\nplan: ' + result.planDigest + '\n' + (notes && '\n' + notes + '\n'));
+      console.log(visible('EIDOLON ' + (options.unwire ? 'UNWIRE' : 'INSTALL') + ' PREVIEW (nothing written)\nplan: ' + result.planDigest + '\n' + (notes && '\n' + notes + '\n')));
       for (const path of result.paths) {
-        console.log(path);
+        console.log(visible(path));
         const preview = result.previews.find(p => p.path === path);
-        if (preview?.files) for (const [kind, list] of Object.entries(preview.files)) { if (list.length) console.log('    | ' + kind + ' (' + list.length + '): ' + list.join(', ')); }
-        else if (preview) console.log((preview.diff ?? preview.text).trimEnd().split('\n').map(l => '    | ' + l).join('\n'));
+        if (preview?.files) for (const [kind, list] of Object.entries(preview.files)) { if (list.length) console.log(visible('    | ' + kind + ' (' + list.length + '): ' + list.join(', '))); }
+        else if (preview) console.log(visible((preview.diff ?? preview.text).trimEnd().split('\n').map(l => '    | ' + l).join('\n')));
       }
       console.log('\n' + applyLine(result.planDigest));
     }
-  } catch (e) { console.error('EIDOLON INSTALL: ' + e.message); process.exitCode = 1; }
+  } catch (e) { console.error(visible('EIDOLON INSTALL: ' + e.message)); process.exitCode = 1; }
 }
