@@ -66,6 +66,8 @@ test('F89 a laned worker\'s git checkout <name> is a switch even when a file has
   // git switches to a lone operand that names a revision whatever files exist, and a worker can make the file or the branch
   for (const c of ['git -C .eidolon/scratch checkout main', 'cd .eidolon/scratch && git checkout main', 'git checkout src/a.ts'])
     blocked(sh(root, c, WORKER), 'WRITE LANE GUARD', c);
+  // bash expands a brace group before git reads it, so a subcommand spelled with one is no known subcommand
+  for (const c of ['git {checkout,main}', 'git {switch,main}', 'git {merge,x}']) blocked(sh(root, c, WORKER), 'WRITE LANE GUARD', c);
   const r = sh(root, 'git checkout src/a.ts', WORKER);
   assert.match(r.stderr, /name it after --/, 'the block says how to restore a file');
   for (const c of ['git checkout -- src/a.ts', 'git checkout -b feature', 'git checkout --orphan fresh']) silent(sh(root, c, WORKER), c);
@@ -74,7 +76,8 @@ test('F89 a laned worker\'s git checkout <name> is a switch even when a file has
 test('F90 a laned worker\'s git bisect, sparse-checkout and submodule update rewrite the tree and are blocked; their read-only forms pass', t => {
   const {root} = project(t);
   for (const c of ['git bisect start HEAD HEAD~30', 'git bisect good', 'git bisect bad HEAD~2', 'git bisect reset', 'git bisect run npm test',
-    'git sparse-checkout set docs', 'git sparse-checkout init --cone', 'git sparse-checkout disable', 'git submodule update --init', 'git submodule --quiet update'])
+    'git sparse-checkout set docs', 'git sparse-checkout init --cone', 'git sparse-checkout disable', 'git submodule update --init', 'git submodule --quiet update',
+    'git submodule {update,--init}'])
     blocked(sh(root, c, WORKER), 'WRITE LANE GUARD', c);
   for (const c of ['git bisect log', 'git bisect view', 'git bisect visualize', 'git sparse-checkout list', 'git submodule status']) silent(sh(root, c, WORKER), c);
 });
@@ -128,15 +131,17 @@ test('F65 a worker\'s brace-spelled git sweep is read as bash expands it, so it 
   const {root, put} = project(t);
   put('.claude/active-persona.json', SEAT);
   for (const c of ['git {clean,-fdx}', '{git,clean,-fdx}', 'git {stash,-a}', '{,git} clean -fdx', 'git {c..c}lean -fdx', 'git {c,}lean -fdx .',
-    'git {clean,-f{d,x}}', "git {'clean',-fdx}", '{git,checkout,.}', 'bash -c "git {clean,-fdx}"', 'git {clean,-fdx};ls'])
+    'git {clean,-f{d,x}}', "git {'clean',-fdx}", '{git,checkout,.}', 'bash -c "git {clean,-fdx}"', 'git {clean,-fdx};ls',
+    // a quoted or escaped space keeps the group one word, as bash reads it
+    'git {clean,-fdx,-e,"a b"}', '{git,clean,-fdx,-e,"a b"}', 'git {clean,-fdx,-e,a\\ b}', "git {clean,-fdx,-e,'a b'}", 'git {stash,push,-m,"x y"}'])
     blocked(sh(root, c, FREE), 'PERSONA CONDUCT GUARD', c);
   // braces that expand to nothing a sweep needs add no block: a revision, a loop, a regex count, a folder list
   for (const c of ['git stash show stash@{0}', 'git reset HEAD@{1}', 'git checkout @{-1}', 'mkdir -p src/{a,b}', 'echo {a,b}', 'for i in {1..3}; do npm test; done',
     'git grep -nE "[0-9]{2,4}"', 'git log --format=%h{a,b}', 'for i in {1..5000}; do :; done', 'echo ${HOME}'])
     silent(conduct(root, {tool_name: 'Bash', tool_input: {command: c}, ...FREE}), c);
-  // a word that expands past what the check reads fails closed, and the expansion is bounded: a 1024-word product, a group of
-  // 200000 commas and a group nested 300 deep are each refused at once
-  for (const c of ['echo ' + '{a,b}'.repeat(10), 'git {' + ','.repeat(200000) + '}', 'git ' + '{a,'.repeat(300) + '}'.repeat(300)])
+  // what the check cannot finish reading fails closed, and the expansion is bounded: a 1024-word product, a group of 200000
+  // commas, a group nested 300 deep, and 300 groups that add 300 words are each refused at once
+  for (const c of ['echo ' + '{a,b}'.repeat(10), 'git {' + ','.repeat(200000) + '}', 'git ' + '{a,'.repeat(300) + '}'.repeat(300), 'git status' + ' src/{a,b}.ts'.repeat(300)])
     blocked(conduct(root, {tool_name: 'Bash', tool_input: {command: c}, ...FREE}), 'PERSONA CONDUCT GUARD', 'a brace word of ' + c.length + ' characters');
 });
 

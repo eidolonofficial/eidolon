@@ -58,6 +58,9 @@ Every case below is a worker's tool call that the guard the finding names let th
   restores a file names it after `--` (`git checkout -- src/a.ts`), and the block message says so.
 - F90: `bisect` blocks except `log`, `view`, `visualize`, `terms` and `help`; `sparse-checkout` blocks except `list`
   and `check-rules`; `submodule update` blocks.
+- F18, F89, F90, spelled with braces: bash expands a brace group before git reads it, so `git {checkout,main}`,
+  `git {switch,main}` and `git {merge,x}` are the commands above. A subcommand word that holds `{`, and a submodule
+  verb that holds one, block as unknown.
 - F53: `scratch(path, root)` decides on the canonical path alone, against the canonical `/tmp`, the canonical OS temp
   directory and the temp scratch root. A path outside the root that resolves into the project is not scratch, so it
   blocks as a write outside the project root, even inside the lane: other guards read such a path as outside the
@@ -71,8 +74,12 @@ Every case below is a worker's tool call that the guard the finding names let th
 `hooks/persona-conduct-guard.mjs`:
 
 - F65: a bash command that holds a brace group is judged a second time as bash expands it (comma lists and the
-  sequences `{a..e}`, `{1..9}`), with its quotes dropped so that `bash -c "git {clean,-fdx}"` is read too. The reading
-  only adds blocks. A word that expands past 256 words or a megabyte of work fails closed.
+  sequences `{a..e}`, `{1..9}`), with its quotes dropped so that `bash -c "git {clean,-fdx}"` is read too. Words are
+  split where bash splits them, at whitespace outside quotes and not after a backslash, so `git {clean,-fdx,-e,"a b"}`
+  and `git {clean,-fdx,-e,a\ b}` keep the group whole (a quote left open falls back to splitting at every space). The
+  reading only adds blocks. It fails closed when a word expands past 256 words or a megabyte of work, or when the
+  command gains more than 256 words in all: each added word is a path the parser looks up on disk, and before this
+  bound 2000 groups (`git status src/{a,b}.ts ...`) took 11 seconds against 29 milliseconds unexpanded.
 - F77: a worker's Write or Edit blocks when its canonical target (`rawTarget`) is the canonical seat path, both folded
   by one shared `fold`: lowercase on Windows and macOS, and on Windows without a trailing dot or space. The raw regex
   stays as an extra check. The shell route uses the same `fold`, so it now folds case on macOS too.
@@ -83,6 +90,10 @@ recommendation put elsewhere):
 - `hooks/commit-quality-guard.mjs` (F45): the controller's discard ask matches only `--hard`, `--merge` and `--keep`
   whole, and the whole-tree check leaves out `reset <rev>`. (F65): a git subcommand word that is not a plain name,
   such as `{clean,-fdx}`, could ask as an unknown global option does.
+- The lane reads git only where the parser finds it, so `{git,checkout,main}` (git itself inside the group) is not seen
+  as git, and `git reset {--hard,HEAD~5}` is not read as a hard reset. The worker seat net blocks the second for
+  every worker; the first switches the tree. Catching it in the lane takes the brace reading in the shell parser
+  (`hooks/shell-operation.mjs`).
 - `hooks/README.md`: the lane row and the "Write lanes" block do not yet name bisect, sparse-checkout, submodule
   update, the abbreviated reset modes, the lone-operand checkout rule, the canonical scratch decision or the temp
   scratch root's fallback.
@@ -105,6 +116,9 @@ recommendation put elsewhere):
   - F77 "a worker's Write or Edit of the seat under another spelling of its path is blocked"
 - `node --test hooks/scan-fix-lanes-persona.test.mjs` before the fix: tests 8, pass 0, fail 8 (F45 failed on the
   label: the seat net blocked, the lane did not). After: tests 8, pass 8, fail 0, skipped 0.
+- A review of the first commit (a0ed4ad) found three more spellings: a quoted or escaped space inside the group
+  (F65), a brace-spelled subcommand (F18, F89) and a brace-spelled submodule verb (F90). Their cases went into the
+  same tests, which failed against a0ed4ad's hooks (tests 8, pass 5, fail 3) and pass after the second commit.
 - Full suite on Windows (`node --test "hooks/*.test.mjs" "scripts/*.test.mjs"`): tests 529, pass 529, fail 0, cancelled 0,
   skipped 0. Before the fix, on the same base: tests 521, pass 521, fail 0, skipped 0.
 - Gates: `node scripts/selfcheck.mjs`, `node scripts/eidolon-audit.mjs`, `node scripts/hooks-readme-check.mjs`,

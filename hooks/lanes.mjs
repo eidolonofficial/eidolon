@@ -73,10 +73,12 @@ const TREE_REWRITE = /^(?:switch|merge|pull|rebase|am|cherry-pick|revert|read-tr
 const READ_ONLY = {bisect: /^(?:log|view|visualize|terms|help)$/, 'sparse-checkout': /^(?:list|check-rules)$/};
 function rewritesTree(op) {
   const {subcommand, args} = op, verb = args.find(a => !a.startsWith('-')) ?? '';
+  // bash expands a brace group before git reads the word (git {checkout,main} is git checkout main), so such a word is unknown.
+  if (subcommand.includes('{')) return true;
   if (subcommand === 'stash') return !/^(?:list|show)$/.test(args[0] ?? '');
   if (TREE_REWRITE.test(subcommand)) return true;
   if (Object.hasOwn(READ_ONLY, subcommand)) return !READ_ONLY[subcommand].test(verb);
-  if (subcommand === 'submodule') return verb === 'update';
+  if (subcommand === 'submodule') return verb === 'update' || verb.includes('{');
   // git takes an unambiguous prefix of a long option, so --ha is --hard (--m alone is ambiguous with --mixed and fails).
   if (subcommand === 'reset') return op.flags.some(f => /^--(?:h|ha|har|hard|me|mer|merg|merge|k|ke|kee|keep)$/.test(f));
   if (subcommand !== 'checkout') return false;
