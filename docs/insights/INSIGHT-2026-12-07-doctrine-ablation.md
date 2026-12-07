@@ -160,3 +160,58 @@ No session has run. Entry 1 stands except for these two points.
    line loads that copy in spite of `--setting-sources project`, the first Eidolon setup run ends NOT RUN, and the
    series waits until the owner has moved the copy aside. The persona part seats its agents from files in the
    project and reads no skill, so it does not depend on this.
+
+## Entry 3, 2026-12-07: how the sessions are started, fixed before run 1
+
+No session has been paid for. The command line was signed in on 2026-12-07, and the points below were then seen
+with commands that call no model: `claude --version`, `claude auth status`, and the local `/context` command under
+`-p` with the flags of a measured session (0 turns, cost 0). Entries 1 and 2 stand except where a line below says so.
+
+1. The project of a run must not sit under the home folder. The command makes each project under the temp folder of
+   the system. On Windows that folder is under the home folder, and Claude Code reads `CLAUDE.md` and
+   `.claude/CLAUDE.md` in every folder above a project. Seen on 2.1.206: the user's own `.claude/CLAUDE.md` was listed
+   as a memory file of the project (861 tokens), in spite of `--setting-sources project`. Every session of every arm
+   would have carried the working rules of the person who runs the series, and those rules say much of what the two
+   blocks say. For this series the temp folder is a folder on another drive, with a name that says nothing and no
+   `CLAUDE.md` or `.claude` folder above it; `/context` then lists no memory file. The command itself still has this
+   defect on Windows. Its fix is a separate change after the series.
+2. The sessions start from the variables a new terminal has. The series is started from inside a Claude Code session,
+   whose shell carries about 65 variables that a terminal does not: the effort of that session, its plugin folders,
+   its session and account ids. A launcher outside the repository passes on only the variables that are set for the
+   user or for the machine, less every one whose name says it holds a key or a token, and adds three:
+   `DISABLE_AUTOUPDATER=1`, so that the command line stays at one version for the whole series;
+   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, without which each session is told to keep a memory folder under the user's
+   Claude folder (a setup session has the Write tool with no path rule, and one note written there would end its run
+   FAILED as a write outside the project); and `ENABLE_CLAUDEAI_MCP_SERVERS=false`, for the reason in point 4. With
+   the second the init line names no memory folder (seen on both versions).
+3. What a session loads under the flags of the command, seen: no skill, agent or plugin of the user and no MCP
+   server; the agent file of the project is listed, and with `--agent` its tool list is the session's (Read, Grep,
+   Glob, Bash, Skill). The init line says `permissionMode` default although `--permission-mode manual` is passed. So
+   the copy of the skill in the user's own Claude folder, which entry 2 names, is not offered to a session. Which
+   copy a setup session reads is still decided by its stream.
+4. The platform. The machine holds two versions of the command line. The one on PATH is 2.1.206, installed in July
+   and not updating; it runs an agent whose file says `model: opus` on claude-opus-4-8. The desktop app carries
+   2.1.335, which runs the same file on claude-opus-5-5 and is signed in when it is started alone. That version also
+   lists the connectors of the user's claude.ai account as MCP servers (21 of them); with
+   `ENABLE_CLAUDEAI_MCP_SERVERS=false` it lists none.
+   The owner chose the second on 2026-12-07, in these words: "Run it on opus 5.5". For this series the folder of
+   that copy is put first on PATH, so that the command finds it as `claude`; a command of the series is refused when
+   the copy is gone or reports another version. The flags that the header of `scripts/live-e2e.mjs` lists were read
+   against 2.1.206. On 2.1.335 they were accepted by a run of `/context` with an agent file and a report schema, and
+   the init line then lists a `StructuredOutput` tool beside the five of the agent file, which 2.1.206 does not.
+   No more than that was seen before run 1. The command line on PATH was not updated.
+5. The order: A, then the probe for `/init`, then B, A, B, A, B, then the rest of the setup part, then arm C. The
+   repeats of the two persona arms alternate, so that a drift over the hours of a series does not fall on one arm.
+   Arm C runs three repeats, fewer if one more could pass its cap of 15 agent runs. The first two commands run one
+   at a time, and what they show goes into entry 4 before the third starts: whether a report carries the run mark,
+   the shape of the report, what a session was denied, and which of `/init` and the plain request ran. From the
+   third command on, a script starts the commands one after another and stops at the first that does not end
+   MEASURED.
+6. After each command the folder it kept is moved out of the temp folder, and the scratch folder that the command
+   line keeps there is emptied before the next command, so that no session can read the streams or the result of
+   an earlier repeat by walking up from its project.
+7. What the command line reports as the cost of a session is its estimate at the prices of the API. The series runs
+   on a subscription, so the figure is recorded as that estimate. The budget of a session stays at 5.
+
+Not seen yet, and settled by run 1 as entry 1 says: that a report carries the run mark, that the result line carries
+the report, and what a session is denied.
