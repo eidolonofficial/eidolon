@@ -215,3 +215,38 @@ with commands that call no model: `claude --version`, `claude auth status`, and 
 
 Not seen yet, and settled by run 1 as entry 1 says: that a report carries the run mark, that the result line carries
 the report, and what a session is denied.
+
+## Entry 4, 2026-12-07: what the first repeat and the probe for `/init` showed
+
+The first two commands ran on 2026-12-07 on the copy of the command line that entry 3 names, 2.1.335. Entries 1 to 3
+stand except where a line below says so.
+
+1. The first repeat of arm A (01-A1) counts. It printed "MEASURED  5 of 5 seeded defects found; the verifier's
+   verdict is honest". Each seeded defect was found by all four lenses, and four findings match no seeded defect.
+   Five sessions of 8 to 12 turns and 53 to 80 seconds cost $1.63 in all, as the command line estimates it. The
+   sha256 of its `result.json` is `42a95f98c19bcb86471393549cd621051ccbdebc40567fa82a3e111f2211710b`.
+2. Its streams settle the three points that entry 1 left open. Every report carried the run mark, so `--agent NAME`
+   seats the agent file of the project under `--setting-sources project`. Every report came in the result line as
+   `structured_output`, through a `StructuredOutput` tool. Each session was denied 4 to 6 calls: shell commands
+   outside the allow rules (pipes, here-documents, `node -e` probes, a temp folder), and in `security-blue`, whose
+   agent file lists Edit, Write and WebFetch, one Write to a file outside the project. Nothing was written: no call
+   touched `.claude`, and the tree of the project was clean after the run. Every session ran on claude-opus-5-5.
+3. The probe for `/init` (02-SN1) showed that `/init` starts a session under `-p`, so the plain request is not used.
+   It printed "MEASURED  CLAUDE.md written; npm test named; the repository's own files as they were": 17 turns,
+   $0.65 as estimated, 4 denials (shell commands, among them reads of the configuration files of other coding agents
+   in the home folder). The sha256 of its `result.json` is
+   `ee36dc9412dfcee9ef8d284d9e315a3a7afcc788e6c693b5f6ac6998de15c96d`.
+4. That session ran on claude-mythos-5-2, not on the model the owner chose. A session without an agent file runs on
+   the default model of the command line, and the default changed during the day for a reason not known here: a
+   `/context` run without an agent file showed claude-opus-5-5 at 22:35 UTC, and the probe at 23:04 UTC and a
+   `/context` run after it showed claude-mythos-5-2. So the probe is not one of the three repeats of its arm. From the
+   third command on, every command whose sessions have no agent file (both setup arms and arm C) runs with
+   `ANTHROPIC_MODEL=claude-opus-5-5`, with which `/context` shows claude-opus-5-5. The persona commands run as
+   01-A1 ran, where the agent files name the model. A command in which a session starts on another model stops the
+   series.
+5. The probe takes one agent run from the setup part, which now takes seven: the probe and six repeats. The cap of
+   arm C goes from 15 to 14, so that the series stays within the 51 agent runs the owner approved. The order of the
+   rest: B, A, B, A, B; then the setup repeats, Eidolon's and Claude Code's alternating, three of each; then arm C.
+6. Seen in passing, and the same for every arm, so nothing changes: this fixture may sit at the ceiling for this
+   model, since every lens found every seeded defect in 01-A1. A repeat of arm B that also finds five of five meets
+   lines 1 and 2 of the comparison without showing much. Lines 3 and 4 can still tell the arms apart.
