@@ -92,9 +92,9 @@ What the unwire does:
 ## 3. Check
 
 Run the lines of step 1 again: no pack file is named and the manifest lists nothing. Then open a new Claude Code
-session in the project and have it run one shell command. The unwire ends with "Next: restart Claude Code in that
-project". A hook edit in a settings file reaches a running session, so an open session usually picks the change up;
-restart it if a call is still blocked. A new session is the clean test.
+session in the project and have it run one shell command. The npx route ends with "Next: restart Claude Code in that
+project"; the installer's own unwire prints no such line. A hook edit in a settings file reaches a running session, so
+an open session usually picks the change up; restart it if a call is still blocked. A new session is the clean test.
 
 ## 4. Put back the rules you want
 
