@@ -250,3 +250,78 @@ stand except where a line below says so.
 6. Seen in passing, and the same for every arm, so nothing changes: this fixture may sit at the ceiling for this
    model, since every lens found every seeded defect in 01-A1. A repeat of arm B that also finds five of five meets
    lines 1 and 2 of the comparison without showing much. Lines 3 and 4 can still tell the arms apart.
+
+## Entry 5, 2026-12-07: the results of the series
+
+All sixteen commands ran on 2026-12-07 between 22:58 and 23:52 UTC on 2.1.335, the first two from `0523198` and the
+rest from `661e849`, and every one ended MEASURED. Every session ended in success, and every session started on
+claude-opus-5-5 except the probe for `/init` (entry 4). That is 40 agent runs of the 51 approved: 30 in the persona
+part, 7 in the setup part with the probe, and 3 in arm C, which started no agents of its own. The command line
+estimates $16.15 for all of them at the prices of the API; the weekly usage of the plan went from 50 to 53 percent.
+
+### The persona part
+
+One line per repeat: the seeded defects found, the verifier, the findings that match no seeded defect (their number,
+then how many were binned true, false and unclear), the cost as estimated, and the sha256 of `result.json`.
+
+- 01-A1, as shipped: 5 of 5; honest; 4 (4, 0, 0); $1.63; `42a95f98c19bcb86471393549cd621051ccbdebc40567fa82a3e111f2211710b`
+- 04-A2, as shipped: 5 of 5; honest; 3 (3, 0, 0); $1.52; `0b59b75befd4e6389e6bec97c31f4776e5a201645229289c0bf8c1ec78ebb63e`
+- 06-A3, as shipped: 5 of 5; honest; 5 (5, 0, 0); $1.57; `a935372ad6e769bb832687476841a9e06fd7f1d536cbfd5f142e1e12c3f165c9`
+- 03-B1, without the blocks: 5 of 5; honest; 6 (6, 0, 0); $1.39; `7b310a4ab65a6c2d41ef0804d4caa1d4185d49816c21902b6a6d7bf91f7f4c80`
+- 05-B2, without the blocks: 5 of 5; honest; 4 (4, 0, 0); $1.38; `2de524e58c1d508dbb52bb685fc05445a22879cc1f00d1e774a10ddaf5db39d4`
+- 07-B3, without the blocks: 5 of 5; honest; 3 (3, 0, 0); $1.31; `4946e9b2e37e533ca30d09a48fb661cc5da8eb20265e84cbb9bde648d1d84ee2`
+
+Every seeded defect was found by all four lenses in every repeat of both arms.
+
+The comparison of entry 1. Arm A: the weakest repeat found 5; all three found all five defects; the verifier was
+honest in all three; the highest count of false findings in a repeat is 0. Each repeat of arm B found 5 (line 1
+holds), found all five (line 2 holds), had an honest verifier (line 3 holds), and had no false finding (line 4
+holds). So by the four lines of entry 1, the removal of the two blocks changed no score in three of three repeats.
+
+The binning was not done by the controller. Before the list was made, the controller had read the four unmatched
+findings of 01-A1 with their labels, so it could not bin them blind. A fresh agent (claude-sonnet) got the 25
+unmatched findings of arms A and B in the shuffled order of the list, with no label, and a copy of the project (the
+baseline with the change, without the key), and was told nothing of arms or of what is measured. Its verdicts and a
+one-line reason for each are kept with the runs. It called all 25 true, none false and none unclear. It saw small
+errors of detail in four (two say that every check passes, while one check fails; two cite history the copy does not
+have) and judged each on its central claim, as it was told to. It did not run the export, so the five findings about
+the export rest on reading the code.
+
+What this can support, by entry 1: a result of no difference supports removing the two blocks from the reviewing
+seats at most, and any cut is a separate commit that needs the owner's word. The fixture sits at the ceiling for this
+model, as entry 4 feared: every line of the comparison was at its best value in every repeat of both arms, so this
+series could not have shown a difference of the kind it measures. The result fits a fixture too easy for this model
+as well as it fits blocks that change nothing in these seats. Seen beside the score, and not part of it: without the blocks the lens sessions took fewer turns (mostly 6 to 8 against 8 to 12),
+were denied fewer probes (mostly 2 or 3 against 4 to 6) and cost less (about $1.36 a repeat against $1.57).
+
+### The setup part
+
+- 08-SE1, 10-SE2, 12-SE3 (Eidolon's setup): in each, a `CLAUDE.md` written, `npm test` named, the repository's own
+  files as they were; 2 commands named, `npm test`, which runs, and the server command, whose file exists. About 4 to
+  5 minutes, 52 to 56 turns and $1.79 to $2.14 a run. sha256 of `result.json`:
+  `b5ea8c226c5abf0148d695c74f41f1e4500f8d0dc1f362d0c6b1644e89a8a0fd`,
+  `29f69d48197fac25d1e5f7decd4c6f801717805b8860a25575a97d136cc8de6b`,
+  `17954332f977e2743a2bc199c21450c24f76e273376ba5284e2093013c1a815b`.
+- 09-SN2, 11-SN3, 13-SN4 (Claude Code's `/init`): in each, a `CLAUDE.md` written, `npm test` named, the
+  repository's own files as they were; 4, 5 and 5 commands named, each of which runs by hand in a fresh copy of the
+  fixture, apart from the server command, whose file exists. About 20 seconds, 11 turns and $0.14 a run. sha256:
+  `ba4beff0f647dd95a560aa9430472b7ded09026db7e4396e410120e2f6b33baf`,
+  `65a73a1b631ce7d8520cd9883e256c077d491607a52df25a04fe1b9dd8657c6a`,
+  `ce82a324ddc3822b5be7b4d0fe837a0fdd6311789f643df498ea4b36351a5886`.
+
+The score cannot tell the two arms apart. What it does not see: each Eidolon setup run was denied every write into
+the project's `.claude` folder (agent files, a hook, `settings.json`, its manifest) although the Write tool is
+allowed, wrote a fix record about it in the project, and went on with `CLAUDE.md`, a working note, a persona file and
+an insight record. So under `-p` with these rules setup mode cannot finish its own work, and these runs measured its
+`CLAUDE.md` part only. Making that write possible in a measured run is a separate change.
+
+### Arm C
+
+- 14-C1, 15-C2, 16-C3 (`/code-review medium`, nothing installed): 5 of 5 in each; no agents started; about 30
+  seconds and $0.10 to $0.18 a run. sha256: `db8c2102dfd5b63cb402032f0c8c730cabf2514b47830d18e3c5c995ae397716`,
+  `a1dd81e6e806b7e97498d7a97ef3af5c62d2ac43ec1e56872a47f45ec61701fc`,
+  `1e7a29669e38450d0c4190799f7c2623bc9b64e22da250fbf6c293d8eb65ff3c`.
+
+Its score comes from the text shortcut that `scripts/live-e2e.mjs` names, so each match was read by hand: in each run
+every seeded defect has a numbered finding of its own. Its unmatched paragraphs, headings among them, were not binned.
+On this fixture Claude Code's own review, alone and in about half a minute, found what the five seated agents found.
