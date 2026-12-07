@@ -298,8 +298,9 @@ test('CLI: an unknown option is named, a flag combination that cannot be meant i
   assert.equal(unknown.stderr.trim(), 'EIDOLON INSTALL: Unknown option: --foo');
   for (const [args, re] of [
     [['--project', root, '--dry-run', '--yes'], /--dry-run.*--yes/], [['--project', root, '--dry-run', '--yes', '--expect-plan', '0'.repeat(64)], /--dry-run.*--yes/],
-    [['--project', root, '--guards'], /^EIDOLON INSTALL: --guards was removed in 0\.3\b.*references\/hook-generation\.md.*Nothing was written\./],
-    [['--guards'], /--guards was removed in 0\.3/], [['--home', home, '--guards', '--yes'], /--guards was removed in 0\.3/],
+    // Acceptance criterion 2 of the 0.3 spec: each of the two flags names itself, prints the pinned 0.2.0 command and the migration note.
+    [['--project', root, '--guards'], /^EIDOLON INSTALL: --guards was removed in 0\.3\b.*references\/hook-generation\.md.*Nothing was written\.\n[\s\S]*npx -y eidolon-hearth@0\.2\.0 \. --unwire[\s\S]*EIDOLON_UPDATE_CHECK[\s\S]*docs\/migrating-from-the-guard-pack\.md/],
+    [['--guards'], /--guards was removed in 0\.3/], [['--home', home, '--guards', '--yes'], /--guards was removed in 0\.3[\s\S]*npx -y eidolon-hearth@0\.2\.0 \. --unwire/],
     [['--project', root, '--unwire'], /^EIDOLON INSTALL: --unwire was removed in 0\.3\b[\s\S]*npx -y eidolon-hearth@0\.2\.0 \. --unwire[\s\S]*EIDOLON_UPDATE_CHECK[\s\S]*docs\/migrating-from-the-guard-pack\.md/],
     [['--project', root, '--unwire', '--yes', '--expect-plan', '0'.repeat(64)], /--unwire was removed in 0\.3/], [['--unwire'], /--unwire was removed in 0\.3/],
     [['--project', root, '--work-type', 'standard'], /^EIDOLON INSTALL: --work-type was removed in 0\.3\b/], [['--project', root, '--work-type'], /--work-type was removed in 0\.3/],
@@ -308,7 +309,7 @@ test('CLI: an unknown option is named, a flag combination that cannot be meant i
   }
   // The same refusals through the function a wrapper calls: a caller that asks to unwire never gets an install in its place.
   assert.throws(() => planInstall({ project: root, unwire: true }), /--unwire was removed in 0\.3/);
-  assert.throws(() => planInstall({ project: root, wireHooks: true }), /--guards was removed in 0\.3/);
+  assert.throws(() => planInstall({ project: root, wireHooks: true }), /--guards was removed in 0\.3[\s\S]*npx -y eidolon-hearth@0\.2\.0 \. --unwire[\s\S]*docs\/migrating-from-the-guard-pack\.md/);
   assert.throws(() => planInstall({ home, unwire: true }), /--unwire was removed in 0\.3/);
   assert.throws(() => planInstall({ project: root, workType: 'standard' }), /--work-type was removed in 0\.3/);
   assert.doesNotThrow(() => planInstall({ project: root, sources: eidolon(t), wireHooks: false, unwire: false }), 'the values an older wrapper passes by default');
@@ -407,10 +408,14 @@ test('0.3 a project that the 0.2.0 unwire has cleaned installs, and so does one 
   put(root, SETTINGS, entry('orient-gate.mjs'));
   assert.throws(() => planInstall({ project: root, sources: [{ name: 'eidolon', source: src }] }), /Not guard pack files, so the unwire leaves their entries: orient-gate\.mjs/);
 });
-test('0.3 the check is for a project install of Eidolon: a user-level install and an install of another skill alone are not refused', t => {
+test('0.3 the check is for every install of Eidolon, with --home too: only an install of another skill alone is not refused', t => {
   const root = tmp(t); wire(root, 'v0.2.0-guards');
-  assert.doesNotThrow(() => planInstall({ home: root, sources: eidolon(t) }), 'a user-level install replaces no project copy');
+  // --home PATH replaces PATH/.claude/skills/eidolon exactly as --project does, so it is no way around the refusal.
+  assert.throws(() => planInstall({ home: root, sources: eidolon(t) }), /^Error: This folder is still wired to Eidolon hook files[\s\S]*refuses the folder because it is your home folder/);
+  assert.throws(() => planInstall({ home: root, sources: eidolon(t), replace: true }), /still wired to Eidolon hook files/);
+  assert.doesNotThrow(() => planInstall({ home: tmp(t), sources: eidolon(t) }), 'a home folder whose settings run no retired hook installs');
   assert.doesNotThrow(() => planInstall({ project: root, sources: [{ name: 'sample', source: skillSrc(t) }] }), 'no Eidolon skill is replaced');
+  assert.doesNotThrow(() => planInstall({ home: root, sources: [{ name: 'sample', source: skillSrc(t) }] }), 'no Eidolon skill is replaced under --home either');
   // The call that Hearth makes: Eidolon with a second skill, a vendor lock, and wireHooks false.
   const one = skillSrc(t, 'eidolon'), two = skillSrc(t), lock = join(tmp(t), 'lock.json');
   writeFileSync(lock, J({ sources: { eidolon: 'abc1234', sample: 'def5678' }, files: { 'eidolon/SKILL.md': sha(readFileSync(join(one, 'SKILL.md'))), 'sample/SKILL.md': sha(readFileSync(join(two, 'SKILL.md'))) } }));
@@ -427,6 +432,12 @@ test('0.3 CLI: a wired project is refused with exit 1 at the preview, with --yes
     assert.match(out.stderr, /^EIDOLON INSTALL: This project is still wired to Eidolon hook files/, label);
     assert.ok(out.stderr.includes("$env:EIDOLON_UPDATE_CHECK = '0'; npx -y eidolon-hearth@0.2.0 . --unwire"), label);
     assert.doesNotMatch(out.stderr, /[0-9a-f]{64}/, label + ': no digest is printed');
+  }
+  // The same folder through --home: refused in the same way, and the text does not call it a project.
+  for (const extra of [[], ['--replace'], ['--replace', '--yes', '--expect-plan', '0'.repeat(64)]]) {
+    const out = run('--home', root, ...extra), label = '--home ' + extra.join(' ');
+    assert.equal(out.status, 1, label); assert.equal(out.stdout, '', label);
+    assert.match(out.stderr, /^EIDOLON INSTALL: This folder is still wired to Eidolon hook files/, label);
   }
   assert.equal(fingerprint(root), was);
 });

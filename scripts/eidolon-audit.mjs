@@ -17,12 +17,15 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validatePersona } from "./persona-lint.mjs";
 
-// Repo-relative paths a doc names (references/, hooks/, scripts/ with a real extension).
+// Repo-relative paths a doc names (references/, hooks/, scripts/, workflows/ and agents/ with a real extension).
 // The negative lookbehind keeps it to repo-relative paths: a references/ that is a
 // suffix of a longer external path (e.g. ~/.claude/skills/.../references/x.md) is not
-// a repo reference and is skipped.
+// a repo reference and is skipped. An agents/ path counts only when the file name starts with a
+// lowercase letter: agents/NAME.md is a placeholder, and a project's own .claude/agents/ is not this folder.
+// docs/ and the json and yaml files are left out on purpose: the documents name dated examples there
+// (docs/spec/DATE-SLUG.md, hooks/hooks.json of a plugin) that are not files of this repository.
 export function extractRefs(text) {
-  const re = /(?<![A-Za-z0-9_.\/-])(references|hooks|scripts)\/[A-Za-z0-9_.\/-]+\.(md|mjs|cjs|sh|js)\b/g;
+  const re = /(?<![A-Za-z0-9_.\/-])(?:(?:references|hooks|scripts|workflows)\/|agents\/(?=[a-z]))[A-Za-z0-9_.\/-]+\.(?:md|mjs|cjs|sh|js)\b/g;
   return [...new Set(String(text).match(re) || [])];
 }
 

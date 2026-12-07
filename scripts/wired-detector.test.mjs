@@ -174,6 +174,25 @@ test('the refusal says what was found, why it matters and the commands that take
   assert.ok(text.includes('docs/migrating-from-the-guard-pack.md'));
   assert.ok(!text.includes('settings.local.json'), 'the by-hand line appears only when the local file holds an entry');
   assert.ok(!/[^\x20-\x7e\n]/.test(text), 'plain ASCII, no control character');
+  // How the unwire is applied, and the way out when it cannot help: an entry it does not know, or a home folder.
+  assert.match(text, /^Each shows its plan before it writes: the node line prints the line to run next \(--yes --expect-plan DIGEST\), and the npx lines ask you to type yes\.$/m);
+  assert.match(text, /^If the unwire finds nothing to change, or refuses the folder because it is your home folder, remove the entries listed above by hand\.$/m);
+  assert.ok(text.indexOf('remove the entries listed above by hand') < text.indexOf('Then run this install again'), 'the way out comes before the retry');
+  assert.match(text, /^This project is still wired to Eidolon hook files/);
+  const home = wiredRefusal(wiredState(root, SHIPPED), { home: true });
+  assert.match(home, /^This folder is still wired to Eidolon hook files/);
+  assert.equal(home.split('\n').slice(1).join('\n'), text.split('\n').slice(1).join('\n'), 'only the first line differs under --home');
+});
+
+// The refusal and the migration note give the same commands. Nothing else reads the note, so without this a change to
+// one of them (the pinned version, a flag) would leave the other telling people something that no longer works.
+test('the migration note holds every command line the refusal prints', t => {
+  const note = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'migrating-from-the-guard-pack.md'), 'utf8');
+  const root = project(t, { [SETTINGS]: fixture('v0.2.0-guards-settings.json'), [MANIFEST]: fixture('v0.2.0-guards-manifest.json') });
+  const commands = wiredRefusal(wiredState(root, SHIPPED)).split('\n').flatMap(line => /^  [^:]+:\s+(\S.* --unwire)$/.exec(line)?.[1] ?? []);
+  assert.equal(commands.length, 3, 'the node line, the PowerShell line and the bash line');
+  for (const command of commands) assert.ok(note.includes(command), 'the note lacks: ' + command);
+  assert.ok(commands.every(c => /install\.mjs --project \. --unwire$|eidolon-hearth@0\.2\.0 \. --unwire$/.test(c)), 'each is the 0.2.0 unwire');
 });
 
 test('names taken from the project are cut short and cannot send a control sequence to the terminal', t => {

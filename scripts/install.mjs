@@ -167,33 +167,39 @@ const UNWIRE_STEPS = [
 ];
 const MIGRATION_NOTE = 'docs/migrating-from-the-guard-pack.md of the Eidolon folder and at https://github.com/eidolonofficial/eidolon/blob/main/docs/migrating-from-the-guard-pack.md';
 // What a person reads when an install is refused: what was found, why it matters, and the commands that take the wiring out.
-// The names come from the project's settings, so each is cut short and passed through visible().
-export function wiredRefusal(state) {
+// The names come from the project's settings, so each is cut short and passed through visible(). home: the folder was
+// given to --home, so the text does not call it a project.
+export function wiredRefusal(state, { home = false } = {}) {
   const show = s => visible(String(s).slice(0, 80));
   const local = state.handlers.some(h => h.file === '.claude/settings.local.json');
   const other = [...new Set(state.handlers.filter(h => !h.retired).map(h => show(h.hook)))];
   const found = state.handlers.map(h => '  ' + h.file + ': ' + show(h.event) + ' [' + (h.matcher ? show(h.matcher) : 'every call') + '] runs ' + show(h.hook));
   return [
-    'This project is still wired to Eidolon hook files that this version does not ship, so nothing was installed.',
+    (home ? 'This folder' : 'This project') + ' is still wired to Eidolon hook files that this version does not ship, so nothing was installed.',
     ...found.slice(0, 12), ...(found.length > 12 ? ['  and ' + (found.length - 12) + ' more'] : []),
     ...state.unreadable.map(file => '  ' + file + ' is not valid JSON and names the Eidolon hooks folder'),
     ...(state.manifest ? ['  ' + MANIFEST + ' still lists the guard pack wiring'] : []),
     'Replacing the skill removes those files. A hook entry written with "onFailure": "block" then blocks every shell, write and agent call it matches. Take the wiring out before you install.',
     ...UNWIRE_STEPS,
+    'Each shows its plan before it writes: the node line prints the line to run next (--yes --expect-plan DIGEST), and the npx lines ask you to type yes.',
     ...(local ? ['The 0.2.0 unwire edits .claude/settings.json only. Remove the entries in .claude/settings.local.json by hand.'] : []),
     ...(other.length ? ['Not guard pack files, so the unwire leaves their entries: ' + other.join(', ') + '. Remove those entries by hand.'] : []),
     ...(state.unreadable.length ? ['Repair the file that is not valid JSON, or remove its Eidolon entries by hand.'] : []),
+    // Without this line an entry spelled in a way the 0.2.0 unwire does not know gives a loop: refused, unwired, refused again.
+    'If the unwire finds nothing to change, or refuses the folder because it is your home folder, remove the entries listed above by hand.',
     'Then run this install again. Every step, and the recovery for a project that is already blocked, is in ' + MIGRATION_NOTE,
   ].join('\n');
 }
-export function assertNotWired(root, shipped = null) {
+export function assertNotWired(root, shipped = null, where = {}) {
   const state = wiredState(root, shipped);
-  if (state.wired) throw Error(wiredRefusal(state));
+  if (state.wired) throw Error(wiredRefusal(state, where));
 }
 // --guards, --unwire and --work-type left with the guard pack in 0.3. Each is refused by name, on the command line and
 // through planInstall, and nothing is written: a caller that asks to unwire must never get an install in its place.
+// --guards prints the unwire steps too: whoever still types it is most likely repeating a 0.2 command on a project that is wired.
 const RETIRED_FLAGS = {
-  '--guards': '--guards was removed in 0.3: Eidolon no longer ships the guard pack, so there is nothing to wire. For rules of your own see references/hook-generation.md (a permission rule, a hookify rule or a copy of hooks/starter-guard.mjs). Nothing was written.',
+  '--guards': ['--guards was removed in 0.3: Eidolon no longer ships the guard pack, so there is nothing to wire. For rules of your own see references/hook-generation.md (a permission rule, a hookify rule or a copy of hooks/starter-guard.mjs). Nothing was written.',
+    'If this project was wired by 0.2 or earlier, take that wiring out before you install 0.3.', ...UNWIRE_STEPS, 'Every step is in ' + MIGRATION_NOTE].join('\n'),
   '--unwire': ['--unwire was removed in 0.3 with the guard pack. Nothing was written.', ...UNWIRE_STEPS, 'Every step is in ' + MIGRATION_NOTE].join('\n'),
   '--work-type': '--work-type was removed in 0.3: it set a profile in the policy manifest of the guard pack, and neither exists any more. Nothing was written.',
 };
@@ -268,10 +274,12 @@ export function planInstall({ sources = [{ name: 'eidolon', source: SOURCE }], p
   }
   const pins = lock ? verifyLock(lock, sources, bundles) : {};
   afterLockCheck?.();
-  // Replacing the Eidolon skill of a project removes the hook files of the retired guard pack. A project whose settings still
+  // Replacing the Eidolon skill of a folder removes the hook files of the retired guard pack. A folder whose settings still
   // run them is refused here, before anything is planned, whoever the caller is: the command line or one of Hearth's doors.
-  const eidolon = project && sources.find(src => src.name === 'eidolon');
-  if (eidolon) assertNotWired(root, bundles.get(eidolon));
+  // --home is checked as --project is: it replaces the same skill folder under the path it is given, so an exemption
+  // would be a way around the refusal.
+  const eidolon = sources.find(src => src.name === 'eidolon');
+  if (eidolon) assertNotWired(root, bundles.get(eidolon), { home: !project });
   const items = [];
   const textItem = (path, text) => items.push({ path: confinedPath(root, root, path), text, merge: true });
   const notes = [];
@@ -471,7 +479,7 @@ const HELP = [
   '--yes --expect-plan DIGEST   apply exactly the previewed plan. Run the preview first and pass the digest it prints. --yes without --expect-plan is refused and prints no digest.',
   '--replace        allow replacing an existing skill that differs from the bundle; the old one is kept under .eidolon/backups. An identical installed skill is left as it is and needs no --replace.',
   '--lock FILE      verify every bundled file against a vendor lock; a git source must be at the pinned commit (a pin of 7 or more characters may be abbreviated).',
-  'A project that still runs the guard pack of Eidolon 0.1 or 0.2 is refused, and nothing is written: replacing the skill would remove hook files that .claude/settings.json or .claude/settings.local.json still runs. The refusal prints the commands of the 0.2.0 installer that take the wiring out, and docs/migrating-from-the-guard-pack.md has every step. No option overrides it.',
+  'A project that still runs the guard pack of Eidolon 0.1 or 0.2 is refused, under --home as under --project, and nothing is written: replacing the skill would remove hook files that .claude/settings.json or .claude/settings.local.json still runs. The refusal prints the commands of the 0.2.0 installer that take the wiring out, and docs/migrating-from-the-guard-pack.md has every step. No option overrides it.',
   '--guards, --unwire and --work-type were removed in 0.3 with the guard pack; each is refused by name.',
   'The installer never writes .claude/settings.json. Versions before 0.2 set env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, effortLevel and maxEffortLevel there, and the 0.2.0 unwire leaves them, because it cannot tell them apart from your own values.',
   'The CLAUDE.md and .gitignore blocks are matched as whole marker lines; a file with duplicate or out of order markers is refused.',

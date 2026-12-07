@@ -19,7 +19,8 @@ Removed:
   (`guard-bash`, `guard-write`, `guard-dispatch`, `post-tool-entry`, `subagent-start`,
   `subagent-stop`), every guard they ran, the deny floor and the policy manifest. That is 24 files
   of `hooks/` and 29 test files;
-- the installer options `--guards`, `--unwire` and `--work-type`. Each is refused by name. 0.3
+- the installer options `--guards`, `--unwire` and `--work-type`. Each is refused by name, and the
+  refusal of `--guards` and of `--unwire` prints the commands of the 0.2.0 installer that unwire. 0.3
   carries no unwire code: the published 0.2.0 installer is the one that unwires;
 - `scripts/hooks-readme-check.mjs`. `hooks/README.md` is written by hand, and the audit checks every
   path it names;
@@ -40,10 +41,11 @@ end of `docs/migrating-from-the-guard-pack.md`. In short: no hook checks a tool 
 a rule for it, and no rule is a boundary.
 
 Changed:
-- `scripts/install.mjs` refuses a `--project` install over a project that is still wired: a hook
-  entry in `.claude/settings.json` or `.claude/settings.local.json` that runs a retired or missing
-  file of the installed skill, or a policy manifest that still lists a configuration. It lists what
-  it found, and no option overrides it;
+- `scripts/install.mjs` refuses to install Eidolon over a project that is still wired, with
+  `--project` and with `--home`: a hook entry in `.claude/settings.json` or
+  `.claude/settings.local.json` that runs a retired or missing file of the installed skill, or a
+  policy manifest that still lists a configuration. It lists what it found, and no option overrides
+  it;
 - `references/hook-generation.md` offers the deny rules that the pack used to write (a force push,
   a `core.hooksPath` change, `filter-branch`, `filter-repo`, an edit of the local settings file),
   each for the Bash and the PowerShell tool, and has a section "Isolation" for what setup prints;

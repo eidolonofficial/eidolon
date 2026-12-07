@@ -21,6 +21,11 @@ test("extractRefs finds references, hooks, and scripts paths in text", () => {
   assert.ok(r.includes("scripts/persona-lint.mjs"), "should find the script path");
 });
 
+test("extractRefs finds a workflow script and an agent file, and leaves a placeholder and a path inside another folder alone", () => {
+  const r = extractRefs("run workflows/eidolon-pipeline.js with agents/verifier.md; a new one is agents/NAME.md; a project keeps its own in .claude/agents/reviewer.md and docs/spec/2026-12-01-x.md");
+  assert.deepEqual(r.sort(), ["agents/verifier.md", "workflows/eidolon-pipeline.js"]);
+});
+
 test("auditRepo reports the complete eidolon build as coherent", () => {
   const r = auditRepo(repo);
   assert.equal(r.ok, true, "audit problems: " + r.problems.join("; "));
@@ -35,11 +40,15 @@ test("auditRepo reports a missing path that a reference, an agent file or a root
   put("references/deep/b.md", "see hooks/gone-guard.mjs, twice: hooks/gone-guard.mjs\n");
   put("agents/x.md", "run references/gone.md\n");
   put("README.md", "read references/a.md and hooks/missing.sh\n");
+  put("CLAUDE.md", "the executor is workflows/gone.js and scripts/real.mjs\n");
+  put("hooks/README.md", "seated by agents/gone-agent.md; a new file is agents/NAME.md\n");
   put("references/personas/examples/README.md", "this project runs scripts/eyes.mjs\n");
   put("notes/free.md", "a folder the audit does not read: scripts/nowhere.mjs\n");
   assert.deepEqual(auditRepo(copy).problems.sort(), [
+    "CLAUDE.md references a missing file: workflows/gone.js",
     "README.md references a missing file: hooks/missing.sh",
     "agents/x.md references a missing file: references/gone.md",
+    "hooks/README.md references a missing file: agents/gone-agent.md",
     "references/a.md references a missing file: scripts/gone.mjs",
     "references/deep/b.md references a missing file: hooks/gone-guard.mjs",
   ]);
