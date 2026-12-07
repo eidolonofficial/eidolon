@@ -13,7 +13,6 @@ const script = join(source, 'scripts/install.mjs');
 const J = JSON.stringify, sha = bytes => createHash('sha256').update(bytes).digest('hex');
 function tmp(t) { const p = realpathSync.native(mkdtempSync(join(tmpdir(), 'eidolon-r2-'))); t.after(() => rmSync(p, { recursive: true, force: true })); return p; }
 function put(root, path, content) { const p = join(root, path); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, content); }
-const settings = root => JSON.parse(readFileSync(join(root, '.claude/settings.json'), 'utf8'));
 const withHome = (home, fn) => {
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   process.env.HOME = home; process.env.USERPROFILE = home;
@@ -23,12 +22,10 @@ const fakeEnv = t => { const h = tmp(t); return { ...process.env, HOME: h, USERP
 const cli = (t, ...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: fakeEnv(t) });
 const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
 const old = new Date(Date.now() - 20 * 60 * 1000);
-const HOOKS = ['guard-bash', 'guard-write', 'guard-dispatch', 'post-tool-entry', 'subagent-start', 'subagent-stop'].map(n => n + '.mjs');
-const PROJECT = '${CLAUDE_PROJECT_DIR}', HOOK_DIR = PROJECT + '/.claude/skills/eidolon/hooks/';
-// A small Eidolon-shaped bundle: SKILL.md, one reference and the six hook files the settings wire.
-function eidolonSrc(t, { asGit = false, omit = [] } = {}) {
+// A small Eidolon-shaped bundle: SKILL.md, one reference and one template hook.
+function eidolonSrc(t, { asGit = false } = {}) {
   const s = tmp(t); put(s, 'SKILL.md', '---\nname: eidolon\ndescription: fixture\n---\n'); put(s, 'references/guide.md', 'guide\n');
-  for (const f of HOOKS) if (!omit.includes(f)) put(s, 'hooks/' + f, '// stub\n');
+  put(s, 'hooks/starter-guard.mjs', '// stub\n');
   if (asGit) { git(s, 'init', '-q'); git(s, 'add', '-A'); git(s, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'init'); }
   return [{ name: 'eidolon', source: s }];
 }
@@ -70,20 +67,13 @@ test('R2 F13 the \\\\localhost\\C$ admin-share spelling of the home directory or
   withHome(home, () => assert.doesNotThrow(() => planInstall({ project: unc(join(home, 'proj')), sources })));
 });
 
-// ---- F14: hooks are wired (--guards) only when the hook files are in the bundle ----
+// ---- F14: a tracked file that is missing from a git worktree is refused by name ----
 test('R2 F14 a tracked file deleted from a git worktree is refused by name, hook or not', t => {
   const sources = eidolonSrc(t, { asGit: true }), src = sources[0].source;
-  rmSync(join(src, 'hooks/guard-bash.mjs'));
-  assert.throws(() => planInstall({ project: tmp(t), sources }), /hooks\/guard-bash\.mjs/);
+  rmSync(join(src, 'hooks/starter-guard.mjs'));
+  assert.throws(() => planInstall({ project: tmp(t), sources }), /hooks\/starter-guard\.mjs/);
   const other = eidolonSrc(t, { asGit: true }); rmSync(join(other[0].source, 'references/guide.md'));
   assert.throws(() => planInstall({ home: tmp(t), sources: other }), /references\/guide\.md/);
-});
-test('R2 F14 --guards refuses when the bundle lacks a hook file the settings would wire; an install that wires nothing does not', t => {
-  const root = tmp(t), sources = eidolonSrc(t, { omit: ['subagent-stop.mjs'] });
-  assert.throws(() => planInstall({ project: root, sources, wireHooks: true }), /hooks\/subagent-stop\.mjs/);
-  assert.deepEqual(readdirSync(root), []);
-  assert.doesNotThrow(() => planInstall({ project: root, sources }));
-  assert.doesNotThrow(() => planInstall({ home: tmp(t), sources }));
 });
 
 // ---- F15 and F22: marker lines are matched whole, and duplicate or out of order markers are refused ----
@@ -170,51 +160,7 @@ test('R2 F19 a source file changed after lock verification is neither installed 
   assert.ok(!existsSync(join(home, '.claude/skills/sample')));
 });
 
-// ---- F20 and F21: settings checks; since v0.2 no mode writes the env or effort keys, so there is no overwrite notice ----
-test('R2 F20 --guards refuses disableAllHooks in settings.local.json, naming that file', t => {
-  const root = tmp(t), sources = eidolonSrc(t);
-  put(root, '.claude/settings.local.json', J({ disableAllHooks: true }));
-  assert.throws(() => planInstall({ project: root, sources, wireHooks: true }), e => /settings\.local\.json/.test(e.message) && /disableAllHooks/.test(e.message));
-  put(root, '.claude/settings.local.json', J({ disableAllHooks: false }));
-  assert.doesNotThrow(() => planInstall({ project: root, sources, wireHooks: true }));
-});
-test('R2 F21 --guards leaves existing env, effortLevel and maxEffortLevel as they are, and the preview carries no overwrite notice', t => {
-  const root = tmp(t), sources = eidolonSrc(t), mine = { env: { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '5', KEEP: 'me' }, effortLevel: 'low', maxEffortLevel: 'high', custom: 1 };
-  put(root, '.claude/settings.json', J(mine, null, 2) + '\n');
-  const preview = install({ project: root, sources, wireHooks: true }).previews.find(p => p.path === join(root, '.claude/settings.json'));
-  assert.equal(preview.note, undefined);
-  assert.doesNotMatch(preview.diff, /^[+-].*(CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH|effortLevel|maxEffortLevel|KEEP)/m, 'no added or removed line touches those keys');
-  apply({ project: root, sources, wireHooks: true });
-  const conf = settings(root);
-  assert.deepEqual(conf.env, mine.env); assert.equal(conf.effortLevel, 'low'); assert.equal(conf.maxEffortLevel, 'high');
-});
-test('R2 F21 the CLI preview carries no overwrite notice: --guards shows the settings diff with no env or effort line, and the default lists no settings file', t => {
-  const root = tmp(t), path = join(root, '.claude', 'settings.json'), guards = cli(t, '--project', root, '--guards');
-  assert.equal(guards.status, 0, guards.stderr);
-  const at = guards.stdout.indexOf(path), diff = guards.stdout.indexOf('--- /dev/null', at);
-  assert.ok(at >= 0 && diff > at, guards.stdout.slice(at, at + 400));
-  assert.doesNotMatch(guards.stdout, /overwrit|CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH|effortLevel/i);
-  const plain = cli(t, '--project', root);
-  assert.equal(plain.status, 0, plain.stderr);
-  assert.ok(!plain.stdout.includes(path), 'the default preview does not list settings.json');
-  assert.doesNotMatch(plain.stdout, /overwrit|CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH|effortLevel/i); assert.deepEqual(readdirSync(root), []);
-});
 
-// ---- F23: ownership is exact equality on the normalized path ----
-test('R2 F23 --guards: a foreign handler whose path climbs with .. is kept on reinstall; an equivalent spelling of an owned path is replaced', t => {
-  const root = tmp(t), sources = eidolonSrc(t); apply({ project: root, sources, wireHooks: true });
-  const conf = settings(root), foreignArgs = { type: 'command', command: 'node', args: [HOOK_DIR + '../../evil/guard-bash.mjs'] };
-  const foreignCommand = { type: 'command', command: 'node "' + HOOK_DIR + '../x/post-tool-entry.mjs"' };
-  const spelled = { type: 'command', command: 'node', args: [HOOK_DIR + 'sub/../guard-bash.mjs'] };
-  conf.hooks.PreToolUse.push({ matcher: 'Bash', hooks: [foreignArgs] }, { matcher: 'Bash', hooks: [spelled] }); conf.hooks.PostToolUse.push({ matcher: 'Write', hooks: [foreignCommand] });
-  writeFileSync(join(root, '.claude/settings.json'), J(conf, null, 2));
-  apply({ project: root, sources, wireHooks: true, replace: true });
-  const next = settings(root), text = J(next);
-  assert.ok(text.includes('evil/guard-bash.mjs'), 'foreign args handler dropped'); assert.ok(text.includes('x/post-tool-entry.mjs'), 'foreign command handler dropped');
-  assert.ok(!text.includes('sub/../guard-bash.mjs'), 'equivalent owned spelling not replaced');
-  const guards = next.hooks.PreToolUse.flatMap(g => g.hooks).filter(h => h.args?.[0] === HOOK_DIR + 'guard-bash.mjs');
-  assert.equal(guards.length, 1);
-});
 
 // ---- F24: reserved device names ----
 test('R2 F24 a Windows reserved device name is not a valid skill name', t => {
@@ -223,22 +169,6 @@ test('R2 F24 a Windows reserved device name is not a valid skill name', t => {
   for (const name of ['console', 'com10', 'aux-tools', 'lpt']) assert.doesNotThrow(() => planInstall({ home: tmp(t), sources: [{ name, source: src }] }), name);
 });
 
-// ---- F25 and F26: malformed existing configuration is refused with a useful message, by the modes that read it (--guards here) ----
-test('R2 F25 --guards: a null or non-object hook group is refused, naming the event, and nothing is written', t => {
-  for (const bad of [null, 'text', 7, []]) {
-    const root = tmp(t), sources = eidolonSrc(t);
-    put(root, '.claude/settings.json', J({ hooks: { PreToolUse: [bad] } }));
-    assert.throws(() => planInstall({ project: root, sources, wireHooks: true }), /PreToolUse/, J(bad));
-  }
-  const root = tmp(t); put(root, '.claude/settings.json', J({ hooks: { PostToolUse: 'x' } }));
-  assert.throws(() => planInstall({ project: root, sources: eidolonSrc(t), wireHooks: true }), /PostToolUse/);
-});
-test('R2 F26 --guards: a malformed existing policy manifest is refused naming the file', t => {
-  for (const body of ['[]', '{not json', 'null']) {
-    const root = tmp(t), sources = eidolonSrc(t); put(root, '.eidolon/policy-manifest.json', body);
-    assert.throws(() => planInstall({ project: root, sources, wireHooks: true }), /policy-manifest\.json/, body);
-  }
-});
 
 // ---- F27: install() applies only a previewed plan ----
 test('R2 F27 install() with dryRun false needs expectedPlan; the previewed digest applies; a stale digest is refused', t => {
@@ -263,10 +193,11 @@ test('R2 every changed install leaves journal.json and receipt.json, under --hom
 test('R2 --help and the README state the installer guarantees', t => {
   const help = cli(t, '--help').stdout, readme = readFileSync(join(source, 'README.md'), 'utf8');
   for (const [label, re] of [
-    ['work types', /--work-type standard\|infrastructure/], ['abbreviated pins', /7 or more characters/], ['both settings files', /settings\.local\.json/],
-    ['disableAllHooks', /disableAllHooks/], ['the effort keys are never written', /never writes [^\n]*effortLevel/], ['depth key', /CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH/],
+    ['abbreviated pins', /7 or more characters/], ['both settings files', /settings\.local\.json/],
+    ['the effort keys are never written', /never writes [^\n]*effortLevel/], ['depth key', /CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH/],
     ['aliases', /alias/i], ['whole marker lines', /whole (marker )?lines?/i], ['journal and receipt', /journal\.json/], ['no digest on refusal', /no digest/i], ['preview only', /preview only|nothing is written/i],
-    ['the default wires no hooks', /no hooks/i], ['guards are opt-in', /--guards/], ['unwire', /--unwire/], ['dry run', /--dry-run/],
+    ['the default wires no hooks', /no hooks/i], ['the flags that left with the guard pack are named', /--guards/], ['and the unwire flag', /--unwire/], ['dry run', /--dry-run/],
   ]) { assert.match(help, re, 'help: ' + label); assert.match(readme, re, 'README: ' + label); }
   assert.match(readme, /Known limit: the installer has not been tested on Node 20\./);
+  for (const re of [/--guards, --unwire and --work-type were removed in 0\.3/, /is refused/, /0\.2\.0 installer/, /No option overrides it/]) assert.match(help, re);
 });

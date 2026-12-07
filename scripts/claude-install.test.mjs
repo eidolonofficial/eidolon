@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync, realpathSync} from 'node:fs';
+import {mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync, realpathSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -75,47 +75,17 @@ test('I4 a default dry run returns exact text for the instructions, the ignore b
   }
   assert.deepEqual(readdirSync(root), ['CLAUDE.md']);
 });
-test('I4 --guards: dry run returns exact text for merged files and a unified diff for settings', t => {
-  const root = temporary(t);
-  writeFileSync(join(root, 'CLAUDE.md'), 'My rules.\n');
-  const result = install({project: root, wireHooks: true});
-  assert.equal(result.dryRun, true);
-  const by = name => result.previews.find(p => p.path === join(root, name));
-  const plan = planInstall({project: root, wireHooks: true});
-  for (const name of ['CLAUDE.md', '.gitignore', '.eidolon/policy-manifest.json', '.claude/eidolon-manifest.yaml']) {
-    assert.equal(by(name).text, plan.items.find(i => i.path === join(root, name)).text, name);
-  }
-  assert.match(by('CLAUDE.md').text, /^My rules\.\n[\s\S]*## Eidolon for Claude Code[\s\S]*Claude is the engineer\./);
-  const diff = by('.claude/settings.json').diff;
-  assert.match(diff, /^--- \/dev\/null$/m); assert.match(diff, /^\+\+\+ b\/\.claude\/settings\.json$/m);
-  assert.match(diff, /^@@ -0,0 \+1,\d+ @@$/m); assert.match(diff, /^\+ +"command": "node",$/m);
-  assert.equal(by('.claude/settings.json').text, undefined);
-  assert.deepEqual(readdirSync(root), ['CLAUDE.md']);
-});
-test('I4 --guards: the settings diff shows removed and kept lines against an existing file', t => {
-  const root = temporary(t);
-  mkdirSync(join(root, '.claude'));
-  writeFileSync(join(root, '.claude/settings.json'), '{\n  "custom": 1\n}\n');
-  const diff = install({project: root, wireHooks: true}).previews.find(p => p.path === join(root, '.claude/settings.json')).diff;
-  assert.match(diff, /^--- a\/\.claude\/settings\.json$/m); assert.match(diff, /^ \{$/m);
-  assert.match(diff, /^-  "custom": 1$/m); assert.match(diff, /^\+  "custom": 1,$/m);
-});
-test('I4 the CLI preview prints the text under each path, and the settings diff only with --guards', t => {
+test('I4 the CLI preview prints the text under each path, and names no settings file', t => {
   const root = temporary(t), cli = (...extra) => spawnSync(process.execPath, [join(import.meta.dirname, 'install.mjs'), '--project', root, ...extra], {encoding: 'utf8'});
-  const plain = cli(), guards = cli('--guards');
-  for (const out of [plain, guards]) {
-    assert.equal(out.status, 0, out.stderr);
-    const claude = out.stdout.indexOf(join(root, 'CLAUDE.md'));
-    assert.ok(claude >= 0 && out.stdout.indexOf('## Eidolon for Claude Code', claude) > claude);
-  }
-  assert.match(guards.stdout, /^ +\| \+\+\+ b\/\.claude\/settings\.json$/m);
+  const plain = cli();
+  assert.equal(plain.status, 0, plain.stderr);
+  const claude = plain.stdout.indexOf(join(root, 'CLAUDE.md'));
+  assert.ok(claude >= 0 && plain.stdout.indexOf('## Eidolon for Claude Code', claude) > claude);
   assert.doesNotMatch(plain.stdout, /settings\.json/);
   assert.deepEqual(readdirSync(root), []);
 });
 const fixtureSource = t => {
   const src = temporary(t); writeFileSync(join(src, 'SKILL.md'), '---\nname: eidolon\ndescription: fixture\n---\n');
-  mkdirSync(join(src, 'hooks'));
-  for (const h of ['guard-bash', 'guard-write', 'guard-dispatch', 'post-tool-entry', 'subagent-start', 'subagent-stop']) writeFileSync(join(src, 'hooks', h + '.mjs'), '// stub\n');
   return [{name: 'eidolon', source: src}];
 };
 const BEGIN = '<!-- eidolon:begin -->', END = '<!-- eidolon:end -->';

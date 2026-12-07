@@ -219,31 +219,6 @@ test('N4 EIDOLON_HOOK_DEBUG=1 records the input keys, never the values', t => {
 // This repository no longer wires the pack for its own sessions (decision 3 of
 // docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md), so the wiring facts are read from the
 // installer's plan for an install with the guards. The import is inside the test: a broken installer fails N5 alone.
-test('N5 an install with the guards wires every hook in the exec form, with the PowerShell deny mirrors', async t => {
-  const {root} = repo(t);
-  const {planInstall} = await import('../scripts/install.mjs');
-  const plan = planInstall({project: root, wireHooks: true});
-  const conf = JSON.parse(plan.items.find(i => typeof i.text === 'string' && i.path.replace(/\\/g, '/').endsWith('/.claude/settings.json')).text);
-  const wired = Object.entries(conf.hooks).flatMap(([event, groups]) => groups.flatMap(g => g.hooks.map(h => {
-    assert.equal(h.type, 'command'); assert.equal(h.command, 'node');
-    assert.match(h.args[0], /^\$\{CLAUDE_PROJECT_DIR\}\/\.claude\/skills\/eidolon\/hooks\/[a-z-]+\.mjs$/);
-    assert.deepEqual(h.args.slice(1), ['--project', '${CLAUDE_PROJECT_DIR}']);
-    return `${event} ${g.matcher ?? ''} ${h.args[0].split('/').pop()}`;
-  })));
-  assert.deepEqual(wired.sort(), [
-    'PostToolUse Write|Edit|MultiEdit|NotebookEdit post-tool-entry.mjs',
-    'PreToolUse Agent|Task guard-dispatch.mjs',
-    'PreToolUse Bash|PowerShell guard-bash.mjs',
-    'PreToolUse Write|Edit|MultiEdit|NotebookEdit guard-write.mjs',
-    'SubagentStart  subagent-start.mjs',
-    'SubagentStop  subagent-stop.mjs',
-  ]);
-  const deny = conf.permissions.deny, git = deny.filter(r => r.startsWith('Bash(git'));
-  assert.ok(git.length >= 6);
-  for (const rule of git) assert.ok(deny.includes(rule.replace('Bash(', 'PowerShell(')), rule);
-  // The spawn depth and the effort levels are the person's own settings; the installer no longer writes them (same decision).
-  assert.deepEqual([conf.env, conf.effortLevel, conf.maxEffortLevel], [undefined, undefined, undefined]);
-});
 
 test('N5 this repository wires none of its own hooks for its sessions', () => {
   // A bundle or an installed copy ships no .claude/settings.json: that wires none.

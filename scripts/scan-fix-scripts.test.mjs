@@ -1,11 +1,11 @@
 // scripts/scan-fix-scripts.test.mjs
 //
 // Regression tests for the findings of the 2026-12-01 security scan that live in the scripts, the post-commit hook,
-// the scout agent and the find-skills procedure: F84 (the installer half), F95, F69 with F139, F93, F54, F68, F87 with
+// the scout agent and the find-skills procedure: F95, F69 with F139, F93, F54, F68, F87 with
 // F132, and F88. Each test encodes the exploit its finding describes and runs it the way the finding does: through the
 // real installer, update check, emitter or post-commit hook, or through the exported function. Every fixture lives
 // under the OS temp folder, with a fake home where a home is read. The record is
-// docs/fixes/FIX-2026-12-01-scan-scripts-and-docs.md.
+// docs/fixes/FIX-2026-12-01-scan-scripts-and-docs.md. F84 tested the matcher that --guards wired; it left with the guard pack in 0.3.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,9 +13,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve, sep } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { planInstall } from './install.mjs';
 import { checkForUpdate, installedVersion } from './check-updates.mjs';
 import { checkAgents } from './emit-agents.mjs';
 import { frontmatter, toolNames } from './persona-lint.mjs';
@@ -54,21 +53,7 @@ async function settle(check, ms) {
   return check();
 }
 
-// ---- F84, the installer half: every built-in file-editing tool reaches the write guards ----
 
-test('F84 --guards sends Write, Edit, MultiEdit and NotebookEdit to the write guard before the call and to the entry after it', t => {
-  const root = tmp(t);
-  const item = planInstall({ project: root, wireHooks: true }).items.find(i => typeof i.text === 'string' && i.path.split(sep).join('/').endsWith('/.claude/settings.json'));
-  const hooks = JSON.parse(item.text).hooks;
-  for (const [event, file] of [['PreToolUse', 'guard-write.mjs'], ['PostToolUse', 'post-tool-entry.mjs']]) {
-    const groups = hooks[event].filter(g => g.hooks.some(h => String(h.args?.[0]).endsWith('/hooks/' + file)));
-    assert.equal(groups.length, 1, event + ' wires ' + file + ' in one group');
-    // The host reads a matcher of letters, digits and pipes as a list of exact tool names (references/hook-generation.md).
-    assert.match(groups[0].matcher, /^[A-Za-z0-9_|]+$/, event + ' ' + file + ': a plain list of tool names');
-    const names = groups[0].matcher.split('|');
-    for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']) assert.ok(names.includes(tool), `${event} ${file}: the matcher ${groups[0].matcher} leaves out ${tool}`);
-  }
-});
 
 // ---- F95: the install preview escapes every control character the target repository supplies ----
 
@@ -87,12 +72,15 @@ test('F95 the install preview shows the target repository text and names with th
   put(root, '.gitignore', 'node_modules/\n' + ESC + '[31mred\n');
   let out = preview(root);
   for (const text of ['ZWNobyBvd25lZA==', 'hidden', 'shown', '[31mred']) assert.ok(out.includes(text), text + ' is still shown');
-  // A deny rule in the settings the project already holds reaches a note of the unwire preview and the manifest text.
-  const wired = tmp(t), rule = 'Bash(x' + CSI8 + '2J' + ESC + '[1A)';
-  put(wired, '.claude/settings.json', JSON.stringify({ permissions: { deny: [rule] } }));
-  put(wired, '.eidolon/policy-manifest.json', JSON.stringify({ version: 1, owner: 'Eidolon', configurations: [{ path: '.claude/settings.json', handlers: [], deny: [rule], denyBefore: [rule] }] }));
-  out = preview(wired, '--unwire');
-  assert.ok(out.includes('Bash(x'), 'the rule is still named');
+  // A hook entry of the retired guard pack makes the install refuse, and the refusal names the event and the matcher
+  // that the project supplies: they reach the terminal escaped too.
+  const wired = tmp(t);
+  put(wired, '.claude/settings.json', JSON.stringify({ hooks: { ['Pre' + CSI8 + '2J']: [{ matcher: 'Bash' + ESC + '[1A', hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/guard-bash.mjs'] }] }] } }));
+  const refused = spawnSync(process.execPath, [script('install.mjs'), '--project', wired], { encoding: 'utf8', timeout: 120000 });
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(refused.stderr, /still wired to Eidolon hook files/);
+  assert.doesNotMatch(refused.stderr, CONTROL, 'no control character reaches the terminal');
+  assert.ok(refused.stderr.includes('runs guard-bash.mjs'), 'the entry is still named');
   // A file name: Windows refuses a control character in one, so this case exists on Linux and macOS only.
   if (WIN) assert.throws(() => writeFileSync(join(root, 'a' + ESC + 'b.md'), 'x'), 'Windows refuses a control character in a file name');
   else {

@@ -61,23 +61,6 @@ const each = (list, fn) => list.forEach(fn);
 // This repository no longer wires the pack for its own sessions (decision 3 of
 // docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md), so the wired settings are the installer's plan
 // for an install with the guards. The import is inside the test: a broken installer fails H1 alone.
-test('H1 the wired settings pass --project, so a Write from a subdirectory still resolves the policy root', async t => {
-  const {root} = repo(t);
-  const {planInstall} = await import('../scripts/install.mjs');
-  const plan = planInstall({project: root, wireHooks: true});
-  const conf = JSON.parse(plan.items.find(i => typeof i.text === 'string' && i.path.replace(/\\/g, '/').endsWith('/.claude/settings.json')).text);
-  const entries = Object.values(conf.hooks).flatMap(groups => groups.flatMap(g => g.hooks));
-  assert.equal(entries.length, 6, 'the six wired hooks');
-  const write = entries.find(h => h.args[0].endsWith('/hooks/guard-write.mjs'));
-  // The plan is not applied, so the wired path runs this checkout's copy of the hook; the project argument is the wired one.
-  const args = write.args.map(a => a.replace('${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/', HOOKS + '/').replace('${CLAUDE_PROJECT_DIR}', root));
-  const r = spawnSync(process.execPath, args, {
-    cwd: join(root, 'src'), encoding: 'utf8', timeout: 20000,
-    input: JSON.stringify({cwd: join(root, 'src'), session_id: 's1', tool_name: 'Write', tool_input: {file_path: join(root, 'docs/decisions/x.md'), content: ''}}),
-  });
-  blocked(r, 'APPEND-ONLY RECORD GUARD', 'wired guard-write from <root>/src');
-  for (const h of entries) assert.deepEqual(h.args.slice(1), ['--project', '${CLAUDE_PROJECT_DIR}'], h.args[0]);
-});
 
 test('H2 an alternate data stream or an 8.3 short name resolves to the protected file it names', { skip: !WIN && 'Windows path semantics' }, t => {
   const {root} = repo(t);

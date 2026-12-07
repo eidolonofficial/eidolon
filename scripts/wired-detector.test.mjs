@@ -94,6 +94,7 @@ test('hand-written spellings of a pack hook are detected: a command string, back
     { type: 'command', command: 'node .claude/skills/eidolon/hooks/subagent-stop.mjs' },
     { type: 'command', command: 'node', args: ['C:/My Projects/app/.claude/skills/eidolon/hooks/../hooks/guard-dispatch.mjs'] },
     { type: 'command', command: 'node', args: ['${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/Guard-Bash.mjs'] },
+    { type: 'command', command: 'node', args: ['${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/sub/../guard-bash.mjs'] },
   ]) {
     const state = wiredState(project(t, { [SETTINGS]: settingsWith(handler) }), null);
     assert.equal(state.wired, true, JSON.stringify(handler));
@@ -109,6 +110,9 @@ test('a hook that only resembles a pack hook is not detected', t => {
     { type: 'command', command: 'ls .claude/skills/eidolon/hooks/' },
     { type: 'command', command: 'node', args: ['${CLAUDE_PROJECT_DIR}/.claude/skills/other/hooks/guard-bash.mjs'] },
     { type: 'command', command: 'node', args: ['${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/nested/guard-bash.mjs'] },
+    // A path that climbs out of the hooks folder names another file (the old installer's F23 case).
+    { type: 'command', command: 'node', args: ['${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/../../evil/guard-bash.mjs'] },
+    { type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/../x/post-tool-entry.mjs"' },
     { type: 'command', command: 'echo guard-bash.mjs' },
   ]) {
     assert.equal(wiredState(project(t, { [SETTINGS]: settingsWith(handler) }), null).wired, false, JSON.stringify(handler));
