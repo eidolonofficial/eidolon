@@ -24,7 +24,7 @@ high_trust:       anything that rewrites a tool call or its result before the mo
                   (a hook, a proxy) is a trust boundary: pin its version and read its diff before an upgrade;
                   never remove a safety rule the person chose (references/hook-generation.md) to save tokens
 pinned:           every install is pinned and reviewed first, as references/security-policy.md
-                  (default_deny, new_dependency) and references/find-skills-reach.md require: the
+                  (default_deny, new_dependency) requires: the
                   controller picks one release (a tag or a full commit SHA for a repository or a
                   plugin marketplace, an exact version for a package), reads what runs on install at
                   that release, and installs exactly it; never the latest version or a default branch
@@ -48,41 +48,14 @@ consent:          one AskUserQuestion per install, with the name, source, pinned
 | mempalace (MemPalace/mempalace) | re-explaining the project: prose memory with BM25 plus vectors | local, 19 MCP tools | MIT | the plugin `mempalace@mempalace` | the bounded prior in a brief, 3 to 5 hits, never a history dump |
 | LLMLingua (microsoft/LLMLingua) | long prompts compressed by a small local model | Python, downloads a model | MIT | `pip install llmlingua` | optional, for a packet that must fit a budget; research-grade, measure before trusting |
 
-## Looked at and not in the default set
-
-- claude-context (zilliztech): vector search that needs an embedding provider and a vector
-  store; local only with Ollama and a local Milvus, so it fails `local_only` by default.
-- GitNexus: a good local graph with an MCP server, but its `analyze` command writes
-  CLAUDE.md and AGENTS.md and registers hooks by itself, which crosses the consent gate;
-  usable when the person runs it knowingly.
-- Serena (oraios/serena): symbol-level retrieval and edits through language servers, GPL-3.0;
-  an editing aid, not a compressor; a fine personal choice outside this set.
-
-## RAG, DAGs and parallel work, with the tools that carry them
-
-```yaml
-# why: the principles live in references/engineering-principles.md; this maps each to the tool that makes it cheap
-retrieval:  just-in-time by default (grep, read, graph query); codebase-memory-mcp answers
-            structure, mempalace answers history, graphify answers docs; the brief carries a
-            bounded prior; headroom compresses the chunks a leg does pull in
-dag:        the wave plan is the DAG (conductor-standard.md, section "2. Dispatch and the wave plan");
-            workflows/eidolon-pipeline.js runs nodes with disjoint write roots as parallel chains; nodes that overlap share
-            one chain in order, or are dispatched directly under worktree isolation and merged before any gate
-parallel:   fan-out sized to the work, the count stated before launch and raised only with the person's
-            yes; cavecrew presets for cheap scouts and surgical edits; every leg returns a distilled
-            summary, never a transcript; rtk and headroom shrink what each leg reads along the way
-budget:     the brief states turns or tokens per leg; the wave plan states the count of agent runs as arithmetic
-```
-
 ## What Stage 4 offers
 
 Setup detects what is present (the plugin ids in the user's settings, `rtk --version`,
 the headroom MCP tools, `repomix --version`, the graph and memory tools from Stage 7)
 and offers the rest in one AskUserQuestion per gap, in this order: ponytail, caveman
-with cavecrew, rtk, headroom, repomix. Each option shows the name, the source, the pinned
-release, what runs on install, the license and one line on what it changes. Declined
-stays declined for the session. The install commands in the table name no release; the
-controller adds the one it read: `#TAG` after the marketplace source
+with cavecrew, rtk, headroom, repomix, each as `consent` above says. The install
+commands in the table name no release; the controller adds the one it read: `#TAG`
+after the marketplace source
 (`/plugin marketplace add OWNER/REPO#TAG`; a commit SHA goes in the `ref` of a source
 object, references/current-platform-contract.md, "Plugins"), `@VERSION` for npx,
 `==VERSION` for uv and pip, the release asset for a binary. On a

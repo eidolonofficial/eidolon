@@ -10,7 +10,8 @@ plan, brief) are defined in references/glossary.md.
 ```yaml
 # why: a documented behavior can be missing from the build that runs the session
 verified:     2026-12-01, against the documentation for Claude Code 2.1.333 at https://code.claude.com/docs/en
-refreshed:    2026-12-07, the section "Isolation" only: the sandboxing, permissions, permission-modes and sub-agents pages
+refreshed:    2026-12-07, the sections "Isolation" (the sandboxing, permissions, permission-modes and sub-agents pages) and
+              "Unattended runs" (the scheduled-tasks, routines and goal pages, read through a fetch agent)
 tag:          a bracket such as [2.1.295] after a claim is the first version that has it; the claim does not hold on an older build
 untagged:     an untagged claim is current documentation and is not verified on an older build
 two_builds:   one machine can hold two builds: the desktop app carries its own, and an older claude can sit on PATH
@@ -49,7 +50,6 @@ reload:          agent files are watched and an edit applies within seconds with
                  or with --disable-slash-commands
 ```
 
-- Do not hardcode a point release as a conductor or escalation target; use the aliases (references/conductor-standard.md, section "4. Model tiers").
 - Write only the fields above into an agent file.
 
 ## Hooks
@@ -114,9 +114,7 @@ stop:            Claude calls TaskStop; the person presses x in /tasks; a subage
 removed_tools:   AskUserQuestion, EnterPlanMode, ScheduleWakeup and Workflow are removed from every subagent
 ```
 
-- Work directly when the task is small; fan out when parallel work, isolation or an independent check adds evidence.
 - Have a worker return a question for the person to the controller; a worker cannot ask, and only the main session starts a Workflow.
-- Say in the brief of a worktree worker how its work comes back; its copy starts from the default branch.
 
 ## Worktree sessions
 
@@ -158,8 +156,7 @@ edit:            /reload-skills [2.1.152] reads the workflow directories again; 
 caller_tree:     every agent that workflows/eidolon-pipeline.js starts runs in the caller's tree; it isolates none in a worktree
 ```
 
-- A standard or high_risk build needs the Workflow tool [2.1.154]. Where the tool is missing or refuses to start, say so and stop; trivial work is dispatched directly (references/build-pipeline.md, section "Executor").
-- Give the executor's chains disjoint write roots and put items that overlap in one chain, in order; dispatch work that needs worktree isolation directly and merge it before any gate.
+- What a build does with the tool, and where the tool is missing: references/build-pipeline.md, section "Executor".
 
 ## Headless runs
 
@@ -273,6 +270,21 @@ one_boundary:    to put every tool and process behind one boundary, run the Clau
 - Write every command rule twice, as Bash(...) and as PowerShell(...), and a file rule as Edit(path) or Read(path).
 - Never call a hook or a deny rule isolation; they are checks on what Claude writes.
 
+## Unattended runs
+
+```yaml
+# why: until 0.2 Eidolon had a mode that set these up; since 0.3 it names the host's own means and stops there
+loop:      /loop, a bundled skill, runs a prompt on an interval, or self-paced, while the session is open; the smallest
+           interval is one minute, a recurring task expires 30 days after it starts, and a session holds at most 50
+goal:      /goal sets a completion condition for the session; a model checks it after each turn, and Claude starts
+           another turn until it is met
+schedule:  /schedule creates a cloud scheduled task (called a routine before). It runs on Anthropic's infrastructure on a
+           fresh clone with no local files, needs a claude.ai subscription login, and is in research preview
+versions:  the pages give no minimum version for any of the three as a whole
+```
+
+- When a person wants something to keep running, name these three and what each needs. Write none of them for the person.
+
 ## Install routes
 
 ```yaml
@@ -287,10 +299,6 @@ wired_project:   the hook entries that the guard pack of 0.1 and 0.2 wrote carry
                  runs that pack would block its own tool calls once the skill under it is replaced. The installer refuses such a
                  project, inside planInstall and so through Hearth too, until a person takes the wiring out with the 0.2.0
                  installer (docs/migrating-from-the-guard-pack.md)
-project_rules:   setup generates a project's own rules and ships none: references/hook-generation.md (a permission rule in
-                 .claude/settings.json, a rule for the hookify plugin, or a native hook adapted from hooks/starter-guard.mjs)
-roster:          agents/ holds the runnable agent files, generated from references/personas/ by scripts/emit-agents.mjs;
-                 setup copies the chosen ones into the project's .claude/agents/
 ```
 
 - Show the installer preview and leave --yes to the person.

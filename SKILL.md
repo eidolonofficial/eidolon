@@ -5,10 +5,9 @@ description: Sets up a project so Claude Code understands it from the first mess
 
 # /eidolon
 
-Eidolon turns a repo into a working Claude Code environment (setup), carries a work item through a
-spec-driven pipeline in that environment (build), and guides anything that must run on its own
-(autopilot). It does the work without asking and stops only where an action installs something,
-seats an identity, deploys, or cannot be undone. Every term it uses is explained in plain words in
+Eidolon turns a repo into a working Claude Code environment (setup) and carries a work item through a
+spec-driven pipeline in that environment (build). It does the work without asking and stops only where
+an action installs something, seats an identity, deploys, or cannot be undone. Every term it uses is explained in plain words in
 references/glossary.md. This file routes; the procedures live in the references named below.
 
 ## Usage
@@ -19,16 +18,16 @@ references/glossary.md. This file routes; the procedures live in the references 
 /eidolon <path> --dry-run     # recon + plan only, never writes
 /eidolon <path> --no-capture  # skip Stage 7 (memory capture)
 /eidolon <path> --no-mcp      # skip Stage 8 (MCP wiring)
-/eidolon loop|goal|routine    # guided autopilot: something that runs on its own
 ```
 
 ## Modes
 
 ```yaml
-# why: one entry point, three procedures; each procedure lives in exactly one file
+# why: one entry point, two procedures; each procedure lives in exactly one file
 setup:     no work item, or "set up / configure this repo"  ->  references/setup-workflow.md
 build:     a work item to build, change, or fix             ->  references/build-pipeline.md
-autopilot: "keep doing this", loop, goal, routine           ->  references/autopilot-guide.md
+neither:   "keep doing this", a loop, a goal, a schedule    ->  not an Eidolon mode since 0.3: say so and name Claude Code's own
+           /loop, /goal and /schedule (references/current-platform-contract.md, section "Unattended runs")
 ```
 
 Pick by what was asked and state the mode at the top. Setup prepares the project once; build works
@@ -39,7 +38,7 @@ set up: a first work item there runs setup, then build, unless the person asked 
 ## Invariants (every mode)
 
 ```yaml
-# why: the rules that hold in all three modes; the owning reference adds the rest
+# why: the rules that hold in both modes; the owning reference adds the rest
 docs:
   facts:  declarative config blocks (yaml/toml/json), never prose
   rules:  one terse imperative line each
@@ -111,10 +110,8 @@ start:
 procedures:
   references/setup-workflow.md: the setup stages, from recon to a seated persona, with one plan approval
   references/build-pipeline.md: the spec-to-close pipeline, tiers and stops, the executor, dispatch assembly
-  references/autopilot-guide.md: loops, goals and routines, guided from a brain dump
   references/interview.md: the question bank, the brain dump, the reflect-back format
   references/hook-generation.md: a project's own safety rules: permission rules, hookify rules, the starter guard
-  references/engineering-principles.md: the principles behind workflows, loops, retrieval, DAGs, context
   references/token-economy.md: the vetted compressors, graphs and presets; the Stage 4 offer
 templates:
   references/templates/spec.md: the spec a build writes at SPECIFY
@@ -123,7 +120,6 @@ templates:
 orchestration:
   references/conductor-standard.md: delegation, the wave plan, personas and briefs, model tiers, supervision, stops
   workflows/eidolon-pipeline.js: the build executor, a Workflow script
-  references/loop-suite.md: bounded autonomous iteration from a queue
   references/review-swarms.md: the engineering, code-review, trust-and-safety and ship swarms
   references/persona-template.md: persona construction, the rail, Reasoning, Brief contract, primary persona
   references/problem-solving-frameworks.md: the root-cause frameworks a persona picks by finding shape
@@ -132,8 +128,6 @@ orchestration:
   references/cross-session.md: verification from a self-contained packet in a separate session
 skills:
   references/skill-authoring.md: how Eidolon authors a skill for itself from a proven gap
-  references/find-skills-reach.md: reaching beyond the installed set, hiring an expert persona
-  references/agents/skill-scout.md: the read-only scout agent for one named gap
   references/example-skill/: a worked, lint-clean example skill
 safety:
   references/security-policy.md: what an agent reads before sensitive work

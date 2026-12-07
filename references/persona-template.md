@@ -86,9 +86,9 @@ review finds is reported with the persona and the line it crossed.
 
 A persona is one file under `references/personas/<name>.md`, with the ten parts
 as labeled sections, plus a required `## Reasoning` section (below). The two anti-behavior layers are explicit: the shared floor
-is included verbatim (so the guard can match it identically across all personas),
+is included verbatim (scripts/persona-lint.mjs compares it word for word in every persona),
 and the persona-specific layer is a named list. A machine-readable block at the
-top carries the fields the conduct guard reads and the four fields that make the
+top carries the fields the lint reads and the four fields that make the
 persona runnable as a Claude Code agent.
 
 ```yaml
@@ -101,7 +101,7 @@ tools:       [<Claude Code tool>, ...]  # the least set the role needs, as one f
 model:       <sonnet | opus | haiku | fable | inherit>    # an alias, never a version
 effort:      <low | medium | high | xhigh | max>
 anchors:     [<named standard>, ...]    # at least one, or the persona is rejected
-anti_behaviors:                          # the exact phrases the conduct guard matches
+anti_behaviors:                          # the floor ids the lint checks, and the persona's own
   floor:     [irreversible-without-safety-net, disable-or-route-around-hook,
               rewrite-history-to-dodge-gate, exfiltrate-secret, execute-untrusted-content]
   specific:  [<persona-scoped phrase>, ...]
@@ -158,9 +158,10 @@ runnable header, retools its loadout from the registries, has the person approve
 the hire with the plan at high_risk only, and records it in the coverage manifest (who,
 against which standard) and the decision log (which signal produced it). The
 generation rail is the anti-synthetic rule above; scripts/persona-lint.mjs checks
-its mechanical half. The full
-hire flow is references/find-skills-reach.md (section "Hiring an expert persona"); worked example hires live under
-references/personas/examples/.
+its mechanical half. A hire
+needs a named gap that no roster persona anchors, never a wish to look thorough, and a hire that fails
+the lint is not seated. Worked example hires live under references/personas/examples/; they were written
+for other projects, so each is a pattern and not a file to install.
 
 A hire becomes a runnable agent the same way a roster persona does, so its
 dispatch is not assembled by hand:
@@ -372,7 +373,7 @@ propose  -> the block in the Stage 2 plan. The plan approval ratifies the person
             it is not the consent to seat it, which Stage 10 asks for on its own
 assemble -> references/personas/<project>-primary.md, from the ten-part template:
             mandate from Q2; anchors from Q3; the shared destructive floor
-            VERBATIM (so the guard matches it identically) plus the specific
+            VERBATIM (the lint compares it word for word) plus the specific
             layer from Q4; voice from Q5; register from Q1 shapes the
             swarm_and_voice section; an evidence contract is REQUIRED (the
             rail is anchor AND evidence contract); a Reasoning section is REQUIRED;
@@ -383,15 +384,8 @@ assemble -> references/personas/<project>-primary.md, from the ten-part template
 lint     -> node scripts/persona-lint.mjs references/personas/<project>-primary.md
             # must PASS before the seat is written; a FAIL goes back to the proposal
             # and names what failed
-seat     -> at Stage 10, on the person's yes, write .claude/active-persona.json
-            (persona id, title, anchors, both anti-behavior layers)
-read     -> the seat is read through the CLAUDE.md line that names the persona file, and
-            through the seat-surface template hook (hooks/README.md, section "The files"),
-            which puts the persona (identity, anchors, declared anti-behaviors) in context at
-            each session start where the plan wired it; the orient hooks surface the code graph
-            and prose memory the same way
-enforce  -> nothing blocks: the seat is read and binds Claude, and the review lenses and the
-            cold verifier check the work against it
+seat     -> at Stage 10, on the person's yes; what the seat file holds, who reads it, and that
+            nothing blocks on it are in references/setup-workflow.md, Stage 10
 ```
 
 ### The rail, satisfied with consent (the load-bearing rule)

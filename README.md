@@ -20,8 +20,6 @@ language.
   spec for your approval, plans the work, builds it with agents in parallel, reviews it for security,
   privacy and test coverage, has a fresh agent verify it cold, and commits it with a record of what
   was done and how to undo it.
-- **Autopilot.** For something that should keep running on its own (a loop, a goal, a scheduled
-  routine), Eidolon asks a few questions and writes the exact setup for you to approve.
 
 ## Quickstart
 
@@ -95,7 +93,7 @@ spec (you approve) -> wave plan -> parallel build -> gate -> review lenses -> up
 - **Tiers.** Small, easy-to-undo changes run lean with no stops. Standard work stops twice: to approve
   the spec and for a final review. High-risk work (auth, payments, personal data, a public surface, a
   migration) also stops to approve the plan.
-- **Agents.** `agents/` holds 17 runnable agent files made from the persona roster in
+- **Agents.** `agents/` holds 16 runnable agent files made from the persona roster in
   `references/personas/`: builders, reviewers, a red and a blue security pair, and a verifier. Each
   has only the tools its role needs.
 - **Executor.** [`workflows/eidolon-pipeline.js`](workflows/eidolon-pipeline.js) runs the build, the

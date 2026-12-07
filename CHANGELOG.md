@@ -25,7 +25,15 @@ Removed:
   path it names;
 - running a standard or high-risk build by direct dispatch on a host with no Workflow tool. Such a
   build needs the tool (Claude Code 2.1.154 or newer) and stops with a message without it. Trivial
-  work is still dispatched directly.
+  work is still dispatched directly;
+- autopilot mode (`/eidolon loop|goal|routine`), with `references/loop-suite.md` and
+  `references/autopilot-guide.md`. Claude Code's own `/loop`, `/goal` and `/schedule` do that work,
+  and Eidolon names them and stops there. It has two modes, setup and build;
+- `references/engineering-principles.md` and `references/find-skills-reach.md`, and the `skill-scout`
+  agent with them. The roster has 16 agent files. Setup names a gap that no generated skill covers
+  and installs nothing for it;
+- from the references that stay, each rule that another file already states. The cut ledger at the
+  end of the decision record lists every file with its size before and after and the reason.
 
 What the pack did, what covers each part now and what nothing covers any more is the table at the
 end of `docs/migrating-from-the-guard-pack.md`. In short: no hook checks a tool call unless you chose
@@ -42,6 +50,13 @@ Changed:
 - `references/current-platform-contract.md` has a section "Isolation" with what Claude Code's
   documentation said on 2026-12-07: the sandbox runs on macOS, Linux and WSL2 and not on native
   Windows, it wraps shell commands only, and a deny rule blocks in every permission mode;
+- `references/current-platform-contract.md` also has a section "Unattended runs": what `/loop`,
+  `/goal` and `/schedule` do and what each needs, as the documentation said on 2026-12-07;
+- `references/security-policy.md` has the rule that lived only in `find-skills-reach.md`
+  (`default_deny`, `skill_or_plugin`): a skill or a plugin from outside is read at one commit, the
+  question lists what runs on install there, and the install comes from a checkout of that commit;
+- `references/glossary.md` loses the ten entries whose terms no longer exist (autopilot, the loop
+  suite, the scout and seven more);
 - `scripts/eidolon-audit.mjs` checks the paths that every document names (the root guides,
   `hooks/README.md`, the references and the agent files), where it read `SKILL.md` alone;
 - `references/security-policy.md`, `references/antibehavior-catalog.md`, the persona template and

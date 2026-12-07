@@ -29,11 +29,11 @@ Three states:
 | 2026-06-13-uncertainty-research-swarm-ladder.md | In force in part | The ladder holds (references/conductor-standard.md section 9); the model cascade by version is replaced by 2026-12-01 (aliases only) |
 | 2026-06-11-hardened-automine.md | In force in part | The memory-sync template (hooks/memory-sync.post-commit.sh) remains, unwired by default |
 | 2026-06-11-consent-gated-superagent.md | Superseded | The mechanism it describes is not in the tree on 2026-12-01; the consent moments in force are in SKILL.md and references/conductor-standard.md section 8 |
-| 2026-06-10-operating-discipline-expediter-lock.md | In force in part | The operating discipline and the Expediter lock hold as persona text; the hook that enforced the lock left with the guard pack (2026-12-07); the advisor guard is not in the tree; the loop suite's fixed lease is replaced by 2026-12-01 |
+| 2026-06-10-operating-discipline-expediter-lock.md | In force in part | The operating discipline and the Expediter lock hold as persona text; the hook that enforced the lock left with the guard pack (2026-12-07); the advisor guard is not in the tree; the loop suite's fixed lease was replaced by 2026-12-01, and the loop suite left with autopilot mode in 0.3 (2026-12-07) |
 | 2026-06-09-seat-time-anchor.md | In force | No anchor, no seat (scripts/persona-lint.mjs; the hook that also checked it left with the guard pack, 2026-12-07) |
 | 2026-06-09-ai-review-receipt.md | Superseded | The review receipt ceremony was removed by the 2026-10-13 re-cut |
 | 2026-06-08-v2-step6-catalog-hooks-scaling.md | History | Build log; the catalog is references/antibehavior-catalog.md; the hooks it built left with the guard pack (2026-12-07) |
-| 2026-06-08-v2-step5-expert-hiring.md | History | Build log; hiring today: references/find-skills-reach.md |
+| 2026-06-08-v2-step5-expert-hiring.md | History | Build log; hiring today: references/persona-template.md, section "Hiring an expert (per-persona generation)"; the find-skills reach and the scout left in 0.3 (2026-12-07) |
 | 2026-06-08-v2-step4-ship-and-upload.md | History | Build log; the ship swarm today: references/review-swarms.md |
 | 2026-06-08-v2-step3-review-breadth.md | History | Build log |
 | 2026-06-08-v2-step2a-engineering-personas.md | History | Build log; the roster today: references/personas/ and agents/ |

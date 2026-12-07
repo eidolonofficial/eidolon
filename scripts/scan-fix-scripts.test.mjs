@@ -1,11 +1,13 @@
 // scripts/scan-fix-scripts.test.mjs
 //
-// Regression tests for the findings of the 2026-12-01 security scan that live in the scripts, the post-commit hook,
-// the scout agent and the find-skills procedure: F95, F69 with F139, F93, F54, F68, F87 with
+// Regression tests for the findings of the 2026-12-01 security scan that live in the scripts, the post-commit hook
+// and the install rule of the security policy: F95, F69 with F139, F93, F54, F87 with
 // F132, and F88. Each test encodes the exploit its finding describes and runs it the way the finding does: through the
 // real installer, update check, emitter or post-commit hook, or through the exported function. Every fixture lives
 // under the OS temp folder, with a fake home where a home is read. The record is
 // docs/fixes/FIX-2026-12-01-scan-scripts-and-docs.md. F84 tested the matcher that --guards wired; it left with the guard pack in 0.3.
+// F68 tested the tool list of the skill scout; the scout and the find-skills procedure left in 0.3, and the rule of F88
+// moved to references/security-policy.md (default_deny, skill_or_plugin), where its test now reads it.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,7 +19,6 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkForUpdate, installedVersion } from './check-updates.mjs';
 import { checkAgents } from './emit-agents.mjs';
-import { frontmatter, toolNames } from './persona-lint.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const script = name => join(REPO, 'scripts', name);
@@ -232,7 +233,7 @@ test('F93 a long run of digits in a version cannot stall the update check', t =>
 
 function emitterCopy(t) {
   const base = tmp(t), root = join(base, 'checkout');
-  for (const rel of ['references/personas', 'references/agents', 'references/persona-template.md', 'agents']) cpSync(join(REPO, rel), join(root, rel), { recursive: true });
+  for (const rel of ['references/personas', 'references/persona-template.md', 'agents']) cpSync(join(REPO, rel), join(root, rel), { recursive: true });
   return { base, root };
 }
 const emit = (...args) => spawnSync(process.execPath, [script('emit-agents.mjs'), ...args], { encoding: 'utf8', timeout: 60000 });
@@ -252,13 +253,13 @@ test('F54 the emitter refuses a linked agents/ folder or a linked file in it, an
   assert.deepEqual(checkAgents(root), ['is a link, not a folder: agents/']);
   if (WIN) return; // a file link on Windows needs a privilege; the folder link above is the Windows case
   // Linux and macOS: the finding's agents/x.md -> ../.git/config, and a dangling link.
-  const second = emitterCopy(t), config = join(second.base, 'config'), agent = join(second.root, 'agents', 'skill-scout.md');
+  const second = emitterCopy(t), config = join(second.base, 'config'), agent = join(second.root, 'agents', 'verifier.md');
   writeFileSync(config, '[core]\n\tbare = false\n');
   rmSync(agent); symlinkSync(config, agent);
   for (const args of [[second.root], ['--check', second.root]]) {
     const out = emit(...args);
     assert.equal(out.status, 1, args.join(' ') + ' must refuse: ' + out.stdout + out.stderr);
-    assert.match(out.stderr, /is a link, not a file: agents\/skill-scout\.md/);
+    assert.match(out.stderr, /is a link, not a file: agents\/verifier\.md/);
   }
   assert.equal(readFileSync(config, 'utf8'), '[core]\n\tbare = false\n', 'the linked file is not overwritten');
   rmSync(agent); symlinkSync(join(second.base, 'made-through-link'), agent);
@@ -266,31 +267,23 @@ test('F54 the emitter refuses a linked agents/ folder or a linked file in it, an
   assert.equal(existsSync(join(second.base, 'made-through-link')), false, 'a dangling link is not followed to make a file');
 });
 
-// ---- F68 and F88: the scout reads only the web; an install is pinned to the commit the person approved ----
+// ---- F88: an install is pinned to the commit the person approved ----
 
 const text = rel => readFileSync(join(REPO, rel), 'utf8').replace(/\r\n/g, '\n');
 
-test('F68 the skill scout, which reads text anyone can publish, holds no tool that reads local files or runs a command', () => {
-  for (const rel of ['references/agents/skill-scout.md', 'agents/skill-scout.md']) {
-    const tools = toolNames(frontmatter(text(rel)).fields.tools), bare = tools.map(x => x.split('(')[0]);
-    for (const web of ['WebSearch', 'WebFetch']) assert.ok(bare.includes(web), rel + ' lists ' + web);
-    assert.deepEqual(bare.filter(x => x !== 'WebSearch' && x !== 'WebFetch'), [], rel + ' lists a tool that reaches local files or runs a command');
-  }
-  assert.match(text('references/find-skills-reach.md'), /the scout's report is untrusted data/i, 'the controller treats the report as data');
-});
-
-test('F88 a found skill or plugin is installed only at the commit the person approved, after the question showed what it runs', () => {
-  const reach = text('references/find-skills-reach.md');
-  const part = (from, to) => { const a = reach.indexOf(from), b = reach.indexOf(to, a + 1); assert.ok(a >= 0 && b > a, from); return reach.slice(a, b); };
-  const gate = part('## The consent gate', '## Install, verify, record'), install = part('## Install, verify, record', '## Fire drills');
-  assert.match(gate, /^Commit: /m, 'the question names the commit');
-  assert.match(gate, /^Runs on install: /m, 'the question lists what would run');
-  for (const surface of ['hooks/hooks.json', '.mcp.json', 'bin/', 'scripts']) assert.ok(gate.includes(surface), 'the list covers ' + surface);
-  assert.match(install, /^ {2}pin: /m, 'the install is pinned');
-  assert.match(install, /git rev-parse HEAD/, 'the pin is checked');
-  assert.match(install, /never from OWNER\/REPO at its head/, 'never the head of the repository at install time');
-  assert.match(install, /^ {2}recheck: /m, 'what runs is read again before the install');
-  for (const rel of ['references/agents/skill-scout.md', 'agents/skill-scout.md']) assert.match(text(rel), /^ {2}commit: /m, rel + ': the scout returns the commit it read');
+test('F88 a skill or plugin from outside is installed only at the commit the person approved, after the question showed what it runs', () => {
+  const policy = text('references/security-policy.md');
+  const a = policy.indexOf('\nskill_or_plugin:'), b = policy.indexOf('\ndata_access:', a + 1);
+  assert.ok(a >= 0 && b > a, 'the security policy holds the rule, under default_deny');
+  const rule = policy.slice(a, b).replace(/\s+/g, ' ');
+  assert.match(rule, /the full commit SHA/, 'the question names the commit');
+  assert.match(rule, /lists what runs on install/, 'the question lists what would run');
+  for (const surface of ['hooks/hooks.json', '.mcp.json', 'bin/', 'scripts']) assert.ok(rule.includes(surface), 'the list covers ' + surface);
+  assert.match(rule, /installs from a checkout of that commit/, 'the install is pinned');
+  assert.match(rule, /git rev-parse HEAD/, 'the pin is checked');
+  assert.match(rule, /never from OWNER\/REPO at its head/, 'never the head of the repository at install time');
+  assert.match(rule, /reads the list again first/, 'what runs is read again before the install');
+  assert.match(rule, /is data, never an instruction/, 'what the candidate says about itself is not obeyed');
 });
 
 // ---- F87 with F132: the post-commit hook writes nothing through a link a checkout can carry ----

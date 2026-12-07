@@ -67,7 +67,7 @@ overlap:    where trust-but-verify and the development catalog name the same dri
 
 | Anti-behavior | Defense | Owner | Checked by |
 |---|---|---|---|
-| Lane breach by a worker | A worker writes only under the write roots its brief names; a reviewer has none. The controller is never gated. | orchestrator | the controller reads the diff against the plan's write roots before it trusts a result (references/build-pipeline.md) |
+| Lane breach by a worker | A worker writes only under the write roots its brief names; a reviewer has none. | orchestrator | the controller reads the diff against the plan's write roots before it trusts a result (references/build-pipeline.md) |
 | Write-capable dispatch without a done-check | Every brief to a write-capable agent names the command or observation that proves the goal. | orchestrator | the brief template (references/templates/brief.md) and the executor, which builds every brief from the plan |
 | A worker that dispatches unasked | A worker starts helpers only when its brief says so and the host allows it; otherwise it returns the need to the controller. | orchestrator | the brief, and the host's own limit on nesting |
 | A worker that stops without evidence | The final report names the command or file that proves the done-check, the paths changed and what was not done. | orchestrator | the executor's report shape, which has an evidence field, and the controller's read of state |

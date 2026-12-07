@@ -1,8 +1,8 @@
 # Skill authoring (Eidolon self-authored skills)
 
-When the loop's task-analysis records or recon surface a recurring, PROVEN capability gap
+When the project's records or recon surface a recurring, PROVEN capability gap
 that no installed skill covers, Eidolon authors a skill for itself, the way it hires a
-persona (references/find-skills-reach.md, "Hiring an expert persona"). Authoring is gated
+persona (references/persona-template.md, section "Hiring an expert (per-persona generation)"). Authoring is gated
 end to end: a skill never reaches a live directory un-linted, un-tested, or un-consented.
 The rail is "no trigger, no eval, no skill."
 
@@ -16,9 +16,8 @@ the defects hidden tests catch, ~26% of real skills carry an injection vulnerabi
 
 ```yaml
 # why: the frequency of a proven pattern is the trigger, never a hunch
-trigger:     a pattern solved and OBSERVED >= N times across the loop's task-analysis records
-             (loop-suite.md, "The cognition loop"), docs/fixes/, and mempalace, with no
-             installed skill covering it
+trigger:     a pattern solved and OBSERVED >= N times across docs/fixes/, docs/insights/ and
+             mempalace, with no installed skill covering it
 not_trigger: a guess about a future need; speculative authoring is worse than nothing
 ```
 
@@ -36,7 +35,8 @@ not_trigger: a guess about a future need; speculative authoring is worse than no
 5_consent:   ONE AskUserQuestion at the controller (a subagent cannot pause the human). On yes,
              install to the target .claude/skills/<name>/ (or ~/.claude/skills/learned/ for user
              scope), record in CREDITS.md and the decision log; verify the host discovers it
-6_govern:    the memory-audit wave (loop-suite.md) extends to the skill library: merge
+6_govern:    the memory audit extends to the skill library (references/conductor-standard.md,
+             section "7. Reading ahead (the spec foundry)"): merge
              duplicates, prune the consistently-unused, flag a skill that encoded a single run's
              literals (file names, paths, magic numbers) as stale
 ```
@@ -106,9 +106,8 @@ full_autonomy:       the consent gate stays human; auto-install is not done
 ## Where this is grounded
 
 The validator is `scripts/skill-lint.mjs` (the skill analog of `scripts/persona-lint.mjs`);
-the maker is `references/personas/skill-author.md`; the discover, decide, install, verify,
-attribute flow it reuses is `references/find-skills-reach.md`; the frequency signal comes
-from the loop's task-analysis records (`references/loop-suite.md`). The worked example is
+the maker is `references/personas/skill-author.md`; the frequency signal comes from the
+project's fix and insight logs. The worked example is
 `references/example-skill/SKILL.md`. The safety constraints are grounded in the
 self-generating-skill prior art (Voyager's verified library, MUSE-Autoskill's test-gated
 registration, EvolveTool-Bench's one-shot-is-worse finding, SkillAttack's injection survey,
