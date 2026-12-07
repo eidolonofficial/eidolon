@@ -101,7 +101,7 @@ repeats:         a stop repeats when what it approved changes: a changed spec, o
 
 ```yaml
 # why: BUILD, GATE, REVIEW and FIX are the same stages on either path; the script runs them with no controller
-#      turn between agents, and direct dispatch runs them where the host has no Workflow tool
+#      turn between agents, and direct dispatch runs them for trivial work and for a round that falls after the script
 script:   workflows/eidolon-pipeline.js, a Workflow script (references/current-platform-contract.md,
           section "Workflow scripts")
 stages:   every chain at once and the steps of one chain in order (a chain is an ordered list of work
@@ -116,8 +116,9 @@ path_b:   the same stages by direct Agent dispatch, with the same prompts: one m
           step of every chain, and each later step follows its predecessor's completion notice; the
           controller runs the gate itself; one message starts every lens; a fix round is one fixer
           under fixFence, the gate again, and a fresh reviewer, seated as verifier, on the fixed findings
-choose:   Path A at standard and high_risk when the host has the Workflow tool; Path B otherwise, and
-          at trivial
+choose:   Path A at standard and high_risk; Path B at trivial. Path A needs the Workflow tool (Claude Code
+          2.1.154 or newer): where the tool is missing or refuses to start, say so and stop. A standard or
+          high_risk build is not run by direct dispatch in its place
 one_tree: the script has no worktree option: every agent it starts works in the caller tree, so chains
           have disjoint write roots and items that overlap share one chain in order; work that needs
           worktree isolation is dispatched directly and merged by the controller before any gate, and
@@ -278,13 +279,14 @@ isolation:    references/cross-session.md: VERIFY in a separate session
 queues:       references/loop-suite.md: a queue of work items ground one wave per run
 hiring:       references/find-skills-reach.md, section "Hiring an expert persona"
 host:         references/current-platform-contract.md: what the host does; it wins over a dated claim here
-guard_pack:   hooks/README.md: the opt-in example hooks, defense in depth and never a sandbox;
-              references/hook-generation.md for a project's own rules
+rules:        references/hook-generation.md: a project's own rules and the isolation advice; hooks/README.md:
+              the template hooks, defense in depth and never a sandbox
 policy:       references/security-policy.md and references/antibehavior-catalog.md
 teaching:     references/explain-mode.md: plain-language explanation at any stage on request
 history:      under the skill root, docs/spec/2026-06-08-eidolon-swarm-retrofit-design.md is the original
               design; docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md records
-              what 0.2 changed in it, and wins where the two differ
+              what 0.2 changed in it, and docs/decisions/2026-12-07-v0.3-small-plugin.md what 0.3 removed;
+              the newer record wins where they differ
 ```
 
 ## What you must do in build mode

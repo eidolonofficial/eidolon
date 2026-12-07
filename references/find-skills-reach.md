@@ -177,7 +177,7 @@ retool:    the expert's skill loadout comes from the installed registry first; r
 ```
 
 - Hire the moment recon names a gap; the rail filters, the conductor (the main session; references/glossary.md) does not pre-self-censor.
-- Bound the hire from its first action: the shared destructive floor plus domain anti-behaviors. hooks/persona-conduct-guard.mjs is the example guard that checks them when the guard pack (the opt-in hooks in hooks/) is installed; without it they still bind the hire and nothing blocks.
+- Bound the hire from its first action: the shared destructive floor plus domain anti-behaviors. They bind the hire, and no hook checks them.
 - The three worked hires under `references/personas/examples/` show what a generated expert looks like; they were written for other projects, so treat each as a pattern and not as a file to install.
 
 ## Where this is grounded

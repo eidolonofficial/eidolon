@@ -1,7 +1,8 @@
 // scripts/eidolon-audit.mjs
 //
-// Audits the eidolon harness's own integrity: every reference SKILL.md names resolves
-// to a real file, every persona passes the anti-synthetic rail, and every hook that a
+// Audits the eidolon harness's own integrity: every path that a document names resolves
+// to a real file (the router, the root guides, the hooks guide, every reference and every
+// agent file), every persona passes the anti-synthetic rail, and every hook that a
 // settings file wires exists. This repository wires none of its own hooks, and since
 // 0.3 the installer wires none either, so the settings check is the whole hook check.
 // Node built-ins only; read-only; reports, never fixes.
@@ -25,14 +26,28 @@ export function extractRefs(text) {
   return [...new Set(String(text).match(re) || [])];
 }
 
+// The documents whose path references must resolve. Until 0.3 this was SKILL.md alone, so a reference could go on
+// naming a file after it was deleted. references/personas/examples/ is left out: those personas describe other
+// projects and name those projects' files.
+function documents(root) {
+  const out = ["SKILL.md", "README.md", "CLAUDE.md", "hooks/README.md"].filter((f) => existsSync(join(root, f)));
+  for (const dir of ["references", "agents"]) {
+    if (!existsSync(join(root, dir))) continue;
+    for (const f of readdirSync(join(root, dir), { recursive: true }).map(String).sort()) {
+      const rel = dir + "/" + f.replaceAll("\\", "/");
+      if (rel.endsWith(".md") && !rel.startsWith("references/personas/examples/")) out.push(rel);
+    }
+  }
+  return out;
+}
+
 export function auditRepo(root) {
   const problems = [];
 
-  // 1. reference integrity: every path SKILL.md names must exist
-  const skillPath = join(root, "SKILL.md");
-  if (existsSync(skillPath)) {
-    for (const ref of extractRefs(readFileSync(skillPath, "utf8"))) {
-      if (!existsSync(join(root, ref))) problems.push("SKILL.md references a missing file: " + ref);
+  // 1. reference integrity: every path that a document names must exist
+  for (const doc of documents(root)) {
+    for (const ref of extractRefs(readFileSync(join(root, doc), "utf8"))) {
+      if (!existsSync(join(root, ref))) problems.push(doc + " references a missing file: " + ref);
     }
   }
 

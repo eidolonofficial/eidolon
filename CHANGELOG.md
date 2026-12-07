@@ -1,5 +1,60 @@
 # Changelog
 
+## v0.3.0 (unreleased)
+
+Eidolon becomes a small plugin. The guard pack and its shell parser are retired, and isolation is
+left to Claude Code: permission deny rules, git, and the sandbox or a container where the platform
+has one. The decision record is `docs/decisions/2026-12-07-v0.3-small-plugin.md`.
+
+Before you update a project that 0.1.x installed, or that 0.2 installed with `--guards`: that
+project still runs the pack's hooks, and the pack wrote them with `"onFailure": "block"`. Replace or
+delete its skill folder while those entries are in the settings, and Claude Code 2.1.295 or newer
+blocks every shell, write and agent call in that project. Take the wiring out first, with the 0.2.0
+installer. `docs/migrating-from-the-guard-pack.md` has the commands, and the recovery for a project
+that is already blocked. The 0.3 installer checks this itself: it refuses such a project, writes
+nothing and prints the commands. A project that 0.2 installed without `--guards` has nothing to do.
+
+Removed:
+- the guard pack: the shell parser `hooks/shell-operation.mjs`, the six hook handlers
+  (`guard-bash`, `guard-write`, `guard-dispatch`, `post-tool-entry`, `subagent-start`,
+  `subagent-stop`), every guard they ran, the deny floor and the policy manifest. That is 24 files
+  of `hooks/` and 29 test files;
+- the installer options `--guards`, `--unwire` and `--work-type`. Each is refused by name. 0.3
+  carries no unwire code: the published 0.2.0 installer is the one that unwires;
+- `scripts/hooks-readme-check.mjs`. `hooks/README.md` is written by hand, and the audit checks every
+  path it names;
+- running a standard or high-risk build by direct dispatch on a host with no Workflow tool. Such a
+  build needs the tool (Claude Code 2.1.154 or newer) and stops with a message without it. Trivial
+  work is still dispatched directly.
+
+What the pack did, what covers each part now and what nothing covers any more is the table at the
+end of `docs/migrating-from-the-guard-pack.md`. In short: no hook checks a tool call unless you chose
+a rule for it, and no rule is a boundary.
+
+Changed:
+- `scripts/install.mjs` refuses a `--project` install over a project that is still wired: a hook
+  entry in `.claude/settings.json` or `.claude/settings.local.json` that runs a retired or missing
+  file of the installed skill, or a policy manifest that still lists a configuration. It lists what
+  it found, and no option overrides it;
+- `references/hook-generation.md` offers the deny rules that the pack used to write (a force push,
+  a `core.hooksPath` change, `filter-branch`, `filter-repo`, an edit of the local settings file),
+  each for the Bash and the PowerShell tool, and has a section "Isolation" for what setup prints;
+- `references/current-platform-contract.md` has a section "Isolation" with what Claude Code's
+  documentation said on 2026-12-07: the sandbox runs on macOS, Linux and WSL2 and not on native
+  Windows, it wraps shell commands only, and a deny rule blocks in every permission mode;
+- `scripts/eidolon-audit.mjs` checks the paths that every document names (the root guides,
+  `hooks/README.md`, the references and the agent files), where it read `SKILL.md` alone;
+- `references/security-policy.md`, `references/antibehavior-catalog.md`, the persona template and
+  the conductor persona name the check that catches a miss, where they named a guard.
+
+Kept:
+- the setup and build procedures, the wave plan, the brief contract, the consent moments and the
+  fix loop of at most two rounds;
+- the build executor `workflows/eidolon-pipeline.js` and the agent roster in `agents/`;
+- the template hooks (session save and restore, seat surface, the three orient hooks, the
+  post-commit memory sync), `hooks/starter-guard.mjs` and `hooks/trusted-exe.mjs`;
+- the installer's preview, digest and backup, and its refusals.
+
 ## v0.2.0 (2026-12-01)
 
 The guard pack becomes an opt-in example, Eidolon generates a project's own safety rules,

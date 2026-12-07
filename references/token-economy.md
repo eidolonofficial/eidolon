@@ -22,7 +22,7 @@ local_only:       a tool enters this list only if the text it touches stays on t
                   an opt-out beacon that carries no content is acceptable, a cloud pass is not
 high_trust:       anything that rewrites a tool call or its result before the model sees it
                   (a hook, a proxy) is a trust boundary: pin its version and read its diff before an upgrade;
-                  when the guard pack (the opt-in example hooks, hooks/README.md) is installed, never remove it to save tokens
+                  never remove a safety rule the person chose (references/hook-generation.md) to save tokens
 pinned:           every install is pinned and reviewed first, as references/security-policy.md
                   (default_deny, new_dependency) and references/find-skills-reach.md require: the
                   controller picks one release (a tag or a full commit SHA for a repository or a

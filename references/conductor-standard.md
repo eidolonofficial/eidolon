@@ -70,19 +70,7 @@ nesting:       a worker may dispatch its own helpers when its brief says so, wit
 ```
 
 - When the stated count cannot cover the work, say what remains and ask once: raise the count or narrow the scope.
-
-```yaml
-# why: the opt-in guard pack (the example hooks in hooks/, wired only by scripts/install.mjs --guards)
-#      is stricter than this standard; these are properties of the pack, not rules of the standard
-plan_ask:        asks before a write-capable dispatch (one to an agent that can write files) when
-                 no plan file in .claude/waves/ is newer than the session
-done_check_ask:  asks on a write-capable brief with no line that starts "Done-check:"
-worker_dispatch: blocks a worker that dispatches, so nesting is off while the pack is wired
-destructive_ask: asks on a dispatch whose text names destructive, deploy or sensitive-data work
-log:             writes each dispatch, with its model and effort, to .claude/.dispatch-log.jsonl
-posture:         defense in depth made of lexical checks, never a sandbox; the details and the
-                 known gaps are in hooks/README.md
-```
+- No hook checks a dispatch. The plan, the done-check and the consent moments are the controller's to hold.
 
 ## 3. Personas and briefs
 

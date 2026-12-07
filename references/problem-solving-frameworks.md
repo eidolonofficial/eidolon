@@ -2,7 +2,7 @@
 
 Where a seated persona, and above all the house persona built at Stage 2.5, gets its
 root-cause method. Adapted from the owner's trust-but-verify skill
-(`references/rca-frameworks.md`, MIT, credited in CREDITS.md), trimmed to the selection
+(its `rca-frameworks.md` reference, MIT, credited in CREDITS.md), trimmed to the selection
 rule and the procedures. The worked examples stay in that repository.
 
 ## Why a named framework

@@ -62,14 +62,17 @@ orchestration:
   personas:   every pipeline dispatch seats a roster persona (agents/, or eidolon:NAME from the plugin); the Expediter seat is the main session's only
   brief:      every dispatch carries the brief contract (references/templates/brief.md) and a line that starts "Done-check:"
   models:     model and effort per role come from the persona's agent file, named by alias (conductor-standard.md section 4)
-  executor:   workflows/eidolon-pipeline.js where the host has the Workflow tool, the same stages by direct dispatch where it does not
+  executor:   workflows/eidolon-pipeline.js on the Workflow tool, which a standard or high_risk build needs (Claude Code 2.1.154 or newer);
+              trivial work is dispatched directly
   fix_loop:   at most two fix rounds; a third red re-plans
   stops:      a build stops for the person only at its tier's stops and at a consent moment (references/build-pipeline.md)
 safety_rules:
-  default:  Eidolon wires no hooks; setup generates the rules the person chooses (references/hook-generation.md)
-  pack:     the example guard pack in hooks/ is opt-in and frozen at 0.2.0 (no new checks; its gaps are listed): scripts/install.mjs
-            --guards wires it and --unwire removes it; a person runs both. For isolation, point to the sandbox, permission rules and git
-  posture:  every hook, generated or shipped, is a lexical check on one tool call: defense in depth, never a sandbox (hooks/README.md)
+  default:   Eidolon wires no hooks; setup generates the rules the person chooses (references/hook-generation.md)
+  isolation: not Eidolon's job. Permission deny rules, git, and Claude Code's sandbox or a container where the platform has one
+             (the sandbox does not run on native Windows); setup prints that advice and changes no such setting
+  retired:   the guard pack of 0.1 and 0.2 is gone, and the installer refuses a project that still runs it
+             (docs/migrating-from-the-guard-pack.md)
+  posture:   every hook, generated or template, is a lexical check on one tool call: defense in depth, never a sandbox (hooks/README.md)
 ```
 
 ## What you must do when invoked
@@ -85,6 +88,8 @@ safety_rules:
    the user copy, with ` .` added for a project copy. Keep one copy per machine: a user copy wins over a
    project copy of the same name (references/current-platform-contract.md). Without Node, give the
    release link from that line. On no, or on any skipped line, continue and do not ask again this session.
+   If the update is refused because the project still runs the retired guard pack, give the person the refusal as it
+   is printed: the unwire is theirs to run in a terminal.
 3. Pick the mode from the request and say which. Read the owning reference in full before acting on
    it, once per session and again after a compaction.
 4. Follow its stages in order; a flag skips only the stage it names. Setup stops once, for approval of
@@ -102,7 +107,7 @@ safety_rules:
 # why: every reference by path with the one thing it owns; open the one the task needs
 start:
   references/glossary.md: every Eidolon term in plain words
-  docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md: what 0.2 changed, what it kept, and why
+  docs/decisions/2026-12-07-v0.3-small-plugin.md: what 0.3 removed, what it kept, and why
 procedures:
   references/setup-workflow.md: the setup stages, from recon to a seated persona, with one plan approval
   references/build-pipeline.md: the spec-to-close pipeline, tiers and stops, the executor, dispatch assembly
@@ -133,8 +138,8 @@ skills:
 safety:
   references/security-policy.md: what an agent reads before sensitive work
   references/security-swarm.md: the red and blue method and the anti-handwave gates
-  references/antibehavior-catalog.md: each drift, its owner, and the example guard that covers it when the pack is installed
-  hooks/README.md: the opt-in example guard pack: wiring, evaluators, lanes and known gaps
+  references/antibehavior-catalog.md: each drift, its owner, and the check that catches a miss
+  hooks/README.md: the template hooks and the starter guard: what each does, how a hook answers, known limits
 host:
   references/current-platform-contract.md: verified host behavior; wins over dated claims elsewhere
   references/git-hooks-path.md: effective Git hook paths for recon, capture and verify
@@ -147,5 +152,5 @@ host:
 ```bash
 node --test "hooks/*.test.mjs" "scripts/*.test.mjs"   # the suites; 0 fail
 node scripts/selfcheck.mjs                            # hooks parse, agents match personas, no em or en dash
-node scripts/eidolon-audit.mjs                        # every path named here resolves; personas pass the rail
+node scripts/eidolon-audit.mjs                        # every path a document names resolves; personas pass the rail
 ```

@@ -1,6 +1,6 @@
 # Eidolon setup reference
 
-Setup reads the project, shows one plan, and after one yes writes what Claude needs to work in it: a CLAUDE.md, skills and commands, agent files, the safety rules the person picked, and optional memory and MCP wiring. It does not install the guard pack (the opt-in example hooks in hooks/), change effort, model or permission-mode settings, build a work item, or deploy.
+Setup reads the project, shows one plan, and after one yes writes what Claude needs to work in it: a CLAUDE.md, skills and commands, agent files, the safety rules the person picked, and optional memory and MCP wiring. It does not change effort, model, sandbox or permission-mode settings, build a work item, or deploy.
 
 ```yaml
 # why: a first-time user can follow ten stages when there is one approval and every other stop is a consent moment
@@ -166,8 +166,8 @@ scout:   agents/skill-scout.md is copied the same way (or eidolon:skill-scout is
 tools:   each file already carries its tools, model and effort, set by the emitter; setup adds nothing to them
 nesting: whether a worker (a dispatched agent) may start helpers follows the host and its brief, the prompt it
          starts from (references/conductor-standard.md, section "2. Dispatch and the wave plan")
-lanes:   .claude/agent-scopes.json, the folders each worker may write to, is read only by the guard pack
-         (hooks/README.md, section "Write lanes"); write it only in a project that wires the pack
+roots:   the folders a worker may write to are the write roots of its brief; no file records them and no hook
+         checks them, so the controller reads the diff against them (references/build-pipeline.md, section "Executor")
 ```
 
 - Never write or edit agent frontmatter by hand.
@@ -180,10 +180,9 @@ procedure:     references/hook-generation.md; the Stage 2 plan carried its menu,
 writes:        only what the plan showed: permission rules in .claude/settings.json, hookify rule files
                (.claude/hookify.NAME.local.md), or one native guard at .claude/hooks/NAME.mjs with its settings entry
 fired:         every rule is fired once with a sample event, and its result read, before it is reported
-guard_pack:    the six example hooks in hooks/ with permission deny rules and a policy manifest; opt-in, frozen at 0.2.0
-               (its gaps are listed in hooks/README.md), and never copied or wired by setup. A person adds it with scripts/install.mjs --guards and removes it with
-               --unwire (hook-generation.md, section "The full guard pack")
-session_hooks: the advisory hooks in hooks/README.md, section "Template hooks", reach a project the same way as a
+isolation:     the plan prints the isolation advice for the platform recon found (hook-generation.md, section "Isolation"):
+               deny rules, git, and the sandbox or a container where the platform has one. Setup changes no such setting
+session_hooks: the advisory hooks in hooks/README.md, section "The files", reach a project the same way as a
                native guard: a copy under .claude/hooks/ and a settings entry the plan showed (Stages 7 and 10)
 posture:       every one of these is a lexical check on a tool call: defense in depth, never a sandbox
 ```
@@ -297,11 +296,9 @@ seat_ask: one AskUserQuestion with a plain-language summary of the persona: [Sea
 seat:     on the yes, and only for a persona that passed Stage 9's lint, write .claude/active-persona.json (persona id,
           title, anchors, and both anti-behavior layers: the shared destructive floor and the persona's own lines)
 read_by:  the CLAUDE.md line that names the persona file; the seat-surface template hook (hooks/README.md, section
-          "Template hooks"), when the plan wired it, which puts the seat in context at each session start. Enforcing the
-          seat's anti-behaviors on each tool call is persona-conduct-guard's job, and it does that only when the guard
-          pack is installed; without the pack the seat is read and binds Claude, and nothing blocks
-registry: .claude/eidolon-manifest.yaml, below; where the guard pack is wired it protects that file, so give the
-          person the text to save
+          "The files"), when the plan wired it, which puts the seat in context at each session start. Nothing blocks
+          on the seat: it is read and binds Claude, and the review lenses and the cold verifier check the work
+registry: .claude/eidolon-manifest.yaml, below
 logs:     docs/fixes/ and docs/insights/, for what broke and what worked
 ```
 

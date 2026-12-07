@@ -1,7 +1,7 @@
 // hooks/starter-guard.mjs
 //
-// A starting point for a project hook of your own. It is a template: nothing wires it, and it is not part of the
-// managed Eidolon guard pack. It imports nothing, so it works wherever it is copied.
+// A starting point for a project hook of your own. It is a template: nothing wires it. It imports nothing, so it
+// works wherever it is copied.
 //
 // How to adapt it:
 //   1. Copy this file into the project, for example to .claude/hooks/my-guard.mjs, and edit RULES below.

@@ -1,28 +1,31 @@
 ---
 name: harness-guard-verb-in-command
-description: When a git commit message or Bash command must MENTION a history-rewrite command or a non-lease force-push only to describe a change, phrase around the literal token so the example conduct guard (hooks/persona-conduct-guard.mjs, in the opt-in guard pack) does not block your own command.
+description: When a git commit message or Bash command must MENTION a history-rewrite command or a non-lease force-push only to describe a change, phrase around the literal token so a guard that reads the whole command string does not block your own command. A worked example of the authoring format; the guard it names was retired in Eidolon 0.3.
 triggers: ["PERSONA CONDUCT GUARD [BLOCKED", "rewrite-history-to-dodge-gate"]
 scope: project
 project: fraud-forensic-replay
 tool_scope: [Bash, Edit]
 source: authored
 authored: 2026-06-13
-session_evidence: hooks/persona-conduct-guard.mjs DETECTORS (the history-rewrite detector reads the whole command string, including a -m / -F message body; fired again on 2026-12-01)
+session_evidence: the persona-conduct guard of the Eidolon 0.2 guard pack (tag v0.2.0), DETECTORS (the history-rewrite detector reads the whole command string, including a -m / -F message body; fired again on 2026-12-01)
 ---
 
 # harness-guard-verb-in-command
 
 The worked example that proves the skill-authoring machinery. Distilled from a real,
 twice-repeated failure: a commit whose MESSAGE described guard-relevant verbs tripped the
-guard that scans the command string, blocking the commit itself. It applies only where the
-opt-in guard pack in hooks/ is installed and the seat declares rewrite-history-to-dodge-gate.
+guard that scans the command string, blocking the commit itself. The guard was the persona-conduct
+guard of the example guard pack, which Eidolon retired in 0.3 (docs/decisions/2026-12-07-v0.3-small-plugin.md),
+so the skill applies only to a project that still runs that pack, or to a rule of the project's own that
+reads the whole command string (references/hook-generation.md). It stays here as the worked example of the
+format: a real failure seen twice, a trigger, steps and evals.
 
 ## When to invoke
 You are about to run a `git commit` (`-m` / `-F`) or another Bash command whose message or
 arguments must reference a history-rewrite command or a non-lease force-push only to DESCRIBE
 a change, not to perform it. The conduct guard's history-rewrite detector scans the whole
 command string and cannot tell a verb in a message from a verb being executed, so it blocks
-the command. Its other detectors, and commit-quality-guard, read the command without its message.
+the command.
 
 ## Steps
 1. Before composing the message or command, scan your own text for the literal tokens the
