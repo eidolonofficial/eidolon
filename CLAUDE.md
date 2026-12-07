@@ -26,13 +26,13 @@ installer:      scripts/install.mjs and its tests
 tests:     node --test "hooks/*.test.mjs" "scripts/*.test.mjs"
 selfcheck: node scripts/selfcheck.mjs
 audit:     node scripts/eidolon-audit.mjs
-readme:    node scripts/hooks-readme-check.mjs
 personas:  node scripts/persona-lint.mjs references/personas/*.md
 agents:    node scripts/emit-agents.mjs --check
 dashes:    node -e 'process.exit(/[\u2013\u2014]/.test(require("fs").readFileSync(process.argv[1],"utf8"))?1:0)' FILE
 ```
 
-- Treat `hooks/README.md` as generated from the code: when a hook, evaluator or wiring entry changes, run `node scripts/hooks-readme-check.mjs` and fix the code or the README. Never silence the check.
+- Quote the pass and the skipped count of every test run. A test that is skipped on the machine at hand is a defect to look at, not a pass.
+- `hooks/README.md` is written by hand since 0.3: the check that compared it with the guard pack left with the pack (`docs/decisions/2026-12-07-v0.3-small-plugin.md`). When a template hook changes, change its row in the same commit.
 - After changing a persona or `references/persona-template.md`, run `node scripts/emit-agents.mjs` and commit `agents/` with it.
 - Never weaken a guard to make a test pass; fix a wrong gate in the open.
 - Write no em or en dash in any file; selfcheck fails on one in the root documents, the references, the hook docs, the agents and the workflow scripts.

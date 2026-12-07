@@ -233,7 +233,6 @@ In an installed copy (a project's `.claude/skills/eidolon`) over a hundred tests
 node --test "hooks/*.test.mjs" "scripts/*.test.mjs"   # the suites; exit 0 means none failed
 node scripts/selfcheck.mjs                            # ends with "selfcheck: PASS"
 node scripts/eidolon-audit.mjs                        # PASS: references resolve, personas pass the rail, wired hooks exist
-node scripts/hooks-readme-check.mjs                   # PASS: wiring, evaluator order, hook rows and skips match the code
 node scripts/emit-agents.mjs --check                  # PASS: agents/ matches the personas it is made from
 ```
 

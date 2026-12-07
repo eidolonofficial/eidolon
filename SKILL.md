@@ -148,5 +148,4 @@ host:
 node --test "hooks/*.test.mjs" "scripts/*.test.mjs"   # the suites; 0 fail
 node scripts/selfcheck.mjs                            # hooks parse, agents match personas, no em or en dash
 node scripts/eidolon-audit.mjs                        # every path named here resolves; personas pass the rail
-node scripts/hooks-readme-check.mjs                   # hooks/README.md matches the code
 ```

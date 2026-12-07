@@ -41,9 +41,9 @@ cannot see is in "Known gaps" below. Each verdict has one of three tiers: block 
 does not run), ask (the human approves or declines, the consent tier) or advise (the call runs and
 a note rides along as context).
 
-This file is checked against the code by `node scripts/hooks-readme-check.mjs`. When a hook,
-an evaluator, a wiring entry or a test skip changes, change this file in the same commit; never
-silence the check.
+Until 0.2.0 this file was checked against the code by `scripts/hooks-readme-check.mjs`. That check is
+retired with the pack it described (docs/decisions/2026-12-07-v0.3-small-plugin.md), and 0.3 removes the
+pack itself; this file then describes the template hooks only.
 
 Shared modules: `lib.mjs`, `operation.mjs`, `shell-operation.mjs`, `confined-path.mjs`, `suite-evaluators.mjs`, `dispatch-evaluators.mjs`, `lanes.mjs`, `policy-manifest.mjs`, `trusted-exe.mjs` (every program a hook or script starts, such as git or tar, is found on PATH, never in the project folder).
 
@@ -641,9 +641,9 @@ human decision, never a command.
 ### Conditional skips
 
 Every place where a test in `hooks/` or `scripts/` can be skipped, read from the test files. A row is one skip
-site: a `skip` option on a test, or a `t.skip` call inside one. `node scripts/hooks-readme-check.mjs` counts the
-rows of this table against the skip sites of each test file, so a skip that is added without a row here fails the
-check. No test is marked todo.
+site: a `skip` option on a test, or a `t.skip` call inside one. The table was counted against the skip sites by the
+retired readme check; since 0.3 a skip is read from the run summary instead, and the gate quotes the skipped count.
+No test is marked todo.
 
 | File | Test | Skipped when | Reason given in the file |
 |---|---|---|---|

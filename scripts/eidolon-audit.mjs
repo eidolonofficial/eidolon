@@ -1,9 +1,9 @@
 // scripts/eidolon-audit.mjs
 //
 // Audits the eidolon harness's own integrity: every reference SKILL.md names resolves
-// to a real file, every persona passes the anti-synthetic rail, and every wired hook
-// exists. This repository wires none of its own hooks, so the wired set is the one the
-// installer's --guards plan writes; a settings file that wires hooks is checked as well.
+// to a real file, every persona passes the anti-synthetic rail, and every hook that a
+// settings file wires exists. This repository wires none of its own hooks, and since
+// 0.3 the installer wires none either, so the settings check is the whole hook check.
 // Node built-ins only; read-only; reports, never fixes.
 // Exits non-zero on any problem. This is the recursive-verification antibehavior
 // defense (design spec section 10) applied to the whole harness, not just the records.
@@ -12,10 +12,9 @@
 //   node scripts/eidolon-audit.mjs PATH       # audit another checkout
 
 import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { basename, join, dirname } from "node:path";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validatePersona } from "./persona-lint.mjs";
-import { guardsSettings } from "./hooks-readme-check.mjs";
 
 // Repo-relative paths a doc names (references/, hooks/, scripts/ with a real extension).
 // The negative lookbehind keeps it to repo-relative paths: a references/ that is a
@@ -52,16 +51,7 @@ export function auditRepo(root) {
     }
   }
 
-  // 3. the guard pack: every hook the installer's --guards plan wires must exist under hooks/.
-  //    The plan names the installed path (.claude/skills/eidolon/hooks/FILE); the source of FILE is hooks/FILE.
-  try {
-    for (const group of Object.values(guardsSettings().hooks).flat()) for (const handler of group.hooks) {
-      const rel = "hooks/" + basename(handler.args[0]);
-      if (!existsSync(join(root, rel))) problems.push("the installer's --guards plan wires a missing hook: " + rel);
-    }
-  } catch (e) { problems.push("cannot read the installer's --guards plan: " + e.message); }
-
-  // 4. settings: every hook path a settings file wires must exist (this repository's own file wires none)
+  // 3. settings: every hook path a settings file wires must exist (this repository's own file wires none)
   const settings = join(root, ".claude", "settings.json");
   if (existsSync(settings)) {
     try {

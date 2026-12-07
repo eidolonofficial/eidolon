@@ -80,13 +80,7 @@ if (profile) {
   }
 }
 
-// 4. hooks/README.md matches the code (wiring, evaluator order, hook rows)
-if (existsSync(join(dir, "hooks", "README.md")) && existsSync(join(dir, "hooks", "suite-evaluators.mjs"))) {
-  try { execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "hooks-readme-check.mjs"), dir], { stdio: "pipe" }); pass("hooks/README.md matches the code"); }
-  catch (e) { fail("hooks/README.md drifts from the code: " + String(e.stderr || e.message).trim()); }
-}
-
-// 5. the agent roster: agents/ is exactly what the emitter makes from the personas, and every agent file is well-formed
+// 4. the agent roster: agents/ is exactly what the emitter makes from the personas, and every agent file is well-formed
 const scripts = dirname(fileURLToPath(import.meta.url));
 if (existsSync(join(dir, "agents")) && existsSync(join(scripts, "emit-agents.mjs"))) {
   try { execFileSync(process.execPath, [join(scripts, "emit-agents.mjs"), "--check", dir], { stdio: "pipe" }); pass("agents/ matches the personas it is generated from"); }
