@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "owner": "Eidolon",
+  "workType": "standard",
+  "configurations": [
+    {
+      "path": ".claude/settings.json",
+      "handlers": [
+        "{\"event\":\"PreToolUse\",\"handler\":{\"args\":[\"${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/guard-bash.mjs\",\"--project\",\"${CLAUDE_PROJECT_DIR}\"],\"command\":\"node\",\"timeout\":20,\"type\":\"command\"},\"matcher\":\"Bash|PowerShell\"}",
+        "{\"event\":\"PreToolUse\",\"handler\":{\"args\":[\"${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/guard-write.mjs\",\"--project\",\"${CLAUDE_PROJECT_DIR}\"],\"command\":\"node\",\"timeout\":20,\"type\":\"command\"},\"matcher\":\"Write|Edit\"}",
+        "{\"event\":\"PreToolUse\",\"handler\":{\"args\":[\"${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/guard-dispatch.mjs\",\"--project\",\"${CLAUDE_PROJECT_DIR}\"],\"command\":\"node\",\"timeout\":20,\"type\":\"command\"},\"matcher\":\"Agent|Task\"}",
+        "{\"event\":\"PostToolUse\",\"handler\":{\"args\":[\"${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/post-tool-entry.mjs\",\"--project\",\"${CLAUDE_PROJECT_DIR}\"],\"command\":\"node\",\"timeout\":20,\"type\":\"command\"},\"matcher\":\"Write|Edit\"}",
+        "{\"event\":\"SubagentStart\",\"handler\":{\"args\":[\"${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/subagent-start.mjs\",\"--project\",\"${CLAUDE_PROJECT_DIR}\"],\"command\":\"node\",\"timeout\":20,\"type\":\"command\"},\"matcher\":\"\"}",
+        "{\"event\":\"SubagentStop\",\"handler\":{\"args\":[\"${CLAUDE_PROJECT_DIR}/.claude/skills/eidolon/hooks/subagent-stop.mjs\",\"--project\",\"${CLAUDE_PROJECT_DIR}\"],\"command\":\"node\",\"timeout\":20,\"type\":\"command\"},\"matcher\":\"\"}"
+      ],
+      "deny": [
+        "Bash(git push --force *)",
+        "PowerShell(git push --force *)",
+        "Bash(git push * --force *)",
+        "PowerShell(git push * --force *)",
+        "Bash(git push -f *)",
+        "PowerShell(git push -f *)",
+        "Bash(git push * -f *)",
+        "PowerShell(git push * -f *)",
+        "Bash(git config*core.hooksPath*)",
+        "PowerShell(git config*core.hooksPath*)",
+        "Bash(git filter-branch *)",
+        "PowerShell(git filter-branch *)",
+        "Bash(git filter-repo *)",
+        "PowerShell(git filter-repo *)",
+        "Write(**/.claude/settings.local.json)",
+        "Edit(**/.claude/settings.local.json)",
+        "Write(**/.claude/skills/eidolon/**)",
+        "Write(**/.eidolon/policy-manifest.json)",
+        "Write(**/.eidolon/sessions/**)",
+        "Write(**/.claude/eidolon-manifest.yaml)",
+        "Edit(**/.claude/skills/eidolon/**)",
+        "Edit(**/.eidolon/policy-manifest.json)",
+        "Edit(**/.eidolon/sessions/**)",
+        "Edit(**/.claude/eidolon-manifest.yaml)"
+      ]
+    }
+  ],
+  "protectedPaths": [
+    ".claude/skills/eidolon",
+    ".eidolon/policy-manifest.json",
+    ".claude/eidolon-manifest.yaml"
+  ]
+}

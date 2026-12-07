@@ -147,6 +147,68 @@ const OWNED_HOOKS = new Set(['guard-bash.mjs', 'guard-write.mjs', 'guard-dispatc
 const OWNED_PATHS = new Set([...OWNED_HOOKS].map(f => HOOK_DIR + f));
 const isOwned = h => !!h && [h.command, ...(Array.isArray(h.args) ? h.args : [])].some(s =>
   typeof s === 'string' && s.split(/\s+/).some(tok => OWNED_PATHS.has(posix.normalize(tok.replace(/["']/g, '').replaceAll('\\', '/')))));
+// The wired state. A hook entry that runs a file under the installed skill's hooks folder dangles once that file is gone,
+// and the guard pack wrote its entries with onFailure: block, which then blocks every call the entry matches. A project
+// counts as wired when its settings still run such a file that this version retired or that the bundle does not ship
+// (shipped: the bundle's files, by relative path), or when the pack's policy manifest still lists a configuration.
+const SKILL_HOOK = /(?:^|\/)\.claude\/skills\/eidolon\/hooks\/([^\/]+)$/i;
+const hookTokens = h => [h?.command, ...(Array.isArray(h?.args) ? h.args : [])].filter(s => typeof s === 'string')
+  .flatMap(s => s.split(/\s+/)).map(tok => posix.normalize(tok.replace(/["']/g, '').replaceAll('\\', '/')));
+export function wiredState(root, shipped = null) {
+  const handlers = [], unreadable = [];
+  for (const file of ['.claude/settings.json', '.claude/settings.local.json']) {
+    const path = join(root, file);
+    if (!lstatExists(path)) continue;
+    let conf;
+    try { conf = readJson(path); }
+    catch {
+      // A settings file that does not parse cannot be judged entry by entry; it counts when its text names the hooks folder.
+      let text = ''; try { text = readFileSync(path, 'utf8'); } catch {}
+      if (/\.claude[\\\/]+skills[\\\/]+eidolon[\\\/]+hooks[\\\/]/i.test(text)) unreadable.push(file);
+      continue;
+    }
+    if (!plain(conf.hooks)) continue;
+    for (const [event, groups] of Object.entries(conf.hooks)) for (const group of Array.isArray(groups) ? groups : []) {
+      for (const h of Array.isArray(group?.hooks) ? group.hooks : []) for (const tok of hookTokens(h)) {
+        const name = SKILL_HOOK.exec(tok)?.[1];
+        if (!name) continue;
+        const retired = OWNED_HOOKS.has(name.toLowerCase());
+        if (retired || shipped && !shipped.has('hooks/' + name)) handlers.push({ file, event, matcher: typeof group.matcher === 'string' ? group.matcher : '', hook: name, retired });
+      }
+    }
+  }
+  let manifest = false;
+  try { const listed = readJson(join(root, MANIFEST)).configurations; manifest = Array.isArray(listed) && listed.length > 0; } catch {}
+  return { wired: handlers.length > 0 || unreadable.length > 0 || manifest, handlers, unreadable, manifest };
+}
+// What a person reads when an install is refused: what was found, why it matters, and the commands that take the wiring out.
+// The names come from the project's settings, so each is cut short and passed through visible().
+export function wiredRefusal(state) {
+  const show = s => visible(String(s).slice(0, 80));
+  const local = state.handlers.some(h => h.file === '.claude/settings.local.json');
+  const other = [...new Set(state.handlers.filter(h => !h.retired).map(h => show(h.hook)))];
+  const found = state.handlers.map(h => '  ' + h.file + ': ' + show(h.event) + ' [' + (h.matcher ? show(h.matcher) : 'every call') + '] runs ' + show(h.hook));
+  return [
+    'This project is still wired to Eidolon hook files that this version does not ship, so nothing was installed.',
+    ...found.slice(0, 12), ...(found.length > 12 ? ['  and ' + (found.length - 12) + ' more'] : []),
+    ...state.unreadable.map(file => '  ' + file + ' is not valid JSON and names the Eidolon hooks folder'),
+    ...(state.manifest ? ['  ' + MANIFEST + ' still lists the guard pack wiring'] : []),
+    'Replacing the skill removes those files. A hook entry written with "onFailure": "block" then blocks every shell, write and agent call it matches.',
+    'Take the wiring out first, from a terminal at the project root. The 0.2.0 installer does it and shows a preview before it writes:',
+    '  an install made by 0.2:    node .claude/skills/eidolon/scripts/install.mjs --project . --unwire',
+    "  any install, PowerShell:   $env:EIDOLON_UPDATE_CHECK = '0'; npx -y eidolon-hearth@0.2.0 . --unwire",
+    '  any install, bash or zsh:  EIDOLON_UPDATE_CHECK=0 npx -y eidolon-hearth@0.2.0 . --unwire',
+    'The variable stops the 0.2.0 picker from offering a newer version, which has no --unwire.',
+    ...(local ? ['The 0.2.0 unwire edits .claude/settings.json only. Remove the entries in .claude/settings.local.json by hand.'] : []),
+    ...(other.length ? ['Not guard pack files, so the unwire leaves their entries: ' + other.join(', ') + '. Remove those entries by hand.'] : []),
+    ...(state.unreadable.length ? ['Repair the file that is not valid JSON, or remove its Eidolon entries by hand.'] : []),
+    'Then run this install again. Every step, and the recovery for a project that is already blocked, is in docs/migrating-from-the-guard-pack.md of the Eidolon folder and at https://github.com/eidolonofficial/eidolon/blob/main/docs/migrating-from-the-guard-pack.md',
+  ].join('\n');
+}
+export function assertNotWired(root, shipped = null) {
+  const state = wiredState(root, shipped);
+  if (state.wired) throw Error(wiredRefusal(state));
+}
 // Owned handlers are dropped and the fresh groups take the place of the first dropped group; foreign groups never move.
 // --unwire passes no fresh groups and its own test of ownership; an event that this pass emptied is dropped.
 function mergeGroups(config, groups, owned = isOwned) {

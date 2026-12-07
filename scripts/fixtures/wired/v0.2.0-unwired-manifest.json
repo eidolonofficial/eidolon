@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "owner": "Eidolon",
+  "workType": "standard",
+  "configurations": [],
+  "protectedPaths": [
+    ".claude/skills/eidolon",
+    ".eidolon/policy-manifest.json",
+    ".claude/eidolon-manifest.yaml"
+  ]
+}
