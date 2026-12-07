@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.3.0 (unreleased)
+## v0.3.0 (2026-12-07)
 
 Eidolon becomes a small plugin. The guard pack and its shell parser are retired, and isolation is
 left to Claude Code: permission deny rules, git, and the sandbox or a container where the platform
