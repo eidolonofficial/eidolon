@@ -9,14 +9,14 @@ launch setup or seat a persona because it loaded.
 ```yaml
 # why: each area has one owning file; reading it first stops a second, drifting copy of a rule
 router:         SKILL.md (modes, invariants, "Read next" lists every reference)
-decisions:      docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md (what 0.2 changed and kept)
-hooks:          hooks/README.md (the opt-in guard pack), hooks/lib.mjs (the verdict contract), references/antibehavior-catalog.md
+decisions:      docs/decisions/2026-12-07-v0.3-small-plugin.md (what 0.3 removed and kept); docs/decisions-index.md (which records still hold)
+hooks:          hooks/README.md (the template hooks; no guard pack since 0.3), references/antibehavior-catalog.md
 hook_rules:     references/hook-generation.md (a project's own generated rules), hooks/starter-guard.mjs
 host_behavior:  references/current-platform-contract.md wins over dated claims elsewhere
 dispatch_rules: references/conductor-standard.md sections 2 to 4; references/build-pipeline.md "Executor" and "Dispatch assembly"
 executor:       workflows/eidolon-pipeline.js and scripts/eidolon-pipeline.test.mjs
 roster:         references/personas/*.md and references/persona-template.md; agents/ is generated from them by scripts/emit-agents.mjs, never edited by hand
-installer:      scripts/install.mjs and its tests
+installer:      scripts/install.mjs and its tests; scripts/wired-detector.test.mjs and docs/migrating-from-the-guard-pack.md (a project that still runs the retired pack is refused)
 ```
 
 ## Gates

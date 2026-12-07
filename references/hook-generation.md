@@ -94,6 +94,26 @@ Never force-push, keep the file tools out of the secret files, and ask before a 
 - Merge into the lists that exist. Never replace a list, and never remove an entry that was there.
 - Show the diff and wait for the yes before the write. In setup the plan approval is that yes.
 
+This repository denies the following in its own `.claude/settings.json`: a force push, a change of `core.hooksPath`,
+`filter-branch`, `filter-repo`, and an edit of the local settings file. Until 0.2 the guard pack wrote the same floor
+into a project. Since 0.3 it is offered like any other rule, and the person chooses:
+
+```json
+"deny": [
+  "Bash(git push --force *)", "PowerShell(git push --force *)",
+  "Bash(git push * --force *)", "PowerShell(git push * --force *)",
+  "Bash(git push -f *)", "PowerShell(git push -f *)",
+  "Bash(git push * -f *)", "PowerShell(git push * -f *)",
+  "Bash(git config*core.hooksPath*)", "PowerShell(git config*core.hooksPath*)",
+  "Bash(git filter-branch *)", "PowerShell(git filter-branch *)",
+  "Bash(git filter-repo *)", "PowerShell(git filter-repo *)",
+  "Write(**/.claude/settings.local.json)", "Edit(**/.claude/settings.local.json)"
+]
+```
+
+- The `Write(...)` entry is there for older hosts. On a current host a `Write(path)` rule matches nothing, and its `Edit(...)` twin is the one that acts.
+- A prefix rule misses a spelling such as `git -C x push -f` or `git -c core.hooksPath=x commit`. Branch protection on the remote covers a force push that slips past.
+
 ## The hookify path
 
 ```yaml
