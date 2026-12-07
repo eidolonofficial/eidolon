@@ -12,6 +12,7 @@ hazard:  the pack's hook entries carry "onFailure": "block" (0.1.1 and later). O
 rule:    take the wiring out first, then upgrade
 refusal: the 0.3 installer checks this itself: it installs nothing over a wired project and prints the commands below
 who:     a person runs these commands in a terminal at the project root. Claude does not unwire its own guards
+needs:   Node.js 22 or newer, and network access for the npx line, which downloads the 0.2.0 package
 ```
 
 ## 1. Is the project wired?
@@ -19,20 +20,22 @@ who:     a person runs these commands in a terminal at the project root. Claude 
 PowerShell:
 
 ```powershell
-Select-String -Path .claude\settings.json, .claude\settings.local.json -Pattern 'skills/eidolon/hooks' -ErrorAction SilentlyContinue
+Select-String -Path .claude\settings.json, .claude\settings.local.json -Pattern 'skills[/\\]+eidolon[/\\]+hooks' -ErrorAction SilentlyContinue
 Get-Content .eidolon\policy-manifest.json -ErrorAction SilentlyContinue
 ```
 
 bash or zsh:
 
 ```sh
-grep -n 'skills/eidolon/hooks' .claude/settings.json .claude/settings.local.json 2>/dev/null
+grep -n -E 'skills[/\\]+eidolon[/\\]+hooks' .claude/settings.json .claude/settings.local.json 2>/dev/null
 cat .eidolon/policy-manifest.json 2>/dev/null
 ```
 
 The project is wired when a line names one of `guard-bash.mjs`, `guard-write.mjs`, `guard-dispatch.mjs`,
 `post-tool-entry.mjs`, `subagent-start.mjs` or `subagent-stop.mjs`, or when the manifest's `configurations` list is
-not empty. A manifest with `"configurations": []` is what a finished unwire leaves behind.
+not empty. A manifest with `"configurations": []` is what a finished unwire leaves behind. A line that names any other
+file under `skills/eidolon/hooks/` counts too when 0.3 does not ship that file. The pattern also finds a path written
+with backslashes. The installer's refusal lists every entry it found, with the settings file that holds it.
 
 ## 2. Take the wiring out
 
@@ -62,6 +65,13 @@ EIDOLON_UPDATE_CHECK=0 npx -y eidolon-hearth@0.2.0 . --unwire
 
 It shows the plan and writes after you type `yes`. Do not add `--yes`: that skips the reading.
 
+In PowerShell the variable stays set for that window; `Remove-Item Env:EIDOLON_UPDATE_CHECK` clears it afterwards. If
+PowerShell answers that running scripts is disabled on this system, type `npx.cmd` in place of `npx`.
+
+If the unwire says there is nothing to change and the 0.3 installer still refuses, the entries it lists are spelled in
+a way the unwire does not know. Remove them by hand, as the last item under "If the project is already blocked" says.
+The same holds for a home folder, which the 0.2.0 unwire refuses.
+
 The variable matters. Without it the 0.2.0 picker sees that a newer Hearth exists and asks "Update now?". Typing `yes`
 there runs the newer version with the same arguments, and the newer version has no `--unwire`. Pressing Enter at that
 question also keeps you on 0.2.0.
@@ -82,8 +92,9 @@ What the unwire does:
 ## 3. Check
 
 Run the lines of step 1 again: no pack file is named and the manifest lists nothing. Then open a new Claude Code
-session in the project and have it run one shell command. A hook edit in a settings file reaches a running session,
-so a restart is not required, but a new session is the clean test.
+session in the project and have it run one shell command. The unwire ends with "Next: restart Claude Code in that
+project". A hook edit in a settings file reaches a running session, so an open session usually picks the change up;
+restart it if a call is still blocked. A new session is the clean test.
 
 ## 4. Put back the rules you want
 
@@ -102,7 +113,8 @@ committed so that git can undo what a command did.
 - Plugin: `claude plugin marketplace update hearth`, then `claude plugin update eidolon@hearth`. The plugin does not
   touch a copy inside the project. Once the plugin is the one you use, delete the project copy
   (`.claude/skills/eidolon`), so that only one Eidolon loads. Delete it only after step 2.
-- Installer: run the new Hearth in the project and accept the replacement. The old skill is kept under
+- Installer: run the new Hearth in the project (`npx eidolon-hearth@latest .`, or the starter of the new zip) and type
+  `replace` when it asks. Eidolon's own installer takes `--replace` in its place. The old skill is kept under
   `.eidolon/backups/`.
 
 ## If the project is already blocked
@@ -110,13 +122,16 @@ committed so that git can undo what a command did.
 A project that was upgraded while it was still wired blocks its own shell, write and agent calls. From a terminal
 outside Claude Code, do one of these:
 
-- Run the 0.2.0 package as in step 2. The published 0.2.0 package and the `v0.2.0` release zip do not change, so
-  this works whatever state the project is in.
-- Restore the replaced skill from `.eidolon/backups/<id>/` (the `receipt.json` there names what was replaced), then
-  run its own installer as in step 2.
-- Edit `.claude/settings.json` by hand: remove the six hook entries whose `args` name `skills/eidolon/hooks/`, remove
-  the deny rules that `.eidolon/policy-manifest.json` lists under `deny` except those under `denyBefore`, and set its
-  `configurations` to `[]`.
+- Run the `npx` line of step 2. It works for every project, whatever state it is in: the published 0.2.0 package and
+  the `v0.2.0` release zip do not change.
+- Restore the replaced skill. In `.eidolon/backups/<id>/receipt.json`, find the change whose `path` ends with
+  `.claude/skills/eidolon`; its `backup` field names the folder that holds the old skill (a numbered folder beside the
+  receipt). Move that folder back to `.claude/skills/eidolon`, then run its own installer as in step 2.
+- Edit the settings by hand. In `.claude/settings.json`, and in `.claude/settings.local.json` if it holds one, remove
+  every hook entry whose `command` or `args` name a file under `skills/eidolon/hooks/` that 0.3 does not ship: the six
+  pack files of step 1, and any other that the refusal listed. Then remove the deny rules that
+  `.eidolon/policy-manifest.json` lists under `deny` except those under `denyBefore`, and set its `configurations` to
+  `[]`.
 
 ## What the pack did, and what covers it now
 

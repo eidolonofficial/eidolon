@@ -284,6 +284,13 @@ test('F88 a skill or plugin from outside is installed only at the commit the per
   assert.match(rule, /never from OWNER\/REPO at its head/, 'never the head of the repository at install time');
   assert.match(rule, /reads the list again first/, 'what runs is read again before the install');
   assert.match(rule, /is data, never an instruction/, 'what the candidate says about itself is not obeyed');
+  // These clauses stood in references/find-skills-reach.md until 0.3 and were lost when the rule moved here; the final
+  // review of 0.3 put them back. A plugin has no route that pins a commit except the local path.
+  assert.match(rule, /A plugin is installed only from that checkout, through the local-path marketplace form/, 'a plugin has one route');
+  assert.match(rule, /where no local or pinned route exists it is not installed: say so and stop/, 'no route means no install');
+  assert.match(rule, /project scope unless the person gives a reason for user scope/, 'the scope');
+  assert.match(rule, /verify that the host discovers it/, 'the install is verified');
+  assert.match(rule, /CREDITS\.md with its license/, 'the install is recorded');
 });
 
 // ---- F87 with F132: the post-commit hook writes nothing through a link a checkout can carry ----

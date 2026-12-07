@@ -1,8 +1,7 @@
 # Token economy: the vetted set
 
 What Eidolon offers a project so that each token goes further: the register and the
-artifact ladder, the compressors for expensive tool output, and the retrieval and
-fan-out mechanisms that make RAG, DAGs and parallel work cheap. Everything here is optional,
+artifact ladder, and the compressors for expensive tool output. Everything here is optional,
 detected, and installed only through the "install a skill" consent gate (SKILL.md INVARIANTS).
 Eidolon writes nothing of this on its own. Terms of art are defined in references/glossary.md.
 

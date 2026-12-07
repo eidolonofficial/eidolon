@@ -7,7 +7,7 @@ left to Claude Code: permission deny rules, git, and the sandbox or a container 
 has one. The decision record is `docs/decisions/2026-12-07-v0.3-small-plugin.md`.
 
 Before you update a project that 0.1.x installed, or that 0.2 installed with `--guards`: that
-project still runs the pack's hooks, and the pack wrote them with `"onFailure": "block"`. Replace or
+project still runs the pack's hooks, and from 0.1.1 on the pack wrote them with `"onFailure": "block"`. Replace or
 delete its skill folder while those entries are in the settings, and Claude Code 2.1.295 or newer
 blocks every shell, write and agent call in that project. Take the wiring out first, with the 0.2.0
 installer. `docs/migrating-from-the-guard-pack.md` has the commands, and the recovery for a project
@@ -56,11 +56,13 @@ Changed:
   `/goal` and `/schedule` do and what each needs, as the documentation said on 2026-12-07;
 - `references/security-policy.md` has the rule that lived only in `find-skills-reach.md`
   (`default_deny`, `skill_or_plugin`): a skill or a plugin from outside is read at one commit, the
-  question lists what runs on install there, and the install comes from a checkout of that commit;
-- `references/glossary.md` loses the ten entries whose terms no longer exist (autopilot, the loop
-  suite, the scout and seven more);
+  question lists what runs on install there, and the install comes from a checkout of that commit,
+  for a plugin through a local-path marketplace of that checkout or not at all;
+- `references/glossary.md` loses 17 entries whose terms no longer exist: seven terms of the guard
+  pack, and ten of autopilot, the loop suite and the scout;
 - `scripts/eidolon-audit.mjs` checks the paths that every document names (the root guides,
-  `hooks/README.md`, the references and the agent files), where it read `SKILL.md` alone;
+  `hooks/README.md`, the references and the agent files), where it read `SKILL.md` alone, and it
+  also sees a path under `workflows/` or `agents/`;
 - `references/security-policy.md`, `references/antibehavior-catalog.md`, the persona template and
   the conductor persona name the check that catches a miss, where they named a guard.
 

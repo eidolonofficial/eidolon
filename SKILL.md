@@ -6,8 +6,9 @@ description: Sets up a project so Claude Code understands it from the first mess
 # /eidolon
 
 Eidolon turns a repo into a working Claude Code environment (setup) and carries a work item through a
-spec-driven pipeline in that environment (build). It does the work without asking and stops only where
-an action installs something, seats an identity, deploys, or cannot be undone. Every term it uses is explained in plain words in
+spec-driven pipeline in that environment (build). It does the work without asking and stops only at the
+approvals of its mode (the setup plan; the spec and, by tier, the plan and the final review), for a rise in the agent
+count, and where an action installs something, seats an identity, deploys, or cannot be undone. Every term it uses is explained in plain words in
 references/glossary.md. This file routes; the procedures live in the references named below.
 
 ## Usage
@@ -50,7 +51,9 @@ verification:
   triage:  root-cause a failing tool BEFORE working around it
   done:    done means the outcome was observed, never merely that a gate ran green
 consent_gates:
-  rule:    do the work without asking; pause only where an action installs, seats an identity, deploys, or cannot be undone
+  rule:    do the work without asking; pause only at the mode's approvals (the setup plan; the spec and, by tier, the plan
+           and the final review), for a rise in the agent count, and where an action installs, seats an identity,
+           deploys, or cannot be undone
   moments: install a skill or plugin | seat the primary persona | deploy | run an irreversible operation | dispatch destructive work
   shape:   one AskUserQuestion each, with who is harmed if the answer is wrong; never a typed menu
 orchestration:
