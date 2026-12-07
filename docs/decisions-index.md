@@ -14,8 +14,9 @@ Three states:
 
 | Record (in docs/decisions/) | State | Notes |
 |---|---|---|
-| 2026-12-02-guard-pack-frozen.md | In force | The example guard pack is frozen at 0.2.0: no new checks, new gaps are listed, it stays opt-in and keeps working; isolation comes from the sandbox, permission rules and git |
-| 2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md | In force | Hooks are an opt-in example pack; setup generates a project's own rules; the build executor; the list of rules removed or loosened and the rules kept on purpose |
+| 2026-12-07-v0.3-small-plugin.md | In force | Eidolon 0.3 is a small plugin: the guard pack, its shell parser and the installer flags --guards and --unwire are retired; a project that is still wired is refused at upgrade; autopilot mode, two references and the skill-scout agent leave; the Workflow tool is required; the readme gate and the skip table are retired with the code they checked. The tree changes in Waves 1 to 4 of docs/spec/2026-12-02-eidolon-0.3-wave-plan.md |
+| 2026-12-02-guard-pack-frozen.md | In force in part | The freeze held until 0.3. Decisions 3 and 5 (the pack keeps working; "planned for 0.3") are replaced by 2026-12-07, which retires the pack; decision 4 holds: isolation comes from permission rules, git and, where the platform has one, the sandbox or a container |
+| 2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md | In force in part | Decisions 1 and 2 (the pack as an opt-in example; --guards and --unwire), the pack lines of "Rules kept on purpose" and the direct-dispatch fallback of decision 5 are replaced by 2026-12-07; the rest holds: setup generates a project's own rules, the build executor, the runnable roster, Hearth as a plugin, the list of rules removed or loosened |
 | 2026-10-13-archive-branches-and-v010-re-cut.md | In force in part | Decisions 4 and 5 (hooks wired on every project install, a wave plan as a gate before any swarm) are replaced by 2026-12-01; the rest holds (Claude Code only, the removals, the archive branches) |
 | 2026-09-09-reviewed-persona-pipelines.md | Superseded | The persona-pipeline CLI was removed by the 2026-10-13 re-cut and rebuilt on Claude Code primitives |
 | 2026-09-09-persona-pipelines-and-review-repairs.md | Superseded | Same as the record above |
