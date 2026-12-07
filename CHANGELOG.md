@@ -64,6 +64,14 @@ Changed:
   references and the agent files, where it read `SKILL.md` alone, and it also sees a path under
   `workflows/` or `agents/`. It does not read `docs/` or this changelog, and it does not look at a
   path under `docs/`;
+- `scripts/live-e2e.mjs` gets two measuring modes beside the proof. `--fixture seeded-defects` has
+  the review agents of the installed copy review a change that holds five seeded defects, and prints
+  which of them they found. `--setup` runs one setup session on a small repository and prints
+  whether a CLAUDE.md was written and whether it names the test command. `--without UNIT` removes
+  one unit first (two blocks that every agent file shares, one file of the skill, or Eidolon as a
+  whole), so that two runs are the two arms of a comparison. Neither mode has run against a
+  signed-in `claude` yet. A run whose session did not start exits 3, NOT RUN, and counts for
+  nothing;
 - `references/security-policy.md`, `references/antibehavior-catalog.md`, the persona template and
   the conductor persona name the check that catches a miss, where they named a guard.
 
