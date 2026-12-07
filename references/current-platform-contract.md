@@ -295,10 +295,11 @@ other_routes:    Hearth also ships a zip and an npm package
 installer:       node scripts/install.mjs --project PATH previews (--dry-run asks for the preview by name), then installs the skill
                  with no hooks, no deny rules and no settings file; --home PATH installs only the skill, at user level;
                  applying needs --yes --expect-plan DIGEST, and a person runs it
-wired_project:   the hook entries that the guard pack of 0.1 and 0.2 wrote carry onFailure set to block, so a project that still
-                 runs that pack would block its own tool calls once the skill under it is replaced. The installer refuses such a
-                 project, inside planInstall and so through Hearth too, until a person takes the wiring out with the 0.2.0
-                 installer (docs/migrating-from-the-guard-pack.md)
+wired_project:   the hook entries that the guard pack wrote carry onFailure set to block from 0.1.1 on (in 0.2 the pack was
+                 wired only with --guards), so a project that still runs that pack would block its own tool calls once the
+                 skill under it is replaced. The installer refuses such a project, and such a folder under --home, inside
+                 planInstall and so through Hearth too, until a person takes the wiring out with the 0.2.0 installer
+                 (docs/migrating-from-the-guard-pack.md)
 ```
 
 - Show the installer preview and leave --yes to the person.

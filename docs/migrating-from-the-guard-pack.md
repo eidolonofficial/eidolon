@@ -20,7 +20,7 @@ needs:   Node.js 22 or newer, and network access for the npx line, which downloa
 PowerShell:
 
 ```powershell
-Select-String -Path .claude\settings.json, .claude\settings.local.json -Pattern 'skills[/\\]+eidolon[/\\]+hooks' -ErrorAction SilentlyContinue
+Get-ChildItem .claude\settings*.json -ErrorAction SilentlyContinue | Select-String -Pattern 'skills[/\\]+eidolon[/\\]+hooks'
 Get-Content .eidolon\policy-manifest.json -ErrorAction SilentlyContinue
 ```
 
@@ -35,7 +35,8 @@ The project is wired when a line names one of `guard-bash.mjs`, `guard-write.mjs
 `post-tool-entry.mjs`, `subagent-start.mjs` or `subagent-stop.mjs`, or when the manifest's `configurations` list is
 not empty. A manifest with `"configurations": []` is what a finished unwire leaves behind. A line that names any other
 file under `skills/eidolon/hooks/` counts too when 0.3 does not ship that file. The pattern also finds a path written
-with backslashes. The installer's refusal lists every entry it found, with the settings file that holds it.
+with backslashes, and both forms read whichever of the two settings files exist. The installer's refusal lists every
+entry it found, with the settings file that holds it.
 
 ## 2. Take the wiring out
 

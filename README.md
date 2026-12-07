@@ -4,9 +4,10 @@ Eidolon is a skill for Claude Code. It gets a project ready for Claude, and then
 through a careful pipeline: a spec you approve, a build split across specialist agents working in
 parallel, security and quality review, an independent check, and a commit.
 
-It works without asking, except at a few fixed stops: its setup plan, a standard build's spec and
-final review (see "How a build works"), and before it installs a tool, deploys, sets up your project's
-own day-to-day agent, or does something that cannot be undone.
+It works without asking, except at a few fixed stops: its setup plan; a build's spec and final review,
+and for high-risk work its plan (see "How a build works"; a small, easy-to-undo change has none of
+these); when a build needs more agents than its plan stated; and before it installs a tool, deploys,
+sets up your project's own day-to-day agent, or does something that cannot be undone.
 
 New to the words? [references/glossary.md](references/glossary.md) explains every term in plain
 language.

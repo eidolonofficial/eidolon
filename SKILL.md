@@ -7,8 +7,8 @@ description: Sets up a project so Claude Code understands it from the first mess
 
 Eidolon turns a repo into a working Claude Code environment (setup) and carries a work item through a
 spec-driven pipeline in that environment (build). It does the work without asking and stops only at the
-approvals of its mode (the setup plan; the spec and, by tier, the plan and the final review), for a rise in the agent
-count, and where an action installs something, seats an identity, deploys, or cannot be undone. Every term it uses is explained in plain words in
+approvals of its mode (the setup plan; in a standard or high_risk build the spec and the final review, and at high_risk
+the plan), for a rise in the agent count, and where an action installs something, seats an identity, deploys, or cannot be undone. Every term it uses is explained in plain words in
 references/glossary.md. This file routes; the procedures live in the references named below.
 
 ## Usage
@@ -51,9 +51,9 @@ verification:
   triage:  root-cause a failing tool BEFORE working around it
   done:    done means the outcome was observed, never merely that a gate ran green
 consent_gates:
-  rule:    do the work without asking; pause only at the mode's approvals (the setup plan; the spec and, by tier, the plan
-           and the final review), for a rise in the agent count, and where an action installs, seats an identity,
-           deploys, or cannot be undone
+  rule:    do the work without asking; pause only at the mode's approvals (the setup plan; in a standard or high_risk
+           build the spec and the final review, and at high_risk the plan), for a rise in the agent count, and where
+           an action installs, seats an identity, deploys, or cannot be undone
   moments: install a skill or plugin | seat the primary persona | deploy | run an irreversible operation | dispatch destructive work
   shape:   one AskUserQuestion each, with who is harmed if the answer is wrong; never a typed menu
 orchestration:
@@ -95,7 +95,8 @@ safety_rules:
 3. Pick the mode from the request and say which. Read the owning reference in full before acting on
    it, once per session and again after a compaction.
 4. Follow its stages in order; a flag skips only the stage it names. Setup stops once, for approval of
-   its plan, plus the consent moments. A build stops only at its tier's stops.
+   its plan, plus the consent moments. A build stops only at its tier's stops, at a consent moment and for a rise
+   in the agent count; a trivial build has no tier stop.
 5. Dispatch through the conductor standard: a wave plan for standard and high_risk work, a persona and
    a done-check on every brief, state read back after every agent.
 6. Before closeout, run the project's own gates (its CLAUDE.md) and quote their output, and run

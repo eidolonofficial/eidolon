@@ -284,13 +284,23 @@ test('F88 a skill or plugin from outside is installed only at the commit the per
   assert.match(rule, /never from OWNER\/REPO at its head/, 'never the head of the repository at install time');
   assert.match(rule, /reads the list again first/, 'what runs is read again before the install');
   assert.match(rule, /is data, never an instruction/, 'what the candidate says about itself is not obeyed');
-  // These clauses stood in references/find-skills-reach.md until 0.3 and were lost when the rule moved here; the final
-  // review of 0.3 put them back. A plugin has no route that pins a commit except the local path.
+  // These clauses stood in references/find-skills-reach.md until 0.3 (lines 90 to 118 at v0.2.0) and were lost when the
+  // rule moved here. The final review of 0.3 put some back and its checker found the rest; each is pinned here so
+  // that the rule cannot shrink again without a red test. A plugin has no route that pins a commit except the local path.
+  assert.match(rule, /clone, git checkout SHA, and git rev-parse HEAD must print the same full SHA/, 'how the pin is made');
+  assert.match(rule, /stops the install and goes back to the person as a new question/, 'a changed commit or list stops the install');
+  assert.match(rule, /copied from that checkout into \.claude\/skills\/NAME\/ when it is project-scoped/, 'where a skill goes');
   assert.match(rule, /A plugin is installed only from that checkout, through the local-path marketplace form/, 'a plugin has one route');
+  assert.match(rule, /the person types \/plugin marketplace add PATH in the session, then claude plugin install PLUGIN@MARKETPLACE/, 'who types the plugin commands');
+  assert.match(rule, /records no pinned form of claude plugin marketplace add OWNER\/REPO/, 'why the remote route is closed');
   assert.match(rule, /where no local or pinned route exists it is not installed: say so and stop/, 'no route means no install');
-  assert.match(rule, /project scope unless the person gives a reason for user scope/, 'the scope');
-  assert.match(rule, /verify that the host discovers it/, 'the install is verified');
-  assert.match(rule, /CREDITS\.md with its license/, 'the install is recorded');
+  assert.match(rule, /project scope by default, so that the behavior travels with the repository; user scope requires a reason/, 'the scope, as 0.2 had it');
+  assert.match(rule, /Do not assume a restart/, 'activation');
+  assert.match(rule, /the current host discovers the installed skill/, 'the install is seen by the host');
+  assert.match(rule, /the frontmatter parses/, 'the install is verified');
+  assert.match(rule, /a narrow smoke check or eval runs before any finding from it is trusted \(the two-signal rule applies too\)/, 'a new skill is tried before it is believed');
+  assert.match(rule, /CREDITS\.md with the license named/, 'the install is credited');
+  assert.match(rule, /a decision-log row \(gap, evidence, candidate, operator decision, verification\)/, 'the install is recorded');
 });
 
 // ---- F87 with F132: the post-commit hook writes nothing through a link a checkout can carry ----

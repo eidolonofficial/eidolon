@@ -181,7 +181,12 @@ test('the refusal says what was found, why it matters and the commands that take
   assert.match(text, /^This project is still wired to Eidolon hook files/);
   const home = wiredRefusal(wiredState(root, SHIPPED), { home: true });
   assert.match(home, /^This folder is still wired to Eidolon hook files/);
-  assert.equal(home.split('\n').slice(1).join('\n'), text.split('\n').slice(1).join('\n'), 'only the first line differs under --home');
+  // A folder given to --home is not a project: neither line that names the place calls it one.
+  assert.match(text, / From a terminal at the project root:$/m);
+  assert.match(home, / From a terminal in that folder:$/m);
+  assert.ok(!home.includes('project root'), 'the refusal under --home names no project root');
+  const lines = text.split('\n');
+  assert.equal(home.split('\n').filter((line, i) => line !== lines[i]).length, 2, 'only the two lines that name the place differ under --home');
 });
 
 // The refusal and the migration note give the same commands. Nothing else reads the note, so without this a change to

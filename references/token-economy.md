@@ -1,7 +1,8 @@
 # Token economy: the vetted set
 
-What Eidolon offers a project so that each token goes further: the register and the
-artifact ladder, and the compressors for expensive tool output. Everything here is optional,
+What Eidolon offers a project so that each token goes further: the rules that come before any
+tool, the vetted tools (the presets for a shorter register and less code, the compressors for
+expensive tool output, the code graphs and the memory), and what Stage 4 offers. Everything here is optional,
 detected, and installed only through the "install a skill" consent gate (SKILL.md INVARIANTS).
 Eidolon writes nothing of this on its own. Terms of art are defined in references/glossary.md.
 

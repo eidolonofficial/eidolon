@@ -58,11 +58,12 @@ Changed:
   (`default_deny`, `skill_or_plugin`): a skill or a plugin from outside is read at one commit, the
   question lists what runs on install there, and the install comes from a checkout of that commit,
   for a plugin through a local-path marketplace of that checkout or not at all;
-- `references/glossary.md` loses 17 entries whose terms no longer exist: seven terms of the guard
-  pack, and ten of autopilot, the loop suite and the scout;
-- `scripts/eidolon-audit.mjs` checks the paths that every document names (the root guides,
-  `hooks/README.md`, the references and the agent files), where it read `SKILL.md` alone, and it
-  also sees a path under `workflows/` or `agents/`;
+- `references/glossary.md` loses 17 entries whose terms no longer exist: the terms of the guard
+  pack, of autopilot, of the loop suite and of the scout;
+- `scripts/eidolon-audit.mjs` checks the paths named by the root guides, `hooks/README.md`, the
+  references and the agent files, where it read `SKILL.md` alone, and it also sees a path under
+  `workflows/` or `agents/`. It does not read `docs/` or this changelog, and it does not look at a
+  path under `docs/`;
 - `references/security-policy.md`, `references/antibehavior-catalog.md`, the persona template and
   the conductor persona name the check that catches a miss, where they named a guard.
 

@@ -157,9 +157,9 @@ export function wiredState(root, shipped = null) {
   return { wired: handlers.length > 0 || unreadable.length > 0 || manifest, handlers, unreadable, manifest };
 }
 // The commands that take the pack's wiring out, printed by every refusal. The 0.2.0 installer is the last one that can
-// unwire; its npm package and its release zip do not change.
-const UNWIRE_STEPS = [
-  'The 0.2.0 installer takes the wiring out and shows a preview before it writes. From a terminal at the project root:',
+// unwire; its npm package and its release zip do not change. where: how the text names the folder the commands run in.
+const unwireSteps = (where = 'at the project root') => [
+  'The 0.2.0 installer takes the wiring out and shows a preview before it writes. From a terminal ' + where + ':',
   '  an install made by 0.2:    node .claude/skills/eidolon/scripts/install.mjs --project . --unwire',
   "  any install, PowerShell:   $env:EIDOLON_UPDATE_CHECK = '0'; npx -y eidolon-hearth@0.2.0 . --unwire",
   '  any install, bash or zsh:  EIDOLON_UPDATE_CHECK=0 npx -y eidolon-hearth@0.2.0 . --unwire',
@@ -180,7 +180,7 @@ export function wiredRefusal(state, { home = false } = {}) {
     ...state.unreadable.map(file => '  ' + file + ' is not valid JSON and names the Eidolon hooks folder'),
     ...(state.manifest ? ['  ' + MANIFEST + ' still lists the guard pack wiring'] : []),
     'Replacing the skill removes those files. A hook entry written with "onFailure": "block" then blocks every shell, write and agent call it matches. Take the wiring out before you install.',
-    ...UNWIRE_STEPS,
+    ...unwireSteps(home ? 'in that folder' : undefined),
     'Each shows its plan before it writes: the node line prints the line to run next (--yes --expect-plan DIGEST), and the npx lines ask you to type yes.',
     ...(local ? ['The 0.2.0 unwire edits .claude/settings.json only. Remove the entries in .claude/settings.local.json by hand.'] : []),
     ...(other.length ? ['Not guard pack files, so the unwire leaves their entries: ' + other.join(', ') + '. Remove those entries by hand.'] : []),
@@ -199,8 +199,8 @@ export function assertNotWired(root, shipped = null, where = {}) {
 // --guards prints the unwire steps too: whoever still types it is most likely repeating a 0.2 command on a project that is wired.
 const RETIRED_FLAGS = {
   '--guards': ['--guards was removed in 0.3: Eidolon no longer ships the guard pack, so there is nothing to wire. For rules of your own see references/hook-generation.md (a permission rule, a hookify rule or a copy of hooks/starter-guard.mjs). Nothing was written.',
-    'If this project was wired by 0.2 or earlier, take that wiring out before you install 0.3.', ...UNWIRE_STEPS, 'Every step is in ' + MIGRATION_NOTE].join('\n'),
-  '--unwire': ['--unwire was removed in 0.3 with the guard pack. Nothing was written.', ...UNWIRE_STEPS, 'Every step is in ' + MIGRATION_NOTE].join('\n'),
+    'If this project was wired by 0.2 or earlier, take that wiring out before you install 0.3.', ...unwireSteps(), 'Every step is in ' + MIGRATION_NOTE].join('\n'),
+  '--unwire': ['--unwire was removed in 0.3 with the guard pack. Nothing was written.', ...unwireSteps(), 'Every step is in ' + MIGRATION_NOTE].join('\n'),
   '--work-type': '--work-type was removed in 0.3: it set a profile in the policy manifest of the guard pack, and neither exists any more. Nothing was written.',
 };
 // The stub marks a project install. Any other content is a manifest that setup wrote; it is never touched.
