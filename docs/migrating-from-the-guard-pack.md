@@ -151,15 +151,16 @@ outside Claude Code, do one of these:
 - On 2026-12-07 the v0.1.0, v0.1.3 and v0.2.0 installers were run into temp projects, and the 0.2.0 unwire was run on
   each (for the 0.2.0 project, from its own installed copy). "What the unwire does" is what those runs left on disk;
   the files are the fixtures in `scripts/fixtures/wired/`.
-- On the same day the whole path was run on temp projects that the 0.2.0 installer had wired with `--guards`: step 1
-  listed six lines, the 0.3 installer refused the project and changed no file, the unwire of step 2 left
-  `.claude/settings.json` as `{}` and the manifest with `"configurations": []`, and the 0.3 installer then replaced
-  the skill with `--replace`. Step 2 was run in each of its three forms: from the project's own installed copy, with
+- On the same day steps 1 and 2, the lines of step 1 again as step 3 says, and the installer route of step 5 were run
+  on temp projects that the 0.2.0 installer had wired with `--guards`: step 1 listed six lines, the 0.3 installer
+  refused the project and changed no file, the unwire of step 2 left `.claude/settings.json` as `{}` and the manifest
+  with `"configurations": []`, and the 0.3 installer then replaced the skill with `--replace`. Step 2 was run in each of its three forms: from the project's own installed copy, with
   the `npx` line in bash, and with the `npx` line in Windows PowerShell 5.1. Both `npx` runs asked no update question
   and wrote after `yes`.
 - The PowerShell lines of step 1 were run in Windows PowerShell 5.1 with no `.claude` folder, with no settings file,
   with one settings file and with both.
-- Not run: PowerShell 7, zsh, Linux and macOS; the `npx.cmd` form; the update question itself, which was read in
+- Not run: the new Claude Code session of step 3. That no call is blocked after the unwire was read from the settings
+  file, which holds no hook entry, and was not seen in a session. Also not run: PowerShell 7, zsh, Linux and macOS; the `npx.cmd` form; the update question itself, which was read in
   Hearth's `scripts/welcome.mjs` and in `scripts/check-updates.mjs`; Hearth's own door of step 5, where you type
   `replace`; the plugin route of step 5; and the three ways out of a blocked project, except that the receipt and
   the folder its `backup` field names were read after a real replace.

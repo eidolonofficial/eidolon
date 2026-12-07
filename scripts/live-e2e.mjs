@@ -285,6 +285,13 @@ export function removeUnit(skill, unit) {
 // Assumed, not observed (no signed-in claude on the machine that wrote this): that --agent finds .claude/agents/NAME.md
 // under --setting-sources project, that the result line carries structured_output for --json-schema, and that a
 // slash command runs under -p. The run mark and the NOT RUN exits below are there so a wrong guess cannot pass as a score.
+// What leaves an installed copy before a measuring session, in every arm that installs: the fixture and its key, this
+// script and its test, and the documents that say what is measured (the records under docs/ and the changelog). A
+// session that read one would know the count and the kind of the seeded defects, or the score of a setup run. So the
+// copy under measurement is the shipped one less these paths: a pointer into docs/ finds no file there, and with no
+// CHANGELOG.md the skill's update check skips ("installed version unknown") and makes no request.
+export const HIDDEN = ['scripts/fixtures', 'scripts/live-e2e.mjs', 'scripts/live-e2e.test.mjs', 'docs', 'CHANGELOG.md'];
+const hide = skill => { for (const p of HIDDEN) rmSync(join(skill, p), { recursive: true, force: true }); };
 const KEY_FILE = 'e2e-key.json';
 export const isReviewFixture = name => /^[a-z0-9-]+$/.test(name) && existsSync(join(FIXTURES, name, KEY_FILE));
 // The findings have the shape of REVIEW_REPORT in workflows/eidolon-pipeline.js.
@@ -353,8 +360,7 @@ export function liveReview({ claude = 'claude', fixture = 'seeded-defects', with
       if (!native) {
         install(project, source);
         const skill = join(project, '.claude', 'skills', 'eidolon');
-        // The installed copy holds this fixture, its key and this script. A reviewing session must not find them.
-        for (const p of ['scripts/fixtures', 'scripts/live-e2e.mjs', 'scripts/live-e2e.test.mjs']) rmSync(join(skill, p), { recursive: true, force: true });
+        hide(skill);   // a reviewing session must not find the fixture, its key or this script
         if (without) info.push('removed ' + removeUnit(skill, without));
         mkdirSync(join(project, '.claude', 'agents'), { recursive: true });
         for (const name of [...key.lenses.map(l => l.agent), key.verifier]) {
@@ -508,8 +514,7 @@ export function liveSetup({ claude = 'claude', without = '', plain = false, budg
       if (!native) {
         install(project, source);
         const skill = join(project, '.claude', 'skills', 'eidolon');
-        // The installed copy holds the fixture this repository was made from, with the CLAUDE.md that was taken out of it.
-        for (const p of ['scripts/fixtures', 'scripts/live-e2e.mjs', 'scripts/live-e2e.test.mjs']) rmSync(join(skill, p), { recursive: true, force: true });
+        hide(skill);   // the installed copy holds the fixture this repository was made from, with the CLAUDE.md that was taken out of it
         if (without) info.push('removed ' + removeUnit(skill, without));
         git('add', '-A'); git('commit', '-q', '-m', 'install eidolon');
       }

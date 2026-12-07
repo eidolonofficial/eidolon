@@ -71,7 +71,9 @@ Changed:
   one unit first (two blocks that every agent file shares, one file of the skill, or Eidolon as a
   whole), so that two runs are the two arms of a comparison. Neither mode has run against a
   signed-in `claude` yet. A run whose session did not start exits 3, NOT RUN, and counts for
-  nothing;
+  nothing. The fixture, `scripts/fixtures/seeded-defects/`, is a small server with five defects
+  put there on purpose, two of them security defects. It ships with the skill, as
+  `scripts/fixtures/tiny-app` does, and nothing runs it outside a temp folder;
 - `references/security-policy.md`, `references/antibehavior-catalog.md`, the persona template and
   the conductor persona name the check that catches a miss, where they named a guard.
 

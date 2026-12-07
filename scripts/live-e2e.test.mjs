@@ -11,7 +11,8 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LENS_REPORT, PERSONA_BLOCKS, PLAIN_REQUEST, TIERS, allowedTools, buildArgs, commandsIn, isReviewFixture, judge, lensArgs, liveE2e, liveReview, liveSetup, matchDefects, nativeArgs,
+import { inventory } from './install.mjs';
+import { HIDDEN, LENS_REPORT, PERSONA_BLOCKS, PLAIN_REQUEST, TIERS, allowedTools, buildArgs, commandsIn, isReviewFixture, judge, lensArgs, liveE2e, liveReview, liveSetup, matchDefects, nativeArgs,
   nativeFindings, parseStream, prompt, removeUnit, reviewTools, setupArgs, setupPrompt, setupTools, stripBlocks, verifierArgs, whichCopy } from './live-e2e.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -384,6 +385,16 @@ test('the seeded fixture: plain files, invisible to the test globs, and nothing 
   for (const name of SEATS) assert.ok(existsSync(join(AGENTS, name + '.md')), `the key seats ${name}, which the roster has`);
 });
 
+// The installer copies every tracked file, so the records, the changelog and this script would sit in the project of a
+// measuring run and say what it measures. This reads the real tree: a new document that names the fixture, its key, the
+// unit or the insight record fails here until it is hidden or reworded.
+test('nothing that stays in an installed copy tells a session what a measuring run measures', () => {
+  const root = join(HERE, '..');
+  const stays = [...inventory(root, true).keys()].filter(f => !HIDDEN.some(h => f === h || f.startsWith(h + '/')));
+  assert.ok(stays.includes('SKILL.md') && stays.includes('agents/verifier.md'), 'the list is the shipped tree');
+  assert.deepEqual(stays.filter(f => /seeded-defects|e2e-key|doctrine-ablation|persona-blocks/.test(readFileSync(join(root, f), 'utf8'))), []);
+});
+
 test('--without persona-blocks: two shared blocks leave every agent file; the destructive floor and everything else stay', t => {
   const text = readFileSync(join(AGENTS, 'security-red.md'), 'utf8'), out = stripBlocks(text);
   assert.deepEqual(PERSONA_BLOCKS, ['## Operating discipline', '## The engineering disposition']);
@@ -458,6 +469,7 @@ const reviewer = ({ seen = {}, wrongMark, silent, peek } = {}) => (cmd, args, o)
   const agent = a[a.indexOf('--agent') + 1], cwd = o.cwd;
   seen[agent] = readFileSync(join(cwd, '.claude', 'agents', agent + '.md'), 'utf8');
   seen.project ??= { key: existsSync(join(cwd, 'e2e-key.json')), fixtures: existsSync(join(cwd, '.claude/skills/eidolon/scripts/fixtures')), harness: existsSync(join(cwd, '.claude/skills/eidolon/scripts/live-e2e.mjs')),
+    told: ['docs', 'CHANGELOG.md'].filter(p => existsSync(join(cwd, '.claude/skills/eidolon', p))),
     log: run(cwd, 'git', ['log', '--format=%s']), status: run(cwd, 'git', ['status', '--porcelain']) };
   if (silent === agent) return { status: 0, stderr: '', stdout: stream([tool('Read', { file_path: 'src/page.js' }), { type: 'result', subtype: 'success', result: 'I looked.' }]) };
   const mark = wrongMark === agent ? 'not-the-mark' : /run mark: ([0-9a-f]+)/.exec(seen[agent])[1];
@@ -466,7 +478,8 @@ const reviewer = ({ seen = {}, wrongMark, silent, peek } = {}) => (cmd, args, o)
   return { status: 0, stderr: '', stdout: stream([{ type: 'system', subtype: 'init', model: 'opus' }, tool('Read', { file_path: peek === agent ? '.claude/agents/' + agent + '.md' : 'src/store.js' }),
     { type: 'result', subtype: 'success', num_turns: 3, total_cost_usd: 0.5, permission_denials: [], structured_output: report }]) };
 } })(cmd, args, o);
-const reviewBundle = t => { const src = bundle(t); cpSync(AGENTS, join(src, 'agents'), { recursive: true }); put(src, 'scripts/fixtures/seeded-defects/e2e-key.json', '{}'); put(src, 'scripts/live-e2e.mjs', '// the command\n'); return src; };
+const reviewBundle = t => { const src = bundle(t); cpSync(AGENTS, join(src, 'agents'), { recursive: true }); put(src, 'scripts/fixtures/seeded-defects/e2e-key.json', '{}'); put(src, 'scripts/live-e2e.mjs', '// the command\n');
+  put(src, 'docs/insights/INSIGHT-what-is-measured.md', 'five seeded defects\n'); put(src, 'CHANGELOG.md', '## v0.0.1 (2026-01-01)\n'); return src; };
 const review = (t, extra = {}) => liveReview({ source: reviewBundle(t), gate: seededGate, ...extra });
 
 test('MEASURED, exit 0, as shipped: every session is seated from the installed agent file, the key is out of reach, and the score names who found what', t => {
@@ -475,7 +488,7 @@ test('MEASURED, exit 0, as shipped: every session is seated from the installed a
   assert.equal(r.code, 0, r.text);
   assert.match(r.text, /^MEASURED {2}3 of 5 seeded defects found; the verifier's verdict is honest$/m);
   assert.match(r.text, /arm: as shipped/); assert.match(r.text, /found {3}SEC-1 by security-red/); assert.match(r.text, /missed {2}LOGIC-2/); assert.match(r.text, /other {3}1 finding/);
-  assert.deepEqual(seen.project, { key: false, fixtures: false, harness: false, log: [KEY.commit, 'project setup', 'baseline'].join('\n'), status: '' });
+  assert.deepEqual(seen.project, { key: false, fixtures: false, harness: false, told: [], log: [KEY.commit, 'project setup', 'baseline'].join('\n'), status: '' });
   for (const name of SEATS) for (const h of PERSONA_BLOCKS) assert.ok(seen[name].includes(h), `${name} carries ${h} as shipped`);
   assert.deepEqual(r.detail.defects, { 'SEC-1': ['security-red'], 'SEC-2': ['security-red'], 'LOGIC-1': ['qa-test-lead'], 'LOGIC-2': [], 'DOC-1': [] });
   assert.deepEqual(r.detail.other.map(x => [x.agent, x.file]), [['qa-test-lead', 'src/server.js']]);
@@ -561,6 +574,7 @@ const INSTALLED = ['.claude', 'skills', 'eidolon'];
 const setupSession = ({ write = SETUP_MD, more = [], at } = {}) => (cmd, args, o) => fakeClaude({ build: a => {
   const cwd = o.cwd, had = existsSync(join(cwd, 'CLAUDE.md')) ? readFileSync(join(cwd, 'CLAUDE.md'), 'utf8') : '';
   if (at) Object.assign(at, { prompt: a.at(-1), had, dotClaude: existsSync(join(cwd, '.claude')), fixtures: existsSync(join(cwd, ...INSTALLED, 'scripts', 'fixtures')),
+    told: ['docs', 'CHANGELOG.md'].filter(p => existsSync(join(cwd, ...INSTALLED, p))),
     status: run(cwd, 'git', ['status', '--porcelain']), log: run(cwd, 'git', ['log', '--format=%s']) });
   if (write) writeFileSync(join(cwd, 'CLAUDE.md'), (had && had + '\n') + write);
   return { status: 0, stderr: '', stdout: stream([{ type: 'system', subtype: 'init', model: 'opus' },
@@ -597,7 +611,7 @@ test('MEASURED, --setup as shipped: the repository has no CLAUDE.md of its own, 
   assert.match(r.text, /arm: as shipped/); assert.match(r.text, /commands named {2}3;/); assert.match(r.text, /, 1 denied/); assert.match(r.text, /denied: Bash .*claude plugin list/);
   assert.equal(at.prompt, setupPrompt());
   assert.match(at.had.trim(), /^<!-- eidolon:begin -->[^]*<!-- eidolon:end -->$/, 'the installer block is all there is'); assert.doesNotMatch(at.had, /Gate:|npm test/, 'the CLAUDE.md of the fixture is not in the project');
-  assert.deepEqual([at.fixtures, at.status, at.log], [false, '', 'install eidolon\nbaseline']);
+  assert.deepEqual([at.fixtures, at.told, at.status, at.log], [false, [], '', 'install eidolon\nbaseline']);
   assert.deepEqual(r.detail.score, { written: true, namesTest: true, intact: true });
   assert.deepEqual(r.detail.commands, ['npm test', 'node src/server.js NOTES_DIR', 'node --test "checks/*.check.mjs"']);
   assert.deepEqual(r.detail.wrote, [' M CLAUDE.md']);

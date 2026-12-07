@@ -140,3 +140,23 @@ file, or wrote outside the project), when a session ends on its budget, or when 
 Every repeat runs with `--keep`. The streams, `result.json` and the project of each repeat stay outside the
 repository, on the machine that ran them, because they hold paths of that machine. This record carries, for each repeat, the
 command, the head line it printed, the score, the cost and the sha256 of its `result.json`.
+
+## Entry 2, 2026-12-07: two corrections before run 1
+
+No session has run. Entry 1 stands except for these two points.
+
+1. The copy under measurement is the shipped copy less five paths, in every arm that installs: `scripts/fixtures`,
+   `scripts/live-e2e.mjs`, `scripts/live-e2e.test.mjs`, `docs` and `CHANGELOG.md`. Entry 1 was written when the
+   command removed the first three only. The installer copies every tracked file, so the project of a run would also
+   have held this record, the decision record, the wave plan and the changelog, which name the count and the kinds
+   of the seeded defects and the score of a setup run. A session that read one of them would have known what to
+   find, in arm A and in arm B alike, and an arm with nothing installed holds no such file. Since the commit that
+   carries this entry the command removes all five, and a test fails when a file that stays in the copy names the
+   fixture, its key, the unit or this record. What it changes for a session: a pointer of the skill into `docs/`
+   finds no file, and the update check of the skill prints "Update check skipped: installed version unknown" and
+   makes no request.
+2. The machine that will run the series holds a copy of the Eidolon skill in the owner's own Claude folder, seen on
+   2026-12-07. The limit that entry 1 gives for such a copy therefore applies from the first run: if the command
+   line loads that copy in spite of `--setting-sources project`, the first Eidolon setup run ends NOT RUN, and the
+   series waits until the owner has moved the copy aside. The persona part seats its agents from files in the
+   project and reads no skill, so it does not depend on this.
