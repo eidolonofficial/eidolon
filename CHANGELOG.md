@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.3.1 (2026-12-08)
+
+A fix release, after the checks that 0.3.0 left unrun were run. No behavior of the installer or of
+a build changes. The record is the section "After the release: the items never run, 2026-12-08" of
+`docs/decisions/2026-12-07-v0.3-small-plugin.md`.
+
+Fixed:
+- `docs/migrating-from-the-guard-pack.md`, way 3, by hand: the note pointed at a `deny` list at the
+  top of `.eidolon/policy-manifest.json`, which does not exist, and set `configurations` to `[]`
+  first, which loses the lists. Each entry of `configurations` holds its own `path`, `deny` and
+  `denyBefore`: take that entry's `deny` rules, less its `denyBefore` rules, out of the settings file
+  at its `path`, and set `configurations` to `[]` only after the last entry;
+- `scripts/live-e2e.mjs --claude PATH` runs the program at that path. From the spawn fix of
+  2026-12-01 on, in 0.2.0 and 0.3.0, it looked every program up on PATH and refused any path.
+
+Changed:
+- `references/current-platform-contract.md`, section "Headless runs": under `claude -p` on Claude
+  Code 2.1.335, `Workflow(eidolon-pipeline)` starts only a script saved under that name and refuses a
+  call by `scriptPath`, and a Write under `.claude/` is refused whatever the permission rule, so a
+  standard or high_risk build in a project install cannot finish there
+  (`docs/fixes/FIX-2026-12-08-standard-build-headless.md`);
+- `hooks/README.md` says which template hooks were seen in a live session, and which were not.
+
 ## v0.3.0 (2026-12-07)
 
 Eidolon becomes a small plugin. The guard pack and its shell parser are retired, and isolation is
