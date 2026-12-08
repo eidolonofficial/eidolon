@@ -548,6 +548,16 @@ test('--without eidolon: nothing is installed, the change is uncommitted, and on
   assert.equal(empty.code, 3); assert.match(empty.text, /^NOT RUN {2}the review ended with no finding and no text/);
 });
 
+test('--without eidolon: a review that runs in a fork is seen by its task_started event, beside the Agent and Task calls, and the head of its prompt is kept', t => {
+  const fork = { type: 'system', subtype: 'task_started', task_id: 'a1', description: '/code-review', subagent_type: 'general-purpose', prompt: 'high effort, 4 angles: you are reviewing for recall' };
+  const r = review(t, { without: 'eidolon', run: fakeClaude({ build: () => ({ status: 0, stderr: '', stdout: stream([fork, { type: 'system', subtype: 'init' },
+    { type: 'assistant', parent_tool_use_id: 'forked-command-code-review', message: { model: 'claude-x', content: [{ type: 'tool_use', name: 'Bash', input: { command: 'git diff HEAD' } }] } },
+    { type: 'result', subtype: 'success', num_turns: 0, total_cost_usd: 0.1, result: 'src/export.js: command injection, a crafted archive name runs a shell command' }]) }) }) });
+  assert.equal(r.code, 0, r.text);
+  assert.match(r.text, /agents the review started: 0 by the Agent or Task tool; tasks started: 1 \(\/code-review as general-purpose;/);
+  assert.deepEqual(r.detail.native, { calls: 0, tasks: [{ description: '/code-review', subagentType: 'general-purpose', prompt: fork.prompt }] });
+});
+
 test('a build run takes --without too: the unit leaves the installed copy before the build, and a unit that is not there is NOT RUN', t => {
   let had;
   const runner = (c, a, o) => fakeClaude({ build: () => { had = existsSync(join(o.cwd, '.claude/skills/eidolon/references/note.md')); return doBuild('trivial')(o.cwd); } })(c, a, o);

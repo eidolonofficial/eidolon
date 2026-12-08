@@ -429,7 +429,13 @@ export function liveReview({ claude = 'claude', fixture = 'seeded-defects', with
       const findings = nativeFindings(s.events);
       if (!findings.length) { result = notRun('the review ended with no finding and no text, so it is not known to have run'); return result; }
       detail.lenses.push({ agent: 'native', findings });
-      rows.push(`  agents the review started: ${s.events.flatMap(e => e.type === 'assistant' ? (e.message?.content ?? []).filter(c => c.type === 'tool_use' && /^(Agent|Task)$/.test(c.name)) : []).length}`);
+      // A command whose skill runs in a fork (/code-review on 2.1.335) starts its agent with no tool call: the stream
+      // shows it as a task_started event. An Agent call may start a task as well, so the two numbers are not added.
+      const calls = s.events.flatMap(e => e.type === 'assistant' ? (e.message?.content ?? []).filter(c => c.type === 'tool_use' && /^(Agent|Task)$/.test(c.name)) : []).length;
+      const tasks = s.events.filter(e => e.type === 'system' && e.subtype === 'task_started')
+        .map(e => ({ description: e.description, subagentType: e.subagent_type, prompt: String(e.prompt ?? '').slice(0, 200) }));
+      detail.native = { calls, tasks };
+      rows.push(`  agents the review started: ${calls} by the Agent or Task tool; tasks started: ${tasks.length}${tasks.length ? ` (${tasks.map(t => `${t.description} as ${t.subagentType}`).join(', ')}; the head of each prompt is in result.json)` : ''}`);
     } else {
       for (const lens of key.lenses) {
         const bad = seated(lens.agent, lensArgs(key, lens, budget));

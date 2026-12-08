@@ -325,3 +325,27 @@ an insight record. So under `-p` with these rules setup mode cannot finish its o
 Its score comes from the text shortcut that `scripts/live-e2e.mjs` names, so each match was read by hand: in each run
 every seeded defect has a numbered finding of its own. Its unmatched paragraphs, headings among them, were not binned.
 On this fixture Claude Code's own review, alone and in about half a minute, found what the five seated agents found.
+
+## Entry 6, 2026-12-07: two corrections to entry 5, about arm C
+
+Both points were seen in the kept streams after entry 5 was written, while cleaning up after the series. Entries 1 to
+5 stand except for these two points. No stream of arms A and B or of the setup part holds what point 1 describes.
+
+1. Each repeat of arm C ran its review in one subagent. Entry 5 says that no agents started, which is the line the
+   command printed. On 2.1.335 `/code-review` runs in a fork: the stream of each repeat opens with a `task_started`
+   event (the description `/code-review`, a general-purpose subagent, spawn depth 1), and Claude Code kept a meta file
+   for that subagent, which ran on claude-opus-5-5. It made one shell call, `git diff` and a `cat` of the changed
+   files (in one repeat an `ls` as well), which ran without a denial, and the session itself ended with 0 turns and no model call of its own. So each
+   repeat of arm C is one agent run, as entry 5 counts it, and the total of 40 stands. The command counted Agent and
+   Task calls only. Since the commit that carries this entry it also prints the tasks a review starts, and keeps the
+   head of each task's prompt in `result.json`. Replayed through it, the three kept streams give the same scores and
+   costs as before, and one task each. The meta files, and the output of the task of the last repeat, are kept with
+   the runs.
+2. The review ran at high effort by its own instructions, not at the medium level that entry 1 names for arm C. The
+   command passed `/code-review medium`. In each repeat the prompt of the forked review, the same 6341 characters in
+   all three, opens by naming high effort and four angles of review, with no verify step and at most ten findings, and
+   the word medium appears nowhere in it. Why the level given is not the level that ran is not known here. Claude
+   Code describes the command as reusing the level typed last when no level is given, so state kept by the command
+   line of the person who runs the series may have chosen it; that is not shown. The closing line of entry 5 holds for
+   the level that ran: on this fixture, Claude Code's own review at high effort found what the five seated agents
+   found. Whether arm C is run again at a level that is seen to be medium is for the owner.
