@@ -130,9 +130,11 @@ outside Claude Code, do one of these:
   receipt). Move that folder back to `.claude/skills/eidolon`, then run its own installer as in step 2.
 - Edit the settings by hand. In `.claude/settings.json`, and in `.claude/settings.local.json` if it holds one, remove
   every hook entry whose `command` or `args` name a file under `skills/eidolon/hooks/` that 0.3 does not ship: the six
-  pack files of step 1, and any other that the refusal listed. Then remove the deny rules that
-  `.eidolon/policy-manifest.json` lists under `deny` except those under `denyBefore`, and set its `configurations` to
-  `[]`.
+  pack files of step 1, and any other that the refusal listed. Then take out the deny rules the pack added. Each entry
+  of `configurations` in `.eidolon/policy-manifest.json` names a settings file in its `path`, the rules the pack wrote
+  there in its `deny`, and the rules that were already yours in its `denyBefore`. From each such file, remove every
+  rule of that entry's `deny` that its `denyBefore` does not hold. Only then set `configurations` to `[]`: the list is
+  the record of what to remove.
 
 ## What the pack did, and what covers it now
 
@@ -159,8 +161,18 @@ outside Claude Code, do one of these:
   and wrote after `yes`.
 - The PowerShell lines of step 1 were run in Windows PowerShell 5.1 with no `.claude` folder, with no settings file,
   with one settings file and with both.
-- Not run: the new Claude Code session of step 3. That no call is blocked after the unwire was read from the settings
-  file, which holds no hook entry, and was not seen in a session. Also not run: PowerShell 7, zsh, Linux and macOS; the `npx.cmd` form; the update question itself, which was read in
-  Hearth's `scripts/welcome.mjs` and in `scripts/check-updates.mjs`; Hearth's own door of step 5, where you type
-  `replace`; the plugin route of step 5; and the three ways out of a blocked project, except that the receipt and
-  the folder its `backup` field names were read after a real replace.
+- Later that day the rest was run on projects that the 0.2.0 installer had wired with `--guards`, with Claude Code
+  2.1.335 in headless sessions (`claude -p`) that each tried eight ordinary calls: a Read, two shell commands, a Glob,
+  a Grep, a Write, an Edit and the Skill tool.
+  - Step 3's new session, after the unwire of step 2 and Hearth's own door of step 5 (`replace`, then `yes`): every
+    call ran, no hook ran, nothing was denied, and the project's skill loaded.
+  - The update question of the 0.2.0 picker: it offers 0.3.0, and Enter goes on with 0.2.0. A yes during `--unwire`
+    runs 0.3.0, which refuses `--unwire`, so the project stays wired; this is why step 2 sets `EIDOLON_UPDATE_CHECK=0`.
+  - A project upgraded while still wired: its session was refused both shell commands and the Write (`failed;
+    blocking because onFailure is "block"`). Each way out of "If the project is already blocked" was run on its own copy, the
+    first with the `npx.cmd` line from Windows PowerShell 5.1, and the session after each ran every call.
+  - The plugin route of step 5, in a separate configuration folder, with a local copy of the Hearth marketplace at
+    the tag v0.2.0 and then at v0.3.0: `plugin update` moved the plugin from 0.2.0 to 0.3.0, and the plugin names no
+    hooks.
+- Not run: PowerShell 7, zsh, Linux and macOS; the plugin route from the GitHub marketplace itself; a session opened by
+  a person rather than by `claude -p`.

@@ -58,8 +58,16 @@ missing: a hook file that is missing, or that crashes with another exit code, do
 # why: a guard that claims more than it does is worse than none
 lexical:    starter-guard.mjs matches the command text and the new file text and nothing more. It does not parse a shell,
             follow a script, or see what a program does after it starts. A spelling that its patterns do not list passes
-not_live:   the tests start each hook as a child process with the hook JSON on stdin. starter-guard.mjs, session-save.mjs,
-            session-restore.mjs and seat-surface.mjs have not been observed under a live host session in this repository
+live:       the tests start each hook as a child process with the hook JSON on stdin. On 2026-12-07 four were also seen
+            under Claude Code 2.1.335 (headless, -p), copied from the released 0.3.0 skill into a fresh project: the guard
+            wired as references/hook-generation.md says, the session hooks under the events in the table above, with
+            trusted-exe.mjs beside session-save.mjs. starter-guard.mjs: block stopped a forced push and Claude read the
+            reason; warn let git add -A and a Write of debugger; run, and the note reached the person and Claude; ask
+            became a denial with the reason to Claude, since -p has nobody to ask. session-save.mjs wrote
+            .claude/.session-state at /compact; session-restore.mjs gave it back after the compaction and at a fresh
+            start, and said nothing with no file; seat-surface.mjs showed the seat at each start, the one after the
+            compaction included
+not_live:   an ask in an interactive session, a PreCompact of an automatic compaction, and the three orient hooks
 seat:       seat-surface.mjs only shows the seat. A persona's declared anti-behaviors are checked by the review lenses and
             the cold verifier, at closeout and not call by call
 sandbox:    none of this is an operating-system sandbox. Claude Code's sandbox runs on macOS, Linux and WSL2 and not on

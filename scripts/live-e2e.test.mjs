@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { applyPlan, inventory, planInstall } from './install.mjs';
-import { HIDDEN, LENS_REPORT, PERSONA_BLOCKS, PLAIN_REQUEST, TIERS, allowedTools, buildArgs, commandsIn, instructionsAbove, isReviewFixture, judge, lensArgs, liveE2e, liveReview, liveSetup, matchDefects,
+import { HIDDEN, LENS_REPORT, PERSONA_BLOCKS, PLAIN_REQUEST, TIERS, allowedTools, buildArgs, commandsIn, defaultRun, instructionsAbove, isReviewFixture, judge, lensArgs, liveE2e, liveReview, liveSetup, matchDefects,
   nativeArgs, nativeFindings, parseStream, prompt, removeUnit, reviewTools, setupArgs, setupPrompt, setupTools, stripBlocks, verifierArgs, whichCopy } from './live-e2e.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -254,6 +254,18 @@ test('NOT RUN, exit 3: claude is not signed in, and the build is never started',
 test('NOT RUN, exit 3: the claude command line is missing', t => {
   const r = liveE2e({ ...base(t), claude: 'no-such-claude', run: fakeClaude({ runs: false }) });
   assert.equal(r.code, 3); assert.match(r.text, /^NOT RUN {2}the claude command line is missing/); assert.doesNotMatch(r.text, /PROVEN|FAILED/);
+});
+
+// Red before the fix of 2026-12-07: --claude with the full path of a real program gave "was not found on PATH".
+test('--claude PATH: an absolute path to a program runs as given; a relative path, or a folder, runs nothing', t => {
+  const real = defaultRun(process.execPath, ['--version']);
+  assert.equal(real.status, 0, real.error?.message); assert.match(real.stdout, /^v\d+\./);
+  for (const path of [join('no-such-folder', 'claude'), tmp(t)]) {
+    const r = defaultRun(path, ['--version']);
+    assert.equal(r.error?.code, 'ENOENT', path); assert.match(r.error.message, /is not an absolute path to a file/);
+  }
+  const r = liveE2e({ ...base(t), claude: join('no-such-folder', 'claude') });
+  assert.equal(r.code, 3); assert.match(r.text, /^NOT RUN {2}the claude command line is missing or does not run .*is not an absolute path to a file/);
 });
 
 test('NOT RUN, exit 3: the run refuses to start, with no model turn, never a failure of the build', t => {
