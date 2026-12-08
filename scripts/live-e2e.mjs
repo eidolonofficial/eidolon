@@ -634,8 +634,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (opt.budget !== undefined && !(opt.budget > 0)) usage('--budget must be a number above 0');
   if (opt.setup && (opt.fixture !== undefined || opt.tier !== undefined)) usage('--setup takes neither --fixture nor --tier: it has one repository of its own');
   if (opt.plain && !(opt.setup && opt.without === 'eidolon')) usage('--plain-request belongs to --setup --without eidolon');
+  // The review fixture stays in the eidolon repository (the installer leaves it out), so an installed copy says where it is.
+  const kept = ' The review fixture, scripts/fixtures/seeded-defects, stays in the eidolon repository: measure from a clone of it.';
+  if (opt.setup && !existsSync(SETUP_BASE)) usage('--setup copies scripts/fixtures/seeded-defects/base, and this copy has no such folder.' + kept);
   const review = !opt.setup && opt.fixture !== undefined && opt.fixture !== 'tiny-app';
-  if (review && !isReviewFixture(opt.fixture)) usage('--fixture must be tiny-app or a folder of scripts/fixtures that holds e2e-key.json');
+  if (review && !isReviewFixture(opt.fixture)) usage('--fixture must be tiny-app or a folder of scripts/fixtures that holds e2e-key.json.' + kept);
   if (review && opt.tier !== undefined) usage('--tier belongs to the build fixture, tiny-app');
   if (!review && !opt.setup && opt.without === 'eidolon') usage('--without eidolon needs a review fixture or --setup: a build cannot run with nothing installed');
   // A crash of the proof itself judged nothing, so it is NOT RUN, never a failure of the build.

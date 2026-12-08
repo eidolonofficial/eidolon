@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { inventory } from './install.mjs';
+import { applyPlan, inventory, planInstall } from './install.mjs';
 import { HIDDEN, LENS_REPORT, PERSONA_BLOCKS, PLAIN_REQUEST, TIERS, allowedTools, buildArgs, commandsIn, instructionsAbove, isReviewFixture, judge, lensArgs, liveE2e, liveReview, liveSetup, matchDefects,
   nativeArgs, nativeFindings, parseStream, prompt, removeUnit, reviewTools, setupArgs, setupPrompt, setupTools, stripBlocks, verifierArgs, whichCopy } from './live-e2e.mjs';
 
@@ -388,14 +388,27 @@ test('the seeded fixture: plain files, invisible to the test globs, and nothing 
   for (const name of SEATS) assert.ok(existsSync(join(AGENTS, name + '.md')), `the key seats ${name}, which the roster has`);
 });
 
-// The installer copies every tracked file, so the records, the changelog and this script would sit in the project of a
-// measuring run and say what it measures. This reads the real tree: a new document that names the fixture, its key, the
+// The installer copies every tracked file but the review fixture and this test file, so the records, the changelog and the
+// harness would sit in the project of a measuring run and say what it measures. This reads the real tree: a new document that names the fixture, its key, the
 // unit or the insight record fails here until it is hidden or reworded.
 test('nothing that stays in an installed copy tells a session what a measuring run measures', () => {
   const root = join(HERE, '..');
   const stays = [...inventory(root, true).keys()].filter(f => !HIDDEN.some(h => f === h || f.startsWith(h + '/')));
   assert.ok(stays.includes('SKILL.md') && stays.includes('agents/verifier.md'), 'the list is the shipped tree');
   assert.deepEqual(stays.filter(f => /seeded-defects|e2e-key|doctrine-ablation|persona-blocks/.test(readFileSync(join(root, f), 'utf8'))), []);
+});
+// The review fixture and this file stay in the eidolon repository (.gitattributes marks them export-ignore, owner 2026-12-07),
+// so a real install of this tree leaves both out, and the installed harness says where they are instead of failing on a folder.
+test('an install of this tree leaves out the review fixture and this test file, and the installed harness says where they are', t => {
+  const home = tmp(t); applyPlan(planInstall({ home }), { dryRun: false });
+  const skill = join(home, '.claude/skills/eidolon');
+  for (const path of ['scripts/live-e2e.mjs', 'scripts/fixtures/tiny-app/package.json', 'scripts/fixtures/wired/v0.2.0-guards-settings.json']) assert.ok(existsSync(join(skill, path)), path + ' ships');
+  for (const path of ['scripts/fixtures/seeded-defects', 'scripts/live-e2e.test.mjs']) assert.ok(!existsSync(join(skill, path)), path + ' stays in the repository');
+  for (const args of [['--setup'], ['--fixture', 'seeded-defects']]) {
+    const r = spawnSync(process.execPath, [join(skill, 'scripts/live-e2e.mjs'), ...args], { encoding: 'utf8' });
+    assert.equal(r.status, 2, args.join(' ') + ': ' + r.stdout + r.stderr);
+    assert.match(r.stderr, /scripts\/fixtures\/seeded-defects, stays in the eidolon repository: measure from a clone of it\./, args.join(' '));
+  }
 });
 
 test('--without persona-blocks: two shared blocks leave every agent file; the destructive floor and everything else stay', t => {

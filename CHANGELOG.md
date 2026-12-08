@@ -77,8 +77,10 @@ Changed:
   `.claude/rules` folder above it, which Claude Code would load into every session; on Windows the
   temp folder is under the home folder. Set `TEMP` and `TMP` (`TMPDIR` on Linux and macOS) to a
   folder with none above it. The fixture, `scripts/fixtures/seeded-defects/`, is a small server with five defects
-  put there on purpose, two of them security defects. It ships with the skill, as
-  `scripts/fixtures/tiny-app` does, and nothing runs it outside a temp folder;
+  put there on purpose, two of them security defects. It stays in this repository, and so does
+  `scripts/live-e2e.test.mjs`, which reads it: a `.gitattributes` marks both `export-ignore`, so the
+  installer leaves them out as `git archive` does, and an installed copy of the command, asked for
+  `--fixture seeded-defects` or `--setup`, says to measure from a clone;
 - `references/security-policy.md`, `references/antibehavior-catalog.md`, the persona template and
   the conductor persona name the check that catches a miss, where they named a guard.
 

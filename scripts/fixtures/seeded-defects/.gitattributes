@@ -1,0 +1,2 @@
+# Stays in the repository: scripts/install.mjs and git archive leave out every file in this folder, this one too.
+* export-ignore text eol=lf

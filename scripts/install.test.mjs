@@ -144,6 +144,13 @@ test('F1 a git source installs tracked files only, never untracked or ignored on
   install({ home, sources: [{ name: 'sample', source: src }], dryRun: false });
   assert.deepEqual(readdirSync(join(home, '.claude/skills/sample')).sort(), ['.gitignore', 'SKILL.md']);
 });
+test('a git source leaves out a tracked file that its .gitattributes marks export-ignore, as git archive does', t => {
+  const src = gitSource(t), home = tmp(t);
+  put(src, '.gitattributes', 'kept-here/** export-ignore\n'); put(src, 'kept-here/a.md', 'a'); put(src, 'ships.md', 'b');
+  git(src, 'add', '.gitattributes', 'kept-here/a.md', 'ships.md');
+  install({ home, sources: [{ name: 'sample', source: src }], dryRun: false });
+  assert.deepEqual(readdirSync(join(home, '.claude/skills/sample')).sort(), ['.gitattributes', '.gitignore', 'SKILL.md', 'ships.md']);
+});
 test('F2 a git source whose HEAD differs from the lock pin is refused naming both commits; a plain directory pin lands in the receipt', t => {
   const src = gitSource(t), head = git(src, 'rev-parse', 'HEAD'), base = tmp(t), lock = join(base, 'lock.json');
   const files = {}; for (const rel of ['SKILL.md', '.gitignore']) files['sample/' + rel] = sha(readFileSync(join(src, rel)));

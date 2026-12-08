@@ -27,7 +27,9 @@ function stable(value) {
 // terminal a sequence (a clipboard write, a line erased from the preview). A CR before a line feed is a line end and is
 // dropped. The escape is also a JSON escape, so a JSON result passed through it stays valid JSON.
 const visible = text => String(text).replace(/\r(?=\n)/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
-// A source with .git ships tracked files only; a plain bundle directory (as Hearth ships) is walked.
+// A source with .git ships its tracked files, less those a .gitattributes marks export-ignore (git archive leaves them out
+// too): they stay in the repository. A plain bundle directory (as Hearth ships) is walked.
+// shortcut: the walk reads no .gitattributes, so a plain copy of a repository ships all it holds; a bundle is filtered when it is made.
 const gitOut = (source, ...args) => {
   const r = spawnTrusted('git', ['-C', source, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) throw Error('Cannot run git in ' + source + ': ' + (r.stderr || r.error?.message || 'exit ' + r.status).trim());
@@ -37,7 +39,7 @@ const isGit = source => existsSync(join(source, '.git'));
 export function inventory(root, filtered = false) {
   const files = new Map();
   if (filtered && isGit(root)) {
-    for (const key of gitOut(root, 'ls-files', '-z').split('\0').filter(Boolean).sort()) {
+    for (const key of gitOut(root, 'ls-files', '-z', '--', ':(attr:!export-ignore)').split('\0').filter(Boolean).sort()) {
       if (key.split('/').some(name => SKIP.has(name) || name.includes('.eidolon-stage-'))) continue;
       const path = join(root, key);
       if (!lstatExists(path)) throw Error('Tracked file is missing from the worktree of ' + root + ': ' + key + '; restore it or commit its removal, then retry');
