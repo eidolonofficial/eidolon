@@ -175,9 +175,18 @@ user_skills:     whether --setting-sources project leaves out the skills in ~/.c
 bare:            --bare skips hooks, skills, plugins, MCP and CLAUDE.md, and hooks passed with --settings do not run in it;
                  without --bare a -p run runs project hooks even in an untrusted folder
 workflow:        a -p run starts a Workflow only with an allow rule, Workflow or Workflow(NAME)
+workflow_seen:   observed on 2.1.335, 2026-12-08: Workflow(NAME) starts a script saved under that name and refuses a call by
+                 scriptPath ("Review dynamic workflow before running"); the bare Workflow rule starts the scriptPath call. A
+                 project install has no saved name for workflows/eidolon-pipeline.js, the plugin has eidolon:eidolon-pipeline
+claude_dir_seen: observed on 2.1.335, 2026-12-08: a Write under .claude/ in the project is refused in -p as "a sensitive file"
+                 under Write, Edit, Edit(.claude/waves/**) and Edit(/.claude/waves/**), and with --permission-mode acceptEdits;
+                 a Write elsewhere in the project runs. The wave plan, the findings table and the packet live in .claude/waves/
 ```
 
 - List the tools an unattended run needs with --allowedTools before it starts; a hook ask met by nobody is a denial.
+- Under -p on 2.1.335 a standard or high_risk build in a project install reaches the executor only with the bare
+  Workflow rule (workflow_seen), and cannot write its wave files where references/build-pipeline.md puts them
+  (claude_dir_seen).
 
 ## Plugins
 
