@@ -45,7 +45,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planInstall, applyPlan } from './install.mjs';
 import { checkPacket } from './verify-packet.mjs';
@@ -160,7 +160,14 @@ export function judge({ project, base, tier, events, userDirs, gate = defaultGat
 }
 
 // ---- the run -----------------------------------------------------------------------------------------------------
-const defaultRun = (cmd, args, o) => spawnTrusted(cmd, args, { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 30, ...o });
+// A bare name is looked up on PATH and never in the project folder; hooks/trusted-exe.mjs leaves a path to its caller.
+// A path given with --claude is the person's own choice: it runs as given once it is absolute and names a file.
+export const defaultRun = (cmd, args, o) => {
+  const options = { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 30, ...o };
+  if (!/[\\/]/.test(cmd)) return spawnTrusted(cmd, args, options);
+  if (isAbsolute(cmd) && existsSync(cmd) && statSync(cmd).isFile()) return spawnSync(cmd, args, options);
+  return { status: null, stdout: '', stderr: '', error: Object.assign(new Error(cmd + ' is not an absolute path to a file'), { code: 'ENOENT' }) };
+};
 const defaultInstall = (project, source) => applyPlan(planInstall({ project, sources: source ? [{ name: 'eidolon', source }] : undefined }), { dryRun: false });
 const firstLine = text => (text || '').trim().split('\n')[0].slice(0, 200);
 const report = rows => rows.map(r => `  ${r.ok ? 'ok  ' : 'FAIL'}  ${r.name}${r.detail ? ': ' + r.detail : ''}`);
