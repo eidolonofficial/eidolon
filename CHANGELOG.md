@@ -69,9 +69,14 @@ Changed:
   which of them they found. `--setup` runs one setup session on a small repository and prints
   whether a CLAUDE.md was written and whether it names the test command. `--without UNIT` removes
   one unit first (two blocks that every agent file shares, one file of the skill, or Eidolon as a
-  whole), so that two runs are the two arms of a comparison. Neither mode has run against a
-  signed-in `claude` yet. A run whose session did not start exits 3, NOT RUN, and counts for
-  nothing. The fixture, `scripts/fixtures/seeded-defects/`, is a small server with five defects
+  whole), so that two runs are the two arms of a comparison. Both modes ran against a signed-in
+  `claude` (2.1.335) on 2026-12-07, in the series that
+  `docs/insights/INSIGHT-2026-12-07-doctrine-ablation.md` records. A run whose session did not
+  start exits 3, NOT RUN, and counts for nothing. So does a run of any mode, the proof included,
+  whose temp folder has a `CLAUDE.md`, a `CLAUDE.local.md`, a `.claude/CLAUDE.md` or a
+  `.claude/rules` folder above it, which Claude Code would load into every session; on Windows the
+  temp folder is under the home folder. Set `TEMP` and `TMP` (`TMPDIR` on Linux and macOS) to a
+  folder with none above it. The fixture, `scripts/fixtures/seeded-defects/`, is a small server with five defects
   put there on purpose, two of them security defects. It ships with the skill, as
   `scripts/fixtures/tiny-app` does, and nothing runs it outside a temp folder;
 - `references/security-policy.md`, `references/antibehavior-catalog.md`, the persona template and

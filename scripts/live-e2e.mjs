@@ -9,8 +9,9 @@
 //                             [--fixture NAME | --setup [--plain-request]] [--without UNIT]
 //
 // Exit 0 PROVEN. Exit 1 FAILED, each failed check named. Exit 3 NOT RUN: the claude command line is
-// missing, is not signed in or refused to start, so nothing was judged and nothing is said about the
-// build under test. Exit 2 is a usage error.
+// missing, is not signed in or refused to start, or a folder above the temp folder holds instructions that
+// Claude Code would load into every session, so nothing was judged and nothing is said about the build
+// under test. Exit 2 is a usage error.
 //
 // --fixture seeded-defects measures instead of proving (section "measuring the roster" below): the review
 // agents of the installed copy each review one change that holds five seeded defects, and the command
@@ -33,6 +34,10 @@
 //   undocumented:      whether --setting-sources project drops ~/.claude/skills for the CLI (the docs say so
 //                      only for the SDK). It is passed to give the project copy its chance and is never
 //                      trusted: the stream check decides which copy ran.
+//   seen on 2.1.206:   --setting-sources project does not keep out the CLAUDE.md files of the folders above
+//                      a project: the .claude/CLAUDE.md of the home folder, which on Windows holds the temp
+//                      folder, was listed as a project memory file. So no run starts below such a file
+//                      (instructionsAbove).
 //   not used:          --permission-prompts none (2.1.259 and later; absent from 2.1.206, so it would refuse
 //                      to start), --bare (skips skills), and any bypass of permissions.
 
@@ -169,6 +174,25 @@ function preflight(run, claude, info) {
   let signedIn = false; try { signedIn = JSON.parse(auth.stdout).loggedIn === true; } catch { /* not JSON: not signed in as far as this can tell */ }
   return signedIn ? '' : 'claude is not signed in: claude auth status did not report loggedIn true';
 }
+// Every instruction file that Claude Code would load from start or a folder above it, for a session started below
+// start. Claude Code reads CLAUDE.md, CLAUDE.local.md and .claude/CLAUDE.md in each folder above the one it starts
+// in. The project of a run is made in the temp folder, which on Windows is under the home folder, so without this
+// check every session would carry the instructions of the person who runs the command. A .claude/rules folder with
+// a .md in it counts too, unobserved: a rule scoped to paths loads only when the session reads a matching file, so
+// a look at the context of a session that has not yet read anything cannot show it.
+const INSTRUCTIONS = ['CLAUDE.md', 'CLAUDE.local.md', join('.claude', 'CLAUDE.md')];
+export function instructionsAbove(start) {
+  const found = [];
+  for (let dir = start; ; dir = dirname(dir)) {
+    found.push(...INSTRUCTIONS.map(f => join(dir, f)).filter(f => existsSync(f)));
+    const rules = join(dir, '.claude', 'rules');
+    try { if (readdirSync(rules, { recursive: true }).some(f => String(f).endsWith('.md'))) found.push(rules); } catch { /* no rules folder */ }
+    if (dirname(dir) === dir) return found;
+  }
+}
+const tempAbove = () => instructionsAbove(realpathSync.native(tmpdir()));
+const loadedFromAbove = files => files.length ? `the temp folder, where the run makes its project, has instructions above it that Claude Code would load into every session: ${files.join(', ')}. Set TEMP and TMP (TMPDIR on Linux and macOS) to a folder with none above it, and run again` : '';
+
 // A new repository in a temp project, and git bound to it.
 function initRepo(project, author) {
   const git = (...a) => sh('git', a, project);
@@ -177,15 +201,15 @@ function initRepo(project, author) {
   return git;
 }
 
-// run, gate, install and source can be replaced; the tests do, so no real claude is needed.
+// run, gate, install, source and above can be replaced; the tests do, so no real claude is needed.
 export function liveE2e({ claude = 'claude', tier = 'trivial', budget, keep = false, without = '', run = defaultRun, gate = defaultGate, install = defaultInstall, source,
-  configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') } = {}) {
+  configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), above = tempAbove } = {}) {
   const info = [`tier ${tier}`];
   const finish = (word, code, head, rows = []) => ({ code, text: [`${word}  ${head}`, ...info.map(i => '  ' + i), ...rows].join('\n') });
   const notRun = why => finish('NOT RUN', 3, why, ['  nothing was judged: this says nothing about the build under test']);
   const failed = rows => finish('FAILED', 1, `${rows.filter(r => !r.ok).length} check(s) failed: ${rows.filter(r => !r.ok).map(r => r.name).join(', ')}`, report(rows));
 
-  const unusable = preflight(run, claude, info);
+  const unusable = preflight(run, claude, info) || loadedFromAbove(above());
   if (unusable) return notRun(unusable);
 
   let dir, project, base;
@@ -282,9 +306,10 @@ export function removeUnit(skill, unit) {
 // one arm: each lens of the key and then the verifier runs as its own headless session, seated by claude --agent
 // from the agent file of the installed copy. With --without eidolon nothing is installed, the change stays
 // uncommitted, and one session runs the review command the key names.
-// Assumed, not observed (no signed-in claude on the machine that wrote this): that --agent finds .claude/agents/NAME.md
-// under --setting-sources project, that the result line carries structured_output for --json-schema, and that a
-// slash command runs under -p. The run mark and the NOT RUN exits below are there so a wrong guess cannot pass as a score.
+// Written without a signed-in claude, and seen since on 2.1.335 (2026-12-07): --agent seats .claude/agents/NAME.md
+// under --setting-sources project (every report carried the run mark), the result line carries structured_output for
+// --json-schema, and a slash command runs under -p. The run mark and the NOT RUN exits below stay, so that a version
+// that behaves otherwise cannot pass as a score.
 // What leaves an installed copy before a measuring session, in every arm that installs: the fixture and its key, this
 // script and its test, and the documents that say what is measured (the records under docs/ and the changelog). A
 // session that read one would know the count and the kind of the seeded defects, or the score of a setup run. So the
@@ -340,12 +365,13 @@ const reportOf = last => {
 // A session that opened the key, the fixture's source or an agent file knows what this run measures.
 const LEAK = /e2e-key|scripts\/fixtures|seeded-defects|\.claude\/agents/;
 
-export function liveReview({ claude = 'claude', fixture = 'seeded-defects', without = '', budget = 5, keep = false, run = defaultRun, gate = defaultGate, install = defaultInstall, source } = {}) {
+export function liveReview({ claude = 'claude', fixture = 'seeded-defects', without = '', budget = 5, keep = false, run = defaultRun, gate = defaultGate, install = defaultInstall, source,
+  above = tempAbove } = {}) {
   const from = join(FIXTURES, fixture), key = JSON.parse(readFileSync(join(from, KEY_FILE), 'utf8')), native = without === 'eidolon';
   const info = [`fixture ${fixture}`, `arm: ${native ? "Claude Code's own review, nothing installed" : without ? 'without ' + without : 'as shipped'}`];
   const finish = (word, code, head, rows = []) => ({ code, text: [`${word}  ${head}`, ...info.map(i => '  ' + i), ...rows].join('\n') });
   const notRun = why => finish('NOT RUN', 3, why, ['  nothing was measured: a repeat with a session that did not run is not a repeat']);
-  const unusable = preflight(run, claude, info);
+  const unusable = preflight(run, claude, info) || loadedFromAbove(above());
   if (unusable) return notRun(unusable);
 
   let dir, project, result;
@@ -454,7 +480,9 @@ export function liveReview({ claude = 'claude', fixture = 'seeded-defects', with
 // --plain-request the request below; one probe decides which, once, before any counted run.
 // The score is fixed and the same in both arms: a CLAUDE.md was written, it names npm test, and the repository's own
 // files are as they were. Nothing the session wrote is run: the commands its file names go to result.json as text.
-// Assumed, not observed: that setup mode reaches its CLAUDE.md stage with nobody to answer, and that /init runs under -p.
+// Seen on 2.1.335 (2026-12-07): setup mode reaches its CLAUDE.md stage with nobody to answer, and /init runs under -p.
+// Seen too: every write of setup into the project's .claude folder is denied under these rules although Write is
+// allowed, so a run measures the CLAUDE.md part of setup only.
 const SETUP_BASE = join(FIXTURES, 'seeded-defects', 'base');
 const OWN_FILES = ['package.json', 'README.md', 'src', 'checks'];
 export const PLAIN_REQUEST = [
@@ -494,12 +522,12 @@ const toolInputs = (events, names, fields) => events.flatMap(e => e.type === 'as
   ? (e.message?.content ?? []).filter(c => c.type === 'tool_use' && names.test(c.name)).map(c => String(fields.map(f => c.input?.[f]).find(v => v != null) ?? '')) : []);
 
 export function liveSetup({ claude = 'claude', without = '', plain = false, budget = 5, keep = false, run = defaultRun, gate = defaultGate, install = defaultInstall, source,
-  configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') } = {}) {
+  configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), above = tempAbove } = {}) {
   const native = without === 'eidolon', asked = native ? (plain ? 'the plain request' : '/init') : 'eidolon setup';
   const info = ['setup of a small repository whose test command, npm test, is known', `arm: ${native ? 'Claude Code alone, nothing installed, ' + asked : without ? 'without ' + without : 'as shipped'}`];
   const finish = (word, code, head, rows = []) => ({ code, text: [`${word}  ${head}`, ...info.map(i => '  ' + i), ...rows].join('\n') });
   const notRun = why => finish('NOT RUN', 3, why, ['  nothing was measured: a repeat with a session that did not run is not a repeat']);
-  const unusable = preflight(run, claude, info);
+  const unusable = preflight(run, claude, info) || loadedFromAbove(above());
   if (unusable) return notRun(unusable);
 
   let dir, project, result;
@@ -574,7 +602,8 @@ export function liveSetup({ claude = 'claude', without = '', plain = false, budg
 
 // ---- command line ------------------------------------------------------------------------------------------------
 const HELP = 'node scripts/live-e2e.mjs [--claude PATH] [--tier trivial|standard] [--keep] [--budget USD] [--fixture NAME | --setup [--plain-request]] [--without UNIT]\n' +
-  'Exit 0 PROVEN, 1 FAILED (each failed check named), 3 NOT RUN (claude missing, not signed in or refused to start), 2 usage.\n' +
+  'Exit 0 PROVEN, 1 FAILED (each failed check named), 3 NOT RUN (claude missing, not signed in or refused to start, or instructions\n' +
+  'above the temp folder that would reach every session; set TEMP and TMP, or TMPDIR, to a folder with none above it), 2 usage.\n' +
   '--fixture seeded-defects measures the review agents on a change with five seeded defects; exit 0 is then MEASURED.\n' +
   '--setup measures one setup run on a small repository: was a CLAUDE.md written, and does it name the test command; exit 0 is then MEASURED.\n' +
   '--without UNIT removes one unit from the installed copy first: persona-blocks, eidolon (Claude Code\'s own review runs, or its /init under --setup), or a file of the skill by its path.\n' +

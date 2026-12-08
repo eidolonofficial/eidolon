@@ -12,8 +12,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inventory } from './install.mjs';
-import { HIDDEN, LENS_REPORT, PERSONA_BLOCKS, PLAIN_REQUEST, TIERS, allowedTools, buildArgs, commandsIn, isReviewFixture, judge, lensArgs, liveE2e, liveReview, liveSetup, matchDefects, nativeArgs,
-  nativeFindings, parseStream, prompt, removeUnit, reviewTools, setupArgs, setupPrompt, setupTools, stripBlocks, verifierArgs, whichCopy } from './live-e2e.mjs';
+import { HIDDEN, LENS_REPORT, PERSONA_BLOCKS, PLAIN_REQUEST, TIERS, allowedTools, buildArgs, commandsIn, instructionsAbove, isReviewFixture, judge, lensArgs, liveE2e, liveReview, liveSetup, matchDefects,
+  nativeArgs, nativeFindings, parseStream, prompt, removeUnit, reviewTools, setupArgs, setupPrompt, setupTools, stripBlocks, verifierArgs, whichCopy } from './live-e2e.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = join(HERE, 'fixtures', 'tiny-app');
@@ -239,7 +239,10 @@ const stream = events => events.map(e => JSON.stringify(e)).join('\n');
 const doBuild = (tier, { without = [], more = [] } = {}) => cwd => (applyBuild(cwd, tier, run(cwd, 'git', ['rev-parse', 'HEAD']), without), commitAll(cwd, 'fix the slug'),
   { status: 0, stdout: stream([...readEvents(cwd), ...more, { type: 'result', subtype: 'success', num_turns: 4, total_cost_usd: 0.12, permission_denials: [] }]), stderr: '' });
 const bundle = t => { const src = join(tmp(t), 'bundle'); put(src, 'SKILL.md', '# fake skill\n'); put(src, 'references/note.md', 'note\n'); return src; };
-const base = (t, extra = {}) => ({ source: bundle(t), gate: fastGate, configDir: CONFIG, ...extra });
+// The temp folder of the machine that runs these tests may have instructions above it, as it has on a Windows machine
+// whose home folder holds a .claude/CLAUDE.md; the check of the temp folder is tested on its own at the end.
+const nothingAbove = () => [];
+const base = (t, extra = {}) => ({ source: bundle(t), gate: fastGate, configDir: CONFIG, above: nothingAbove, ...extra });
 
 test('NOT RUN, exit 3: claude is not signed in, and the build is never started', t => {
   const calls = [], r = liveE2e({ ...base(t), run: fakeClaude({ signedIn: false, calls, build: () => assert.fail('must not run') }) });
@@ -325,7 +328,7 @@ test('the real bundle, installed by the default plan into the fresh project, wir
     assert.equal(run(o.cwd, 'git', ['status', '--porcelain']), '', 'the install is committed before the run');
     checked = true; return doBuild('trivial')(o.cwd);
   } })(c, a, o);
-  const r = liveE2e({ source: copy, configDir: CONFIG, run: runner });
+  const r = liveE2e({ source: copy, configDir: CONFIG, above: nothingAbove, run: runner });
   assert.equal(r.code, 0, r.text); assert.ok(checked);
 });
 
@@ -480,7 +483,7 @@ const reviewer = ({ seen = {}, wrongMark, silent, peek } = {}) => (cmd, args, o)
 } })(cmd, args, o);
 const reviewBundle = t => { const src = bundle(t); cpSync(AGENTS, join(src, 'agents'), { recursive: true }); put(src, 'scripts/fixtures/seeded-defects/e2e-key.json', '{}'); put(src, 'scripts/live-e2e.mjs', '// the command\n');
   put(src, 'docs/insights/INSIGHT-what-is-measured.md', 'five seeded defects\n'); put(src, 'CHANGELOG.md', '## v0.0.1 (2026-01-01)\n'); return src; };
-const review = (t, extra = {}) => liveReview({ source: reviewBundle(t), gate: seededGate, ...extra });
+const review = (t, extra = {}) => liveReview({ source: reviewBundle(t), gate: seededGate, above: nothingAbove, ...extra });
 
 test('MEASURED, exit 0, as shipped: every session is seated from the installed agent file, the key is out of reach, and the score names who found what', t => {
   const seen = {};
@@ -581,7 +584,7 @@ const setupSession = ({ write = SETUP_MD, more = [], at } = {}) => (cmd, args, o
     tool('Read', { file_path: existsSync(join(cwd, ...INSTALLED)) ? join(cwd, ...INSTALLED, 'SKILL.md') : 'package.json' }), ...(write ? [tool('Write', { file_path: join(cwd, 'CLAUDE.md') })] : []), ...more,
     { type: 'result', subtype: 'success', num_turns: 9, total_cost_usd: 0.8, permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'claude plugin list' } }] }]) };
 } })(cmd, args, o);
-const setup = (t, extra = {}) => liveSetup({ source: reviewBundle(t), gate: seededGate, configDir: CONFIG, ...extra });
+const setup = (t, extra = {}) => liveSetup({ source: reviewBundle(t), gate: seededGate, configDir: CONFIG, above: nothingAbove, ...extra });
 
 test('commandsIn: a code span, a fenced line or a key: value line whose first word is a program; the installer block, a path and prose are not commands', () => {
   const block = '<!-- eidolon:begin -->\n## Eidolon for Claude Code\nRun `npm run nothing` never.\n<!-- eidolon:end -->\n';
@@ -651,4 +654,43 @@ test('--setup, NOT RUN and FAILED: no session, the wrong copy, a write outside t
   assert.equal(out.code, 1, out.text); assert.match(out.text, /^FAILED {2}the session wrote, or tried to write, outside the project/);
   const red = setup(t, { gate: () => ({ status: 1, stdout: '', stderr: '' }), run: fakeClaude({ build: () => assert.fail('must not run') }) });
   assert.equal(red.code, 1); assert.match(red.text, /^FAILED {2}the repository is not what this run takes it for: npm test exited 1/);
+});
+
+// ---- instructions above the temp folder ------------------------------------------------------------------------------
+test('instructionsAbove: CLAUDE.md, CLAUDE.local.md, .claude/CLAUDE.md and a .claude/rules folder with a .md, at the start folder and above it, nothing below it', t => {
+  const root = tmp(t), start = join(root, 'a', 'b', 'c');
+  put(root, 'a/b/c/CLAUDE.local.md', 'x');
+  put(root, 'a/b/CLAUDE.md', 'x');
+  put(root, 'a/.claude/CLAUDE.md', 'x');
+  put(root, 'a/.claude/rules/deep/style.md', 'x');   // a rule in a subfolder of rules counts
+  put(root, 'a/b/.claude/rules/notes.txt', 'x');     // a rules folder with no .md does not
+  put(root, 'a/b/.claude/settings.json', '{}');      // nor a .claude folder without instructions
+  put(root, 'a/b/c/d/CLAUDE.md', 'x');               // below the start folder: not loaded from above
+  // Only what is under root is asserted: the folders above it are the machine's own.
+  const mine = instructionsAbove(start).filter(p => p.startsWith(root));
+  assert.deepEqual(mine.sort(), ['a/b/c/CLAUDE.local.md', 'a/b/CLAUDE.md', 'a/.claude/CLAUDE.md', 'a/.claude/rules'].map(p => join(root, p)).sort());
+});
+
+test('NOT RUN, exit 3, in each mode: instructions above the temp folder are named, and no session is started', t => {
+  const file = join('above', '.claude', 'CLAUDE.md'), above = () => [file];
+  const modes = { build: o => liveE2e({ ...base(t), ...o }), review: o => review(t, o), setup: o => setup(t, o) };
+  for (const [mode, go] of Object.entries(modes)) {
+    const calls = [], r = go({ above, run: fakeClaude({ calls, build: () => assert.fail('must not run') }) });
+    assert.equal(r.code, 3, `${mode}: ${r.text}`);
+    assert.match(r.text, /^NOT RUN {2}the temp folder, where the run makes its project, has instructions above it/, mode);
+    assert.ok(r.text.includes(file) && r.text.includes('Set TEMP and TMP'), mode);
+    assert.doesNotMatch(r.text, /PROVEN|MEASURED|FAILED/, mode);
+    assert.ok(!calls.includes('-p'), mode);
+  }
+});
+
+test('the default check reads the temp folder of the moment: a CLAUDE.md above it is NOT RUN, before any session', t => {
+  const source = reviewBundle(t), root = tmp(t), temp = join(root, 'temp');
+  mkdirSync(temp); put(root, 'CLAUDE.md', 'the instructions of whoever runs this\n');
+  const saved = ['TEMP', 'TMP', 'TMPDIR'].map(k => [k, process.env[k]]);
+  t.after(() => { for (const [k, v] of saved) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  for (const [k] of saved) process.env[k] = temp;
+  const calls = [], r = liveSetup({ source, gate: seededGate, configDir: CONFIG, run: fakeClaude({ calls, build: () => assert.fail('must not run') }) });
+  assert.equal(r.code, 3, r.text); assert.ok(r.text.includes(join(root, 'CLAUDE.md')), r.text);
+  assert.ok(!calls.includes('-p'));
 });
