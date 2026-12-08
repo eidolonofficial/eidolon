@@ -11,3 +11,6 @@
 
 # Original persona sources are byte-pinned, not silently reformatted.
 references/personas/*.md -text
+
+# Stays in this repository: scripts/install.mjs and git archive leave it out, because it reads files that do not ship.
+scripts/live-e2e.test.mjs export-ignore

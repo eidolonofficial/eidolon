@@ -1,7 +1,7 @@
 # Interview Me: the question bank and the brain dump
 
-Shared by Setup's opening, Eidolon's SPECIFY stage and the autopilot guide (references/autopilot-guide.md), so every
-stage asks the same way: the design rules, the brain-dump invitation, the extraction schema, the reflect-back format
+Shared by Setup's opening and Eidolon's SPECIFY stage, so both
+stages ask the same way: the design rules, the brain-dump invitation, the extraction schema, the reflect-back format
 and the chip questions. The conductor (the main Claude session, the one that talks to the person) reads this file
 before it asks the person anything beyond a yes or no.
 
@@ -17,7 +17,6 @@ no_clock:        no time pressure, no countdowns, no "quick question"
 messy_ok:        the dump may be long, messy and nonlinear; the conductor sorts it
 reflect_first:   Claude reflects back what it heard and the person confirms before anything is built
 less_deciding:   an open question gets a proposed default, confirmed with one yes; a chip default is marked Recommended and listed first
-always_asked:    the permission posture of an unattended run is never proposed; it is asked every time
 on_disk:         every answer is written to a file, so nothing has to be remembered
 register:        a coworker's: plain, warm, short sentences; no jargon without a gloss
 ```
@@ -104,13 +103,8 @@ risk_lives:    "Where does the risk live?"                     # chips: [Data, S
 standing:      "What should I always do, ask first about, or never do?"  # three short chip rounds: Always, Ask first, Never
 ```
 
-```yaml
-# autopilot: the questions live in references/autopilot-guide.md, section "Step 2: chips interview for the gaps"
-autopilot: [shape, done_signal, cadence, stop_and_budget, must_never, permission_posture]
-```
-
 Rule: SPECIFY asks `done_looks` before any technical question; a spec without a checkable done is not ready. Source: Claude Code best-practices (give Claude a check). Carrier: SPECIFY gate.
-Rule: `must_never` answers become hard constraints in the spec and in any emitted prompt. Source: references/conductor-standard.md, section "8. Human stops at the edges". Carrier: spec, `.claude/autopilot/<slug>.md`.
+Rule: `must_never` answers become hard constraints in the spec. Source: references/conductor-standard.md, section "8. Human stops at the edges". Carrier: spec.
 Rule: at SPECIFY, a question the request already answers is not asked, as with a dump; the written spec is the reflect-back, the person's approval of it is the yes for every field it fills, and a default proposed for a gap is written in the spec and marked as a default. Source: this file. Carrier: SPECIFY gate.
 Rule: `risk_lives` points the review lenses (the angles a build is reviewed from, such as security) at where the risk lives: it shapes each lens's focus, and the tier decides which lenses run (references/build-pipeline.md, section "Tiers and human stops"); "Not sure" leaves each lens on its default focus. Source: references/build-pipeline.md, section "Tiers and human stops". Carrier: REVIEW stage.
 Rule: the standards question of the primary persona (references/persona-template.md, section "The primary persona") proposes the anchors, the named standards the project's own stack points to, for one yes; never ask the person to name a standard from memory. Source: this file. Carrier: the setup plan.
@@ -121,7 +115,6 @@ Rule: the standards question of the primary persona (references/persona-template
 # why: nothing lives only in the conversation, so a restart or a bad day loses nothing
 session_answers:   .claude/session.yaml                 # session start answers and the extraction record
 spec:              the SPECIFY output file for the work item (what_for through standing rules)
-autopilot_record:  .claude/autopilot/<slug>.md          # what was created, why, how to stop it
 ```
 
 Rule: write each answer to disk when it is given, not at the end of the interview; a later stage reads these files first and asks only for what is missing. Source: CE (notes outside the context window). Carrier: `.claude/session.yaml`.

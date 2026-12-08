@@ -21,10 +21,22 @@ const lf = (path) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
 function copyOf(t, { agents = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "emit-agents-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const rel of ["references/personas", "references/agents", "references/persona-template.md", ...(agents ? ["agents"] : [])]) {
+  for (const rel of ["references/personas", "references/persona-template.md", ...(agents ? ["agents"] : [])]) {
     cpSync(join(repo, rel), join(root, rel), { recursive: true });
   }
   return root;
+}
+// A hand-written agent, which the emitter copies byte for byte from references/agents/. The repository has held none
+// since 0.3, when the skill scout left, so a test that needs one writes this sample into its own copy.
+const SAMPLE = ["---", "name: sample-reader", "description: Reads one named file and returns its first line. A test fixture, never installed.",
+  "tools: Read", "model: haiku", "effort: low", "---", "", "You read one file and return its first line.", "",
+  "anchors: the brief that names the file.", "", "anti-behaviors:", "- Writing a file.", "- Reading a file the brief did not name.", "",
+  "## Reasoning", "", "State the cause of each answer, name the falsifier, and cite the evidence: the file and the line.", "",
+  "## Brief contract", "", "You receive one path. You return the first line of that file and nothing else.", ""].join("\n");
+function handWritten(root, name = "sample-reader.md") {
+  mkdirSync(join(root, "references", "agents"), { recursive: true });
+  writeFileSync(join(root, "references", "agents", name), SAMPLE);
+  return join(root, "references", "agents", name);
 }
 const bytesOf = (dir) => new Map(readdirSync(dir).sort().map((name) => [name, readFileSync(join(dir, name))]));
 const sameBytes = (a, b) => assert.deepEqual([...a].map(([n, x]) => [n, x.toString("hex")]), [...b].map(([n, x]) => [n, x.toString("hex")]));
@@ -51,11 +63,12 @@ const ROSTER = ["backend-data-engineer", "devops-release-engineer", "devx-engine
 
 test("generating into an empty folder writes one valid agent per roster persona, and the hand-written agents", (t) => {
   const root = copyOf(t, { agents: false });
+  handWritten(root);
   const out = run(root);
   assert.equal(out.status, 0, out.stdout + out.stderr);
   const files = bytesOf(join(root, "agents"));
   assert.deepEqual(emitted.map((p) => p.persona).sort(), ROSTER, "the roster holds the base personas plus security-red, security-blue and verifier");
-  assert.deepEqual([...files.keys()], [...ROSTER.map((id) => id + ".md"), "skill-scout.md"].sort());
+  assert.deepEqual([...files.keys()], [...ROSTER.map((id) => id + ".md"), "sample-reader.md"].sort());
   for (const [name, bytes] of files) {
     const r = validateAgent(bytes.toString("utf8"));
     assert.equal(r.ok, true, name + " must pass the agent contract; problems: " + r.problems.join("; "));
@@ -123,16 +136,16 @@ test("the Agent tool is seen in every spelling the host accepts, and a hand-writ
     ["tools: Read, Agent(worker, researcher)", "an Agent entry with a pattern"],
     ["tools: [Read, Task]", "the legacy name of the tool"],
   ]) {
-    const root = copyOf(t), scout = join(root, "references", "agents", "skill-scout.md"), before = bytesOf(join(root, "agents"));
-    const text = readFileSync(scout, "utf8"), changed = text.replace(/^tools:.*$/m, line);
+    const root = copyOf(t), sample = handWritten(root), before = bytesOf(join(root, "agents"));
+    const text = readFileSync(sample, "utf8"), changed = text.replace(/^tools:.*$/m, line);
     assert.notEqual(changed, text, "the fixture has a tools line");
-    writeFileSync(scout, changed);
+    writeFileSync(sample, changed);
     assert.ok(listsAgentTool(frontmatter(changed).fields.tools), label + " is seen");
     assert.ok(toolsOf(changed).some((tool) => /^(Agent|Task)\b/.test(tool)), label + " is seen by the check the roster test runs");
     for (const args of [[root], ["--check", root]]) {
       const out = run(...args);
       assert.equal(out.status, 1, label + " must be refused: " + out.stdout + out.stderr);
-      assert.match(out.stderr, /references\/agents\/skill-scout\.md lists the Agent tool/);
+      assert.match(out.stderr, /references\/agents\/sample-reader\.md lists the Agent tool/);
     }
     sameBytes(before, bytesOf(join(root, "agents")));
   }
@@ -235,7 +248,10 @@ test("two runs give identical bytes, and a hand-written agent is copied unchange
   assert.equal(run(root).status, 0);
   sameBytes(first, bytesOf(join(root, "agents")));
   sameBytes(first, new Map([...generateAgents(repo)].sort(([a], [b]) => (a < b ? -1 : 1))));
-  assert.ok(first.get("skill-scout.md").equals(readFileSync(join(repo, "references", "agents", "skill-scout.md"))));
+  const sample = handWritten(root);
+  assert.equal(run(root).status, 0);
+  assert.ok(readFileSync(join(root, "agents", "sample-reader.md")).equals(readFileSync(sample)), "the copy is byte for byte");
+  assert.equal(run("--check", root).status, 0);
 });
 
 test("--check passes on the committed agents/ folder and writes nothing", () => {
@@ -318,7 +334,7 @@ test("--check reports every agent as missing when agents/ does not exist, and cr
   const root = copyOf(t, { agents: false });
   const out = run("--check", root);
   assert.equal(out.status, 1, out.stdout + out.stderr);
-  const want = [...ROSTER.map((id) => id + ".md"), "skill-scout.md"].sort();
+  const want = ROSTER.map((id) => id + ".md").sort();
   assert.deepEqual(checkAgents(root).sort(), want.map((name) => "missing: agents/" + name));
   for (const name of want) assert.ok(out.stderr.includes("missing: agents/" + name), name + " is reported missing");
   assert.equal(existsSync(join(root, "agents")), false, "--check creates nothing");
@@ -342,7 +358,7 @@ test("the emitter refuses a roster persona it cannot turn into an agent, and a n
   assert.equal(out.status, 1, out.stdout + out.stderr);
   assert.match(out.stderr, /references\/personas\/verifier\.md cannot become an agent: .*missing model/);
   root = copyOf(t);
-  writeFileSync(join(root, "references", "agents", "verifier.md"), readFileSync(join(root, "references", "agents", "skill-scout.md")));
+  handWritten(root, "verifier.md");
   out = run(root);
   assert.equal(out.status, 1, out.stdout + out.stderr);
   assert.match(out.stderr, /two sources would write agents\/verifier\.md/);

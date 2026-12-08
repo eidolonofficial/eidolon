@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -153,7 +153,13 @@ test('G6 the template stands alone: node built-ins only, and it names its limit'
   assert.deepEqual(specifiers.filter(s => !s.startsWith('node:')), [], 'an import that is not a node built-in');
   assert.ok(!/\brequire\s*\(/.test(text), 'require() in an ES module template');
   // The line says what a lexical no-force-push rule still misses and what it blocks by mistake; the probes below keep it true.
-  assert.ok(text.split(/\r?\n/).includes('// shortcut: lexical match on the command text and the new file text only, so no-force-push misses a git alias, a variable, a quoted git or push word, a script file, a line break that hides the push or the flag, and inside quotes a push that does not open its command (bash -c "if git push -f; then :; fi"); it blocks text outside quotes that spells a forced push (echo git push -f, a # comment, a heredoc line), a quoted text that holds one as a command of its own (echo "git push -f", git commit -m "x; git push --force"), and a PowerShell -f format operator on a push line; upgrade path is the shell parser in hooks/shell-operation.mjs'), 'the shortcut line');
+  assert.ok(text.split(/\r?\n/).includes('// shortcut: lexical match on the command text and the new file text only, so no-force-push misses a git alias, a variable, a quoted git or push word, a script file, a line break that hides the push or the flag, and inside quotes a push that does not open its command (bash -c "if git push -f; then :; fi"); it blocks text outside quotes that spells a forced push (echo git push -f, a # comment, a heredoc line), a quoted text that holds one as a command of its own (echo "git push -f", git commit -m "x; git push --force"), and a PowerShell -f format operator on a push line; upgrade path is a permission rule or a hookify rule (references/hook-generation.md)'), 'the shortcut line');
+  // The template travels into other projects, so a file it names has to be one this repository still ships.
+  // The lookbehind leaves out .claude/hooks/my-guard.mjs, the example path of the copy in the other project.
+  const named = [...new Set(text.match(/(?<![A-Za-z0-9_.\/-])(?:hooks|references|scripts)\/[A-Za-z0-9_.\/-]+\.(?:mjs|md)\b/g))];
+  assert.deepEqual(named.sort(), ['hooks/starter-guard.mjs', 'references/hook-generation.md']);
+  assert.ok(named.includes('references/hook-generation.md'), 'it names the reference for the upgrade path');
+  for (const rel of named) assert.ok(existsSync(join(dirname(FILE), '..', rel)), 'the template names a file that does not exist: ' + rel);
   for (const command of ['alias g=git\ng push -f', 'run $G push -f', 'git "push" -f', '"git" push -f', 'git push \\\n  --force', 'git push `\n  --force', 'sh ./push.sh', 'bash -c "if git push -f; then :; fi"'])
     quiet(fire(shell('Bash', command)), 'the shortcut line says this is missed: ' + JSON.stringify(command));
   for (const command of ['echo "git push -f"', 'git commit -m "x; git push --force"', 'echo git push -f', 'git push origin main # not -f', 'git push origin ("{0}" -f $b)'])

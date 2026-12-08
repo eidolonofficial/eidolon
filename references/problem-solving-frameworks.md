@@ -2,7 +2,7 @@
 
 Where a seated persona, and above all the house persona built at Stage 2.5, gets its
 root-cause method. Adapted from the owner's trust-but-verify skill
-(`references/rca-frameworks.md`, MIT, credited in CREDITS.md), trimmed to the selection
+(its `rca-frameworks.md` reference, MIT, credited in CREDITS.md), trimmed to the selection
 rule and the procedures. The worked examples stay in that repository.
 
 ## Why a named framework
@@ -96,18 +96,9 @@ repeats. A framework is a tool, never a checklist item.
 
 ## How the primary persona carries it
 
-The Stage 2.5 interview asks one more question after voice:
-
-```
-Q6 (single-select) - method:
-  "When your agent hits a hard problem, how should it find the cause?"
-  [ 5 Whys first, switch when it branches ]  (Recommended)
-  [ Fishbone first: this codebase fails in many places at once ]
-  [ Kepner-Tregoe first: the bugs here are intermittent ]
-  [ Bow-Tie first: blast radius is the usual question ]
-```
-
-The assembled persona then carries a `## Problem solving` section:
+The Stage 2.5 proposal carries one more answer after voice, Q6, the method (references/persona-template.md,
+section "The proposal (built from recon, carried by the setup plan, one yes)"). The assembled persona then
+carries a `## Problem solving` section:
 
 ```yaml
 default:    5 Whys                                  # the first framework tried

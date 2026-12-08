@@ -13,7 +13,7 @@ not in this repository.
 ## Example hired experts
 
 They demonstrate per-persona generation
-(references/find-skills-reach.md (section "Hiring an expert persona")): an expert generated at runtime to fit a
+(references/persona-template.md, section "Hiring an expert (per-persona generation)"): an expert generated at runtime to fit a
 codebase need. Two were drafted for a hypothetical codebase. The third is a real hire,
 kept as it was written for its project, so its anchors, its capture tool and its
 anti-behaviors name that project and are not general rules. Each carries the runnable

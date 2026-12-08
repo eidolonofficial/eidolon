@@ -4,9 +4,45 @@ north_star: >
   work through a human-gated, evidence-carrying pipeline, with nothing shipped that is
   incomplete, redundant, unnecessary, or detracting from that goal.
 
-active_milestone: v0.2.0
+active_milestone: v0.3.0
 
 milestones:
+  - id: v0.3.0
+    title: "A small plugin: the guard pack and its shell parser retired, the doctrine cut"
+    spec: docs/spec/2026-12-02-eidolon-0.3-small-plugin.md
+    conditions:
+      - id: suites-green
+        signal: gate
+        check: 'node --test "hooks/*.test.mjs" "scripts/*.test.mjs" exits 0; the pass and skipped counts are quoted, and a test skipped on the owner''s machine is looked at as a defect'
+        status: OPEN
+      - id: self-verification-green
+        signal: gate
+        check: "node scripts/selfcheck.mjs -> PASS; node scripts/eidolon-audit.mjs -> PASS, and it fails when a document names a missing path; node scripts/persona-lint.mjs references/personas/*.md -> PASS; node scripts/emit-agents.mjs --check -> PASS"
+        status: OPEN
+      - id: no-dashes
+        signal: gate
+        check: "the dash gate in CLAUDE.md exits 0 on every changed file"
+        status: OPEN
+      - id: three-systems
+        signal: gate
+        check: ".github/workflows/compatibility.yml is green on Linux, Windows and macOS: the suite, selfcheck and the audit"
+        status: OPEN
+      - id: pack-retired
+        signal: outcome
+        check: "hooks/ holds no shell parser and no guard that needs one, and the installer has no --guards and no --unwire"
+        status: OPEN
+      - id: wired-project-refused
+        signal: outcome
+        check: "planInstall refuses a project wired by 0.1.x or by --guards, writes nothing and prints the pinned 0.2.0 unwire command; the 0.2.0 unwire followed by the 0.3 install was run once in a temp folder and left no Eidolon hook entry in .claude/settings.json"
+        status: OPEN
+      - id: doctrine-pass-1
+        signal: outcome
+        check: "every cut and trim is in the cut ledger of docs/decisions/2026-12-07-v0.3-small-plugin.md with its size and reason, and a cold reader given only SKILL.md picks setup mode and names a next file that exists"
+        status: OPEN
+      - id: executor-runs
+        signal: outcome
+        check: "workflows/eidolon-pipeline.js carries one work item through build, gate, review and the bounded fix loop under the Workflow runtime"
+        status: OPEN
   - id: v0.2.0
     title: "Hooks as opt-in examples, a runnable swarm pipeline, a beginner path"
     spec: docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md

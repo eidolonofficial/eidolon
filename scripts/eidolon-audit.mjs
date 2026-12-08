@@ -1,9 +1,10 @@
 // scripts/eidolon-audit.mjs
 //
-// Audits the eidolon harness's own integrity: every reference SKILL.md names resolves
-// to a real file, every persona passes the anti-synthetic rail, and every wired hook
-// exists. This repository wires none of its own hooks, so the wired set is the one the
-// installer's --guards plan writes; a settings file that wires hooks is checked as well.
+// Audits the eidolon harness's own integrity: every path that a document names resolves
+// to a real file (the router, the root guides, the hooks guide, every reference and every
+// agent file), every persona passes the anti-synthetic rail, and every hook that a
+// settings file wires exists. This repository wires none of its own hooks, and since
+// 0.3 the installer wires none either, so the settings check is the whole hook check.
 // Node built-ins only; read-only; reports, never fixes.
 // Exits non-zero on any problem. This is the recursive-verification antibehavior
 // defense (design spec section 10) applied to the whole harness, not just the records.
@@ -12,28 +13,44 @@
 //   node scripts/eidolon-audit.mjs PATH       # audit another checkout
 
 import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { basename, join, dirname } from "node:path";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validatePersona } from "./persona-lint.mjs";
-import { guardsSettings } from "./hooks-readme-check.mjs";
 
-// Repo-relative paths a doc names (references/, hooks/, scripts/ with a real extension).
+// Repo-relative paths a doc names (references/, hooks/, scripts/, workflows/ and agents/ with a real extension).
 // The negative lookbehind keeps it to repo-relative paths: a references/ that is a
 // suffix of a longer external path (e.g. ~/.claude/skills/.../references/x.md) is not
-// a repo reference and is skipped.
+// a repo reference and is skipped. An agents/ path counts only when the file name starts with a
+// lowercase letter: agents/NAME.md is a placeholder, and a project's own .claude/agents/ is not this folder.
+// docs/ and the json and yaml files are left out on purpose: the documents name dated examples there
+// (docs/spec/DATE-SLUG.md, hooks/hooks.json of a plugin) that are not files of this repository.
 export function extractRefs(text) {
-  const re = /(?<![A-Za-z0-9_.\/-])(references|hooks|scripts)\/[A-Za-z0-9_.\/-]+\.(md|mjs|cjs|sh|js)\b/g;
+  const re = /(?<![A-Za-z0-9_.\/-])(?:(?:references|hooks|scripts|workflows)\/|agents\/(?=[a-z]))[A-Za-z0-9_.\/-]+\.(?:md|mjs|cjs|sh|js)\b/g;
   return [...new Set(String(text).match(re) || [])];
+}
+
+// The documents whose path references must resolve. Until 0.3 this was SKILL.md alone, so a reference could go on
+// naming a file after it was deleted. references/personas/examples/ is left out: those personas describe other
+// projects and name those projects' files.
+function documents(root) {
+  const out = ["SKILL.md", "README.md", "CLAUDE.md", "hooks/README.md"].filter((f) => existsSync(join(root, f)));
+  for (const dir of ["references", "agents"]) {
+    if (!existsSync(join(root, dir))) continue;
+    for (const f of readdirSync(join(root, dir), { recursive: true }).map(String).sort()) {
+      const rel = dir + "/" + f.replaceAll("\\", "/");
+      if (rel.endsWith(".md") && !rel.startsWith("references/personas/examples/")) out.push(rel);
+    }
+  }
+  return out;
 }
 
 export function auditRepo(root) {
   const problems = [];
 
-  // 1. reference integrity: every path SKILL.md names must exist
-  const skillPath = join(root, "SKILL.md");
-  if (existsSync(skillPath)) {
-    for (const ref of extractRefs(readFileSync(skillPath, "utf8"))) {
-      if (!existsSync(join(root, ref))) problems.push("SKILL.md references a missing file: " + ref);
+  // 1. reference integrity: every path that a document names must exist
+  for (const doc of documents(root)) {
+    for (const ref of extractRefs(readFileSync(join(root, doc), "utf8"))) {
+      if (!existsSync(join(root, ref))) problems.push(doc + " references a missing file: " + ref);
     }
   }
 
@@ -52,16 +69,7 @@ export function auditRepo(root) {
     }
   }
 
-  // 3. the guard pack: every hook the installer's --guards plan wires must exist under hooks/.
-  //    The plan names the installed path (.claude/skills/eidolon/hooks/FILE); the source of FILE is hooks/FILE.
-  try {
-    for (const group of Object.values(guardsSettings().hooks).flat()) for (const handler of group.hooks) {
-      const rel = "hooks/" + basename(handler.args[0]);
-      if (!existsSync(join(root, rel))) problems.push("the installer's --guards plan wires a missing hook: " + rel);
-    }
-  } catch (e) { problems.push("cannot read the installer's --guards plan: " + e.message); }
-
-  // 4. settings: every hook path a settings file wires must exist (this repository's own file wires none)
+  // 3. settings: every hook path a settings file wires must exist (this repository's own file wires none)
   const settings = join(root, ".claude", "settings.json");
   if (existsSync(settings)) {
     try {

@@ -1,7 +1,7 @@
 // hooks/starter-guard.mjs
 //
-// A starting point for a project hook of your own. It is a template: nothing wires it, and it is not part of the
-// managed Eidolon guard pack. It imports nothing, so it works wherever it is copied.
+// A starting point for a project hook of your own. It is a template: nothing wires it. It imports nothing, so it
+// works wherever it is copied.
 //
 // How to adapt it:
 //   1. Copy this file into the project, for example to .claude/hooks/my-guard.mjs, and edit RULES below.
@@ -14,14 +14,14 @@
 // It reads one hook event as JSON on stdin and tests it against RULES, top to bottom. A rule reads one of two texts:
 //   the command text of a Bash or PowerShell call (the default, or on: 'command'), or
 //   the new text a file edit writes (on: 'content'): the content of a Write call, the new_string of an Edit call.
-// The first rule that matches answers, so list the blocks first. The answers follow the verdict contract in
-// hooks/lib.mjs:
+// The first rule that matches answers, so list the blocks first. A rule answers in one of three ways, each in the
+// form Claude Code reads from a PreToolUse hook:
 //   block: the reason on stderr and exit code 2. The call does not run, and Claude reads the reason.
 //   ask:   JSON on stdout with permissionDecision "ask". The person is asked to confirm the call.
 //   warn:  JSON on stdout with the note twice: systemMessage, which only the person sees, and additionalContext
 //          under hookSpecificOutput, which Claude reads. The call runs.
 // Malformed input, another tool or no matching rule exits 0 with nothing written, so the call proceeds.
-// shortcut: lexical match on the command text and the new file text only, so no-force-push misses a git alias, a variable, a quoted git or push word, a script file, a line break that hides the push or the flag, and inside quotes a push that does not open its command (bash -c "if git push -f; then :; fi"); it blocks text outside quotes that spells a forced push (echo git push -f, a # comment, a heredoc line), a quoted text that holds one as a command of its own (echo "git push -f", git commit -m "x; git push --force"), and a PowerShell -f format operator on a push line; upgrade path is the shell parser in hooks/shell-operation.mjs
+// shortcut: lexical match on the command text and the new file text only, so no-force-push misses a git alias, a variable, a quoted git or push word, a script file, a line break that hides the push or the flag, and inside quotes a push that does not open its command (bash -c "if git push -f; then :; fi"); it blocks text outside quotes that spells a forced push (echo git push -f, a # comment, a heredoc line), a quoted text that holds one as a command of its own (echo "git push -f", git commit -m "x; git push --force"), and a PowerShell -f format operator on a push line; upgrade path is a permission rule or a hookify rule (references/hook-generation.md)
 
 // Each rule has a name (it leads the message), a test of the text (a RegExp in pattern, leaving off the g flag, or a
 // function in test that returns true on a match), an action ('block', 'ask' or 'warn'), a message that says what to do

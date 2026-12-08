@@ -4,9 +4,10 @@ Eidolon is a skill for Claude Code. It gets a project ready for Claude, and then
 through a careful pipeline: a spec you approve, a build split across specialist agents working in
 parallel, security and quality review, an independent check, and a commit.
 
-It works without asking, except at a few fixed stops: its setup plan, a standard build's spec and
-final review (see "How a build works"), and before it installs a tool, deploys, sets up your project's
-own day-to-day agent, or does something that cannot be undone.
+It works without asking, except at a few fixed stops: its setup plan; a build's spec and final review,
+and for high-risk work its plan (see "How a build works"; a small, easy-to-undo change has none of
+these); when a build needs more agents than its plan stated; and before it installs a tool, deploys,
+sets up your project's own day-to-day agent, or does something that cannot be undone.
 
 New to the words? [references/glossary.md](references/glossary.md) explains every term in plain
 language.
@@ -20,15 +21,15 @@ language.
   spec for your approval, plans the work, builds it with agents in parallel, reviews it for security,
   privacy and test coverage, has a fresh agent verify it cold, and commits it with a record of what
   was done and how to undo it.
-- **Autopilot.** For something that should keep running on its own (a loop, a goal, a scheduled
-  routine), Eidolon asks a few questions and writes the exact setup for you to approve.
 
 ## Quickstart
 
 **Versions.** This README describes the code in this repository, and [CHANGELOG.md](CHANGELOG.md)
 what each release changed. The plugin, the zip, npm and a clone at the newest tag install the
 newest release (0.2.0 or later; see [Hearth's README](https://github.com/eidolonofficial/Hearth)).
-A project install made with 0.1.3 or earlier wired hooks; "Uninstall" below says how to take them out.
+A project that 0.1.x installed, or that 0.2 installed with `--guards`, still runs the retired guard
+pack. Take that wiring out before you update or uninstall:
+[docs/migrating-from-the-guard-pack.md](docs/migrating-from-the-guard-pack.md).
 
 1. Install [Claude Code](https://code.claude.com/docs/en/overview), Node 22 or newer
    ([nodejs.org](https://nodejs.org); the first run needs it) and [Git](https://git-scm.com). In a
@@ -71,15 +72,17 @@ permission rule in `.claude/settings.json`, a rule file for the hookify plugin, 
 Node hook. It fires each rule once with a test call to prove it works before it tells you it is
 there. The procedure is in [references/hook-generation.md](references/hook-generation.md).
 
-For isolation, use Claude Code's sandbox mode (or a container), permission deny rules and git as the
-undo. The full example guard pack in `hooks/` is frozen at 0.2.0: it still works, it gets no new
-checks, and its known gaps are listed (decision record `docs/decisions/2026-12-02-guard-pack-frozen.md`).
-If you want it anyway, it is one installer command away, and so is taking it out again. It needs Eidolon 0.2 or later and a project install: `--project PATH --guards`
-from the Eidolon folder (see "The installer"), or `npx eidolon-hearth . --guards` in the project
-folder. Either puts a copy of the skill at `.claude/skills/eidolon`; next to the plugin, `/eidolon`
-reaches that copy and `/eidolon:eidolon` the plugin. Every hook, generated or shipped, is a lexical
-check on one tool call: defense in depth, never a sandbox. The known gaps are listed in
-[hooks/README.md](hooks/README.md).
+Eidolon isolates nothing, and no hook does. For a boundary use Claude Code's sandbox, which runs on
+macOS, Linux and WSL2 and wraps shell commands. It does not run on native Windows; there, WSL2 or a
+container gives you one. Everywhere, permission deny rules hold in every permission mode, and git is
+the undo. Setup prints this advice for your platform and changes none of those settings. Every hook,
+generated or template, is a lexical check on one tool call: defense in depth, never a sandbox. The
+known limits are in [hooks/README.md](hooks/README.md).
+
+Eidolon 0.1 and 0.2 shipped a guard pack that judged shell commands from their text. 0.3 retired it
+(decision record `docs/decisions/2026-12-07-v0.3-small-plugin.md`). A project that still runs it has
+to take that wiring out before it updates, and the installer refuses until then:
+[docs/migrating-from-the-guard-pack.md](docs/migrating-from-the-guard-pack.md).
 
 ## How a build works
 
@@ -91,12 +94,13 @@ spec (you approve) -> wave plan -> parallel build -> gate -> review lenses -> up
 - **Tiers.** Small, easy-to-undo changes run lean with no stops. Standard work stops twice: to approve
   the spec and for a final review. High-risk work (auth, payments, personal data, a public surface, a
   migration) also stops to approve the plan.
-- **Agents.** `agents/` holds 17 runnable agent files made from the persona roster in
+- **Agents.** `agents/` holds 16 runnable agent files made from the persona roster in
   `references/personas/`: builders, reviewers, a red and a blue security pair, and a verifier. Each
   has only the tools its role needs.
 - **Executor.** [`workflows/eidolon-pipeline.js`](workflows/eidolon-pipeline.js) runs the build, the
-  gate, the review lenses and the fix loop where Claude Code has the Workflow tool; elsewhere the
-  same stages run by direct dispatch. Details: [references/build-pipeline.md](references/build-pipeline.md).
+  gate, the review lenses and the fix loop on Claude Code's Workflow tool. A standard or high-risk
+  build needs that tool (Claude Code 2.1.154 or newer); a small change is dispatched directly.
+  Details: [references/build-pipeline.md](references/build-pipeline.md).
 
 ## Other ways to install
 
@@ -119,7 +123,8 @@ project, the user copy wins, so an old copy in one place can hide a new one in t
 
 ## Requirements
 
-- Claude Code. Eidolon supports no other host.
+- Claude Code. Eidolon supports no other host. A standard or high-risk build needs the Workflow tool
+  (Claude Code 2.1.154 or newer; `claude --version` shows yours).
 - Node 22 or newer for the installer, the update check, the small scripts Eidolon runs while it sets
   up a project, and any Node hook (`node --version` shows yours).
 - Git, to see and undo changes.
@@ -139,13 +144,20 @@ project, the user copy wins, so an old copy in one place can hide a new one in t
   Eidolon's installer says this for any install when the installed copy differs from the one you are
   installing. Add `--replace`; the old copy is kept under `.eidolon/backups/`. The zip and npx routes
   ask you to type `replace` instead.
-- **Every command is blocked with `MANAGED POLICY`.** The guard pack is wired but its policy manifest
-  is gone. The message names the command a person runs in a terminal to wire it again or remove it.
+- **The installer says the project "is still wired to Eidolon hook files".** The project runs the
+  guard pack of 0.1 or 0.2, which 0.3 does not ship. Nothing was installed. Take the wiring out first:
+  [docs/migrating-from-the-guard-pack.md](docs/migrating-from-the-guard-pack.md).
+- **Every command is blocked with `MANAGED POLICY`, or by a hook whose file is missing.** The guard
+  pack is still wired, and its policy manifest or its files are gone. The same note, section "If the
+  project is already blocked", has the recovery; a person runs it in a terminal outside Claude Code.
 - **A new rule does not seem to act.** Claude Code reloads hooks when the settings file changes;
   restart the session if it still does not act.
 
 ## Update
 
+- First, in a project that still runs the guard pack: take the wiring out
+  ([docs/migrating-from-the-guard-pack.md](docs/migrating-from-the-guard-pack.md)). The installer
+  refuses until that is done.
 - Plugin: in a terminal, `claude plugin marketplace update hearth`, then
   `claude plugin update eidolon@hearth`; restart Claude Code.
 - Zip: run the new zip's starter and answer `replace`; the old copy is backed up.
@@ -154,14 +166,14 @@ project, the user copy wins, so an old copy in one place can hide a new one in t
 
 ## Uninstall
 
-1. A project install: take wired hooks out before you delete anything. In the project folder run
-   `node .claude/skills/eidolon/scripts/install.mjs --project . --unwire`, then again with the
-   `--yes --expect-plan <digest>` it prints. A 0.1.3 project install wired hooks, but its installer
-   answers "Unknown option" to `--unwire`: run `node scripts/install.mjs --project PATH --unwire` from
-   the Eidolon folder instead (see "The installer"). A 0.1.x install also set `effortLevel`,
-   `maxEffortLevel` and `env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` in `.claude/settings.json`;
-   `--unwire` leaves them, with a note, because it cannot tell them from values of your own. Delete
-   those you did not set yourself, and delete `.claude/settings.json` if it then holds only `{}`.
+1. A project that still runs the guard pack (0.1.x wired it without asking; 0.2 wired it with
+   `--guards`): take the wiring out before you delete anything, or every command in that project is
+   blocked. [docs/migrating-from-the-guard-pack.md](docs/migrating-from-the-guard-pack.md), steps 1
+   to 3, has the commands. A 0.1.x install also set `effortLevel`, `maxEffortLevel` and
+   `env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` in `.claude/settings.json`, and the unwire leaves them,
+   because it cannot tell them from values of your own. Delete those you did not set yourself, and
+   delete `.claude/settings.json` if it then holds only `{}`. A project installed by 0.3, or by 0.2
+   without `--guards`, has no hooks of Eidolon's to take out.
 2. Plugin: in a terminal, `claude plugin uninstall eidolon@hearth`, then
    `claude plugin marketplace remove hearth`.
 3. A copied or cloned skill: delete `~/.claude/skills/eidolon` (user) or `.claude/skills/eidolon`
@@ -187,8 +199,7 @@ node scripts/install.mjs --project PATH                              # preview; 
 node scripts/install.mjs --project PATH --yes --expect-plan DIGEST   # apply exactly that plan
 ```
 
-Add `--guards` to both lines to wire the example guard pack, or `--unwire` to take it out. A
-successful apply prints a short JSON summary: `"changed"` counts the paths it changed (the skill
+A successful apply prints a short JSON summary: `"changed"` counts the paths it changed (the skill
 folder is one) and `"backups"` names the folder that keeps what it replaced. Restart Claude Code
 afterwards.
 
@@ -197,7 +208,7 @@ With neither `--project` nor `--home` it plans for `~/.claude/skills` in your ho
 `PATH/.eidolon/backups`. All the options:
 
 ```sh
-node scripts/install.mjs [--project PATH [--guards | --unwire] | --home PATH] [--dry-run | --yes --expect-plan DIGEST] [--replace] [--lock FILE] [--work-type standard|infrastructure]
+node scripts/install.mjs [--project PATH | --home PATH] [--dry-run | --yes --expect-plan DIGEST] [--replace] [--lock FILE]
 ```
 
 `--dry-run` asks for that same preview by name and cannot be combined with `--yes`.
@@ -207,33 +218,29 @@ For developers: `install()` in the API behaves the same: with `dryRun: false` it
 Known limit: the installer has not been tested on Node 20. It is meant to stop with a message on a Node older than 22.
 
 - `--project PATH` installs the skill for one project. It writes `.claude/skills/eidolon/`, a stub `.claude/eidolon-manifest.yaml`, and one delimited block each in `CLAUDE.md` (`<!-- eidolon:begin -->` to `<!-- eidolon:end -->`) and `.gitignore` (`# eidolon:begin` to `# eidolon:end`). It wires no hooks, adds no permission deny rules and does not touch `.claude/settings.json`. A reinstall replaces each block in place. `--home PATH` installs the skill only.
-- `--guards`, with `--project`, also wires the example guard pack: six hook handlers and a deny floor in `.claude/settings.json`, recorded in `.eidolon/policy-manifest.json`. The preview shows the settings change as a diff. A later install without `--guards` leaves that wiring where it is.
-- `--unwire`, with `--project`, takes that wiring out of an existing install, with the same preview, digest and backup as an install. It removes the handlers and the deny rules that the policy manifest lists and nothing else: other handlers, their groups, your own deny rules, the skill and the two blocks stay. A floor rule that is already in `.claude/settings.json` when `--guards` runs, and that no earlier wiring recorded as the pack's, is recorded as yours: it stays, and a note names it. After a lost policy manifest and a fresh `--guards`, that is the whole floor. An install wired before 0.2 has no such record, so there a rule of yours that is identical to a listed one goes with the rest, and the preview prints a note that says so; the preview diff shows every line that goes. A handler that points at an Eidolon hook file but is not listed, such as one edited by hand, stays and is named in a note. With no policy manifest it removes the handlers at the six Eidolon hook paths, leaves deny rules alone and says so. When nothing is wired it says so and writes nothing. It cannot be combined with `--guards`, `--home`, `--replace` or `--lock`.
-- The installer never writes `env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`, `effortLevel` or `maxEffortLevel`. Versions before 0.2 set all three; `--unwire` cannot tell those values apart from your own, so it leaves them and prints a note.
-- The preview ends with `To apply exactly this plan: --yes --expect-plan <digest>`. `--yes` without `--expect-plan` is refused with a message to run the preview first and no digest, and a plan that changed since the preview is refused, with a note that the digest may also have been mistyped. An `--unwire` that finds nothing wired applies nothing, so `--yes --expect-plan` with any digest says so, writes nothing and exits 0. An unknown option is refused by name.
+- A project that still runs the guard pack of Eidolon 0.1 or 0.2 is refused, with `--home` as with `--project`, and nothing is written. Replacing the skill would remove hook files that `.claude/settings.json` or `.claude/settings.local.json` still runs, and an entry written with `"onFailure": "block"` then blocks every call it matches. The refusal lists what it found and prints the commands of the 0.2.0 installer that take the wiring out; [docs/migrating-from-the-guard-pack.md](docs/migrating-from-the-guard-pack.md) has every step. No option overrides it.
+- `--guards`, `--unwire` and `--work-type` were removed in 0.3 with the guard pack. Each is refused by name, and nothing is written; the refusals of `--guards` and `--unwire` print the same commands.
+- The installer never writes `.claude/settings.json`, so it never writes `env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`, `effortLevel` or `maxEffortLevel`. Versions before 0.2 set all three, and the 0.2.0 unwire leaves them, because it cannot tell them apart from your own values.
+- The preview ends with `To apply exactly this plan: --yes --expect-plan <digest>`. `--yes` without `--expect-plan` is refused with a message to run the preview first and no digest, and a plan that changed since the preview is refused, with a note that the digest may also have been mistyped. An unknown option is refused by name.
 - The markers count only as whole lines, so a human line that merely mentions one is left alone. A file with more than one begin line, more than one end line, an end line before the begin line or a begin line with no end line is refused, naming the file. An older undelimited copy of the block is migrated once.
-- A source with `.git` installs tracked files only; a tracked file that is missing from the worktree is refused by name. A plain bundle directory, as Hearth ships, is walked. `--guards` also refuses when the bundle lacks one of the six hook files the settings wire, because a wired hook that is not there would fail open.
+- A source with `.git` installs tracked files only, less any that a `.gitattributes` marks `export-ignore` (`git archive` leaves those out too); a tracked file that is missing from the worktree is refused by name. A plain bundle directory, as Hearth ships, is walked.
 - `--lock FILE` checks every bundled file's hash and, for a git source, that HEAD is the pinned commit; a pin of 7 or more characters may be abbreviated. A mismatch, an extra file or a missing file is refused. The bytes checked are the bytes installed.
-- `--work-type standard|infrastructure` sets the work profile that `--guards` records in `.eidolon/policy-manifest.json` (default `standard`). Any other value is refused, naming the value and the two valid ones.
-- `--replace` is required to overwrite an existing skill that differs from the bundle, and the old one is kept as a backup. A skill that is already installed and identical, file for file, is left as it is and needs no `--replace`, so `--guards` after a default install just works.
+- `--replace` is required to overwrite an existing skill that differs from the bundle, and the old one is kept as a backup. A skill that is already installed and identical, file for file, is left as it is and needs no `--replace`.
 - Every changed install leaves `.eidolon/backups/<id>/journal.json` and `receipt.json`, under `--home` too. An identical reinstall changes nothing and leaves no backup.
 - Files are staged under `.eidolon/stage`. A stage directory or install lock older than 15 minutes is treated as left by a dead run and swept, with a note printed, except that a lock whose journal is in `recovery-required` is never swept: the install refuses and names that journal.
 - It refuses: a folder given to `--project` or `--home` that does not exist, naming it; the home directory or a parent of it as a project, including any alias of them (8.3 short names, `\localhost\C$\` shares, case), compared by file identity rather than spelling; a drive or filesystem root; a skill name that is a Windows reserved device name such as `con` or `com1`; and a `CLAUDE.md` or `.gitignore` that is not valid UTF-8.
-- `--guards` and `--unwire` read `.claude/settings.json`, so they also refuse a malformed `permissions.deny`, hook group or `.eidolon/policy-manifest.json` (the message names the file or event). `--guards` refuses a malformed `env` too, and a `.claude/settings.json` or `.claude/settings.local.json` that already sets `disableAllHooks`.
-- A hook entry counts as Eidolon's only when its path, normalized, equals one of our six hook paths exactly; a foreign handler with a similar path survives a reinstall.
+- The wired check runs on every `--project` install of Eidolon. It reads `.claude/settings.json`, `.claude/settings.local.json` and `.eidolon/policy-manifest.json` and writes none of them. A hook entry counts when a word of its command or arguments ends in `.claude/skills/eidolon/hooks/` and a file name that is one of the six guard pack files, or that the new bundle does not ship. A policy manifest counts when its `configurations` list is not empty. A settings file that is not valid JSON counts only when its text names that hooks folder. A hook that points anywhere else, yours or another tool's, is not counted.
 - It installs no agents; when Eidolon sets up a project it copies the ones you choose into `.claude/agents/`, and the plugin provides them as `eidolon:NAME`.
 
 ## Proof of life
 
-Run these in a clone of this repository (see "The installer"); the suites take a few minutes.
-In an installed copy (a project's `.claude/skills/eidolon`) over a hundred tests fail with
-`MANAGED POLICY`: the hooks under test find that project and its missing policy manifest.
+Run these in a clone of this repository (see "The installer"); the suites take a minute or two.
+They also pass in an installed copy (a project's `.claude/skills/eidolon`).
 
 ```sh
 node --test "hooks/*.test.mjs" "scripts/*.test.mjs"   # the suites; exit 0 means none failed
 node scripts/selfcheck.mjs                            # ends with "selfcheck: PASS"
 node scripts/eidolon-audit.mjs                        # PASS: references resolve, personas pass the rail, wired hooks exist
-node scripts/hooks-readme-check.mjs                   # PASS: wiring, evaluator order, hook rows and skips match the code
 node scripts/emit-agents.mjs --check                  # PASS: agents/ matches the personas it is made from
 ```
 
@@ -241,8 +248,10 @@ node scripts/emit-agents.mjs --check                  # PASS: agents/ matches th
 
 - [`SKILL.md`](SKILL.md): the router, the invariants and every reference by path.
 - [`references/glossary.md`](references/glossary.md): every term in plain words.
-- [`docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md`](docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md):
-  what 0.2 changed, what it kept, and why.
+- [`docs/decisions/2026-12-07-v0.3-small-plugin.md`](docs/decisions/2026-12-07-v0.3-small-plugin.md):
+  what 0.3 removed, what it kept, and why.
+- [`docs/migrating-from-the-guard-pack.md`](docs/migrating-from-the-guard-pack.md): for a project that
+  still runs the guard pack of 0.1 or 0.2.
 - [`docs/decisions-index.md`](docs/decisions-index.md): which decision records are in force.
 - [`CREDITS.md`](CREDITS.md): the work this builds on.
 - The site: [eidolonofficial.github.io](https://eidolonofficial.github.io/).

@@ -11,7 +11,7 @@ permission_rule: an entry in .claude/settings.json; the host checks it; shared t
 hookify_rule:    a file .claude/hookify.NAME.local.md read by the hookify plugin; local to one machine
 native_guard:    a copy of hooks/starter-guard.mjs at .claude/hooks/NAME.mjs, wired in .claude/settings.json; shared; it reads command
                  text and, for a rule marked on: 'content', the text of a file write
-guard_pack:      the six example hooks in hooks/ with permission deny rules and a policy manifest; opt-in, see the last section
+isolation:       none of the three is a boundary; the last section says what holds and what setup prints
 skill_root:      the folder this skill was loaded from; the hooks/ and scripts/ paths below resolve from it
 host_facts:      the permission and hook behavior below was read in the Claude Code documentation for 2.1.333 on 2026-12-01;
                  references/current-platform-contract.md wins where it differs
@@ -93,6 +93,26 @@ Never force-push, keep the file tools out of the secret files, and ask before a 
 
 - Merge into the lists that exist. Never replace a list, and never remove an entry that was there.
 - Show the diff and wait for the yes before the write. In setup the plan approval is that yes.
+
+This repository denies the following in its own `.claude/settings.json`: a force push, a change of `core.hooksPath`,
+`filter-branch`, `filter-repo`, and an edit of the local settings file. Until 0.2 the guard pack wrote the same floor
+into a project. Since 0.3 it is offered like any other rule, and the person chooses:
+
+```json
+"deny": [
+  "Bash(git push --force *)", "PowerShell(git push --force *)",
+  "Bash(git push * --force *)", "PowerShell(git push * --force *)",
+  "Bash(git push -f *)", "PowerShell(git push -f *)",
+  "Bash(git push * -f *)", "PowerShell(git push * -f *)",
+  "Bash(git config*core.hooksPath*)", "PowerShell(git config*core.hooksPath*)",
+  "Bash(git filter-branch *)", "PowerShell(git filter-branch *)",
+  "Bash(git filter-repo *)", "PowerShell(git filter-repo *)",
+  "Write(**/.claude/settings.local.json)", "Edit(**/.claude/settings.local.json)"
+]
+```
+
+- The `Write(...)` entry is there for older hosts. On a current host a `Write(path)` rule matches nothing, and its `Edit(...)` twin is the one that acts.
+- A prefix rule misses a spelling such as `git -C x push -f` or `git -c core.hooksPath=x commit`. Branch protection on the remote covers a force push that slips past.
 
 ## The hookify path
 
@@ -305,21 +325,22 @@ remove:  permission rule: delete the entry
 
 - Change, loosen or remove a rule only when the person asks, never to get a stopped call through.
 
-## The full guard pack
+## Isolation
 
 ```yaml
-# why: some people want more than a few rules; the pack is an example they opt into, never a default
-what:    six hooks from hooks/, permission deny rules and a policy manifest; hooks/README.md documents every check
-status:  frozen at 0.2.0: it works and gets no new checks; a gap found later is listed, not fixed
-         (docs/decisions/2026-12-02-guard-pack-frozen.md). Offer the sandbox, permission rules and git for isolation first
-cost:    about half a second on each tool call, and it asks and blocks by its own strict rules
-posture: lexical checks, defense in depth, not a sandbox; hooks/README.md, "Known gaps", lists what it does not see
-who:     a person runs the installer. Claude may run a preview and hand over the apply line with its digest;
-         Claude never applies --guards or --unwire
-apply:   the preview prints a digest; the same command with --yes --expect-plan DIGEST in place of --dry-run applies it
+# why: no rule on this page is a boundary, and setup says so. The host facts are in references/current-platform-contract.md,
+#      section "Isolation" (read 2026-12-07); these lines are what setup does with them
+what_holds: a permission deny rule (it blocks in every permission mode), git as the undo, a worktree for a risky worker,
+            and Claude Code's sandbox or a container where the platform has one
+sandbox:    macOS, Linux and WSL2 only. It wraps shell commands; the file tools, hooks and MCP servers run outside it
+windows:    on native Windows Claude Code runs commands unsandboxed. A boundary there is WSL2 (the sandbox runs inside it)
+            or a container; without one, what holds is the deny rules, git and worktrees
+retired:    until 0.2 Eidolon shipped a guard pack that judged shell commands from their text. It was never a boundary, and 0.3
+            removed it (docs/decisions/2026-12-07-v0.3-small-plugin.md). A project that still runs it:
+            docs/migrating-from-the-guard-pack.md
 ```
 
-```bash
-node SKILL_ROOT/scripts/install.mjs --project PATH --guards --dry-run    # preview: wire the pack
-node SKILL_ROOT/scripts/install.mjs --project PATH --unwire --dry-run    # preview: take that wiring out again
-```
+- Print the isolation advice in the plan, for the platform that recon found. On native Windows say that the sandbox does not run there.
+- Offer the deny rules of "A permission rule" and write the ones the person picks, each as `Bash(...)` and as `PowerShell(...)`.
+- Change no sandbox, permission-mode or container setting. Those are the person's switches; name the setting and stop.
+- Never describe a hook, a hookify rule or a deny rule as isolation.

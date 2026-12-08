@@ -5,10 +5,10 @@ description: Sets up a project so Claude Code understands it from the first mess
 
 # /eidolon
 
-Eidolon turns a repo into a working Claude Code environment (setup), carries a work item through a
-spec-driven pipeline in that environment (build), and guides anything that must run on its own
-(autopilot). It does the work without asking and stops only where an action installs something,
-seats an identity, deploys, or cannot be undone. Every term it uses is explained in plain words in
+Eidolon turns a repo into a working Claude Code environment (setup) and carries a work item through a
+spec-driven pipeline in that environment (build). It does the work without asking and stops only at the
+approvals of its mode (the setup plan; in a standard or high_risk build the spec and the final review, and at high_risk
+the plan), for a rise in the agent count, and where an action installs something, seats an identity, deploys, or cannot be undone. Every term it uses is explained in plain words in
 references/glossary.md. This file routes; the procedures live in the references named below.
 
 ## Usage
@@ -19,16 +19,16 @@ references/glossary.md. This file routes; the procedures live in the references 
 /eidolon <path> --dry-run     # recon + plan only, never writes
 /eidolon <path> --no-capture  # skip Stage 7 (memory capture)
 /eidolon <path> --no-mcp      # skip Stage 8 (MCP wiring)
-/eidolon loop|goal|routine    # guided autopilot: something that runs on its own
 ```
 
 ## Modes
 
 ```yaml
-# why: one entry point, three procedures; each procedure lives in exactly one file
+# why: one entry point, two procedures; each procedure lives in exactly one file
 setup:     no work item, or "set up / configure this repo"  ->  references/setup-workflow.md
 build:     a work item to build, change, or fix             ->  references/build-pipeline.md
-autopilot: "keep doing this", loop, goal, routine           ->  references/autopilot-guide.md
+neither:   "keep doing this", a loop, a goal, a schedule    ->  not an Eidolon mode since 0.3: say so and name Claude Code's own
+           /loop, /goal and /schedule (references/current-platform-contract.md, section "Unattended runs")
 ```
 
 Pick by what was asked and state the mode at the top. Setup prepares the project once; build works
@@ -39,7 +39,7 @@ set up: a first work item there runs setup, then build, unless the person asked 
 ## Invariants (every mode)
 
 ```yaml
-# why: the rules that hold in all three modes; the owning reference adds the rest
+# why: the rules that hold in both modes; the owning reference adds the rest
 docs:
   facts:  declarative config blocks (yaml/toml/json), never prose
   rules:  one terse imperative line each
@@ -51,7 +51,9 @@ verification:
   triage:  root-cause a failing tool BEFORE working around it
   done:    done means the outcome was observed, never merely that a gate ran green
 consent_gates:
-  rule:    do the work without asking; pause only where an action installs, seats an identity, deploys, or cannot be undone
+  rule:    do the work without asking; pause only at the mode's approvals (the setup plan; in a standard or high_risk
+           build the spec and the final review, and at high_risk the plan), for a rise in the agent count, and where
+           an action installs, seats an identity, deploys, or cannot be undone
   moments: install a skill or plugin | seat the primary persona | deploy | run an irreversible operation | dispatch destructive work
   shape:   one AskUserQuestion each, with who is harmed if the answer is wrong; never a typed menu
 orchestration:
@@ -62,14 +64,17 @@ orchestration:
   personas:   every pipeline dispatch seats a roster persona (agents/, or eidolon:NAME from the plugin); the Expediter seat is the main session's only
   brief:      every dispatch carries the brief contract (references/templates/brief.md) and a line that starts "Done-check:"
   models:     model and effort per role come from the persona's agent file, named by alias (conductor-standard.md section 4)
-  executor:   workflows/eidolon-pipeline.js where the host has the Workflow tool, the same stages by direct dispatch where it does not
+  executor:   workflows/eidolon-pipeline.js on the Workflow tool, which a standard or high_risk build needs (Claude Code 2.1.154 or newer);
+              trivial work is dispatched directly
   fix_loop:   at most two fix rounds; a third red re-plans
   stops:      a build stops for the person only at its tier's stops and at a consent moment (references/build-pipeline.md)
 safety_rules:
-  default:  Eidolon wires no hooks; setup generates the rules the person chooses (references/hook-generation.md)
-  pack:     the example guard pack in hooks/ is opt-in and frozen at 0.2.0 (no new checks; its gaps are listed): scripts/install.mjs
-            --guards wires it and --unwire removes it; a person runs both. For isolation, point to the sandbox, permission rules and git
-  posture:  every hook, generated or shipped, is a lexical check on one tool call: defense in depth, never a sandbox (hooks/README.md)
+  default:   Eidolon wires no hooks; setup generates the rules the person chooses (references/hook-generation.md)
+  isolation: not Eidolon's job. Permission deny rules, git, and Claude Code's sandbox or a container where the platform has one
+             (the sandbox does not run on native Windows); setup prints that advice and changes no such setting
+  retired:   the guard pack of 0.1 and 0.2 is gone, and the installer refuses a project that still runs it
+             (docs/migrating-from-the-guard-pack.md)
+  posture:   every hook, generated or template, is a lexical check on one tool call: defense in depth, never a sandbox (hooks/README.md)
 ```
 
 ## What you must do when invoked
@@ -85,10 +90,13 @@ safety_rules:
    the user copy, with ` .` added for a project copy. Keep one copy per machine: a user copy wins over a
    project copy of the same name (references/current-platform-contract.md). Without Node, give the
    release link from that line. On no, or on any skipped line, continue and do not ask again this session.
+   If the update is refused because the project still runs the retired guard pack, give the person the refusal as it
+   is printed: the unwire is theirs to run in a terminal.
 3. Pick the mode from the request and say which. Read the owning reference in full before acting on
    it, once per session and again after a compaction.
 4. Follow its stages in order; a flag skips only the stage it names. Setup stops once, for approval of
-   its plan, plus the consent moments. A build stops only at its tier's stops.
+   its plan, plus the consent moments. A build stops only at its tier's stops, at a consent moment and for a rise
+   in the agent count; a trivial build has no tier stop.
 5. Dispatch through the conductor standard: a wave plan for standard and high_risk work, a persona and
    a done-check on every brief, state read back after every agent.
 6. Before closeout, run the project's own gates (its CLAUDE.md) and quote their output, and run
@@ -102,14 +110,12 @@ safety_rules:
 # why: every reference by path with the one thing it owns; open the one the task needs
 start:
   references/glossary.md: every Eidolon term in plain words
-  docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md: what 0.2 changed, what it kept, and why
+  docs/decisions/2026-12-07-v0.3-small-plugin.md: what 0.3 removed, what it kept, and why
 procedures:
   references/setup-workflow.md: the setup stages, from recon to a seated persona, with one plan approval
   references/build-pipeline.md: the spec-to-close pipeline, tiers and stops, the executor, dispatch assembly
-  references/autopilot-guide.md: loops, goals and routines, guided from a brain dump
   references/interview.md: the question bank, the brain dump, the reflect-back format
   references/hook-generation.md: a project's own safety rules: permission rules, hookify rules, the starter guard
-  references/engineering-principles.md: the principles behind workflows, loops, retrieval, DAGs, context
   references/token-economy.md: the vetted compressors, graphs and presets; the Stage 4 offer
 templates:
   references/templates/spec.md: the spec a build writes at SPECIFY
@@ -118,7 +124,6 @@ templates:
 orchestration:
   references/conductor-standard.md: delegation, the wave plan, personas and briefs, model tiers, supervision, stops
   workflows/eidolon-pipeline.js: the build executor, a Workflow script
-  references/loop-suite.md: bounded autonomous iteration from a queue
   references/review-swarms.md: the engineering, code-review, trust-and-safety and ship swarms
   references/persona-template.md: persona construction, the rail, Reasoning, Brief contract, primary persona
   references/problem-solving-frameworks.md: the root-cause frameworks a persona picks by finding shape
@@ -127,14 +132,12 @@ orchestration:
   references/cross-session.md: verification from a self-contained packet in a separate session
 skills:
   references/skill-authoring.md: how Eidolon authors a skill for itself from a proven gap
-  references/find-skills-reach.md: reaching beyond the installed set, hiring an expert persona
-  references/agents/skill-scout.md: the read-only scout agent for one named gap
   references/example-skill/: a worked, lint-clean example skill
 safety:
   references/security-policy.md: what an agent reads before sensitive work
   references/security-swarm.md: the red and blue method and the anti-handwave gates
-  references/antibehavior-catalog.md: each drift, its owner, and the example guard that covers it when the pack is installed
-  hooks/README.md: the opt-in example guard pack: wiring, evaluators, lanes and known gaps
+  references/antibehavior-catalog.md: each drift, its owner, and the check that catches a miss
+  hooks/README.md: the template hooks and the starter guard: what each does, how a hook answers, known limits
 host:
   references/current-platform-contract.md: verified host behavior; wins over dated claims elsewhere
   references/git-hooks-path.md: effective Git hook paths for recon, capture and verify
@@ -147,6 +150,5 @@ host:
 ```bash
 node --test "hooks/*.test.mjs" "scripts/*.test.mjs"   # the suites; 0 fail
 node scripts/selfcheck.mjs                            # hooks parse, agents match personas, no em or en dash
-node scripts/eidolon-audit.mjs                        # every path named here resolves; personas pass the rail
-node scripts/hooks-readme-check.mjs                   # hooks/README.md matches the code
+node scripts/eidolon-audit.mjs                        # every path a document names resolves; personas pass the rail
 ```

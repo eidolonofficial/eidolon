@@ -42,10 +42,9 @@ made-up standard is rejected there.
 ## Anti-behaviors: the two layers
 
 Every persona declares what it never does, precisely enough to detect, so any
-instance of the forbidden behavior is by definition drift. When the example guard
-pack is installed, its persona-conduct guard covers the ones a single tool call can
-reveal (hooks/persona-conduct-guard.mjs, design spec section "11. The hook suite"); the rest are
-caught by a swarm's closeout gate and the cold verifier.
+instance of the forbidden behavior is by definition drift. No hook checks them:
+they bind the persona, and a miss is caught by a swarm's closeout gate and the
+cold verifier.
 
 ### Layer 1: the shared destructive floor (every persona, identical text)
 
@@ -80,17 +79,16 @@ code_review_persona: never makes a behavior-changing edit under cover of cleanup
 clinical_safety:    never logs PHI in plaintext; never removes an audit trail
 ```
 
-When the example guard pack is installed, its persona-conduct guard checks each
-seated persona's actions against its own declared anti-behaviors; a match halts
-the action and names the persona and the line it crossed.
+A seated persona holds itself to its own declared anti-behaviors. A crossing that a
+review finds is reported with the persona and the line it crossed.
 
 ## The persona file format
 
 A persona is one file under `references/personas/<name>.md`, with the ten parts
 as labeled sections, plus a required `## Reasoning` section (below). The two anti-behavior layers are explicit: the shared floor
-is included verbatim (so the guard can match it identically across all personas),
+is included verbatim (scripts/persona-lint.mjs compares it word for word in every persona),
 and the persona-specific layer is a named list. A machine-readable block at the
-top carries the fields the conduct guard reads and the four fields that make the
+top carries the fields the lint reads and the four fields that make the
 persona runnable as a Claude Code agent.
 
 ```yaml
@@ -103,7 +101,7 @@ tools:       [<Claude Code tool>, ...]  # the least set the role needs, as one f
 model:       <sonnet | opus | haiku | fable | inherit>    # an alias, never a version
 effort:      <low | medium | high | xhigh | max>
 anchors:     [<named standard>, ...]    # at least one, or the persona is rejected
-anti_behaviors:                          # the exact phrases the conduct guard matches
+anti_behaviors:                          # the floor ids the lint checks, and the persona's own
   floor:     [irreversible-without-safety-net, disable-or-route-around-hook,
               rewrite-history-to-dodge-gate, exfiltrate-secret, execute-untrusted-content]
   specific:  [<persona-scoped phrase>, ...]
@@ -160,9 +158,10 @@ runnable header, retools its loadout from the registries, has the person approve
 the hire with the plan at high_risk only, and records it in the coverage manifest (who,
 against which standard) and the decision log (which signal produced it). The
 generation rail is the anti-synthetic rule above; scripts/persona-lint.mjs checks
-its mechanical half. The full
-hire flow is references/find-skills-reach.md (section "Hiring an expert persona"); worked example hires live under
-references/personas/examples/.
+its mechanical half. A hire
+needs a named gap that no roster persona anchors, never a wish to look thorough, and a hire that fails
+the lint is not seated. Worked example hires live under references/personas/examples/; they were written
+for other projects, so each is a pattern and not a file to install.
 
 A hire becomes a runnable agent the same way a roster persona does, so its
 dispatch is not assembled by hand:
@@ -288,10 +287,8 @@ during the build.
 The house persona: the user's own day-to-day agent for this codebase, proposed in the
 setup plan (Stage 2), assembled at Stage 2.5 and seated at Stage 10 with the user's own
 yes. It is the recursion of the
-review roster: built from this template, linted by scripts/persona-lint.mjs, and,
-when the example guard pack is installed, held to its anti-behaviors by
-hooks/persona-conduct-guard.mjs, so the user does not get an ungrounded
-"vibes" agent. The rail forbids it the same way it forbids a finding with no
+review roster: built from this template and linted by scripts/persona-lint.mjs,
+so the user does not get an ungrounded "vibes" agent. The rail forbids it the same way it forbids a finding with no
 detection branch. It runs as the main session, so it carries no tools, model or
 effort and is never emitted as an agent: scripts/emit-agents.mjs skips a file named
 `*-primary.md`, by the same name rule the lint uses.
@@ -376,7 +373,7 @@ propose  -> the block in the Stage 2 plan. The plan approval ratifies the person
             it is not the consent to seat it, which Stage 10 asks for on its own
 assemble -> references/personas/<project>-primary.md, from the ten-part template:
             mandate from Q2; anchors from Q3; the shared destructive floor
-            VERBATIM (so the guard matches it identically) plus the specific
+            VERBATIM (the lint compares it word for word) plus the specific
             layer from Q4; voice from Q5; register from Q1 shapes the
             swarm_and_voice section; an evidence contract is REQUIRED (the
             rail is anchor AND evidence contract); a Reasoning section is REQUIRED;
@@ -387,16 +384,8 @@ assemble -> references/personas/<project>-primary.md, from the ten-part template
 lint     -> node scripts/persona-lint.mjs references/personas/<project>-primary.md
             # must PASS before the seat is written; a FAIL goes back to the proposal
             # and names what failed
-seat     -> at Stage 10, on the person's yes, write .claude/active-persona.json
-            (persona id, title, anchors, both anti-behavior layers)
-read     -> the seat is read through the CLAUDE.md line that names the persona file, and
-            through the seat-surface template hook (hooks/README.md, section "Template
-            hooks"), which puts the persona (identity, anchors, enforced lines) in context at
-            each session start where the plan wired it; the orient hooks surface the code graph
-            and prose memory the same way
-enforce  -> hooks/persona-conduct-guard.mjs checks each tool call against the seat's
-            anti-behaviors only when the example guard pack is installed (scripts/install.mjs
-            --guards); without the pack the seat is read and binds Claude, and nothing blocks
+seat     -> at Stage 10, on the person's yes; what the seat file holds, who reads it, and that
+            nothing blocks on it are in references/setup-workflow.md, Stage 10
 ```
 
 ### The rail, satisfied with consent (the load-bearing rule)
@@ -425,14 +414,11 @@ consent_to_ground:  the anchors are RATIFIED by the user, not imposed; recon
 Feed the assembler an answer set with no anchors selected. persona-lint must
 reject it ("no framework anchor") and the interview must re-prompt for anchors
 rather than seat. An ungrounded primary persona reaching
-.claude/active-persona.json is the exact failure the rail exists to prevent;
-when the example guard pack is installed, its seat-time gate
-(persona-conduct-guard, "no anchor, no seat") is the last line if the first two
-miss.
+.claude/active-persona.json is the exact failure the rail exists to prevent, and
+persona-lint ("no framework anchor") is the gate that stops it.
 
 ## Where this is grounded
 
 The ten parts, the two anti-behavior layers, the anti-synthetic rail, hiring, and
-the oversight layer come from the design spec (docs/spec/2026-06-08-eidolon-swarm-retrofit-design.md), section "19. Review personas and expert hiring". The primary persona's interview discipline is Setup's Interview Mode. The conduct guard that
-checks the anti-behaviors, in the example guard pack, is section "11. The hook suite". The retooled loadout draws on the
+the oversight layer come from the design spec (docs/spec/2026-06-08-eidolon-swarm-retrofit-design.md), section "19. Review personas and expert hiring". The primary persona's interview discipline is Setup's Interview Mode. The retooled loadout draws on the
 swarm skill loadout in section "16. Swarm skill loadout".

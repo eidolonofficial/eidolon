@@ -21,7 +21,7 @@ runs_gates:   runs the gate (the project's own check commands) itself before the
               as at the pre-run commit
 merges:       resolves conflicts, checks the changed files against the plan, and authors the
               commit of record
-guard_infra:  edits hooks, loop commands and the loop queue itself; a worker never does
+guard_infra:  edits hooks and permission rules itself; a worker never does
 ```
 
 - Pick the tier by risk before choosing how to work (references/build-pipeline.md, section "Tiers and human stops").
@@ -70,19 +70,7 @@ nesting:       a worker may dispatch its own helpers when its brief says so, wit
 ```
 
 - When the stated count cannot cover the work, say what remains and ask once: raise the count or narrow the scope.
-
-```yaml
-# why: the opt-in guard pack (the example hooks in hooks/, wired only by scripts/install.mjs --guards)
-#      is stricter than this standard; these are properties of the pack, not rules of the standard
-plan_ask:        asks before a write-capable dispatch (one to an agent that can write files) when
-                 no plan file in .claude/waves/ is newer than the session
-done_check_ask:  asks on a write-capable brief with no line that starts "Done-check:"
-worker_dispatch: blocks a worker that dispatches, so nesting is off while the pack is wired
-destructive_ask: asks on a dispatch whose text names destructive, deploy or sensitive-data work
-log:             writes each dispatch, with its model and effort, to .claude/.dispatch-log.jsonl
-posture:         defense in depth made of lexical checks, never a sandbox; the details and the
-                 known gaps are in hooks/README.md
-```
+- No hook checks a dispatch. The plan, the done-check and the consent moments are the controller's to hold.
 
 ## 3. Personas and briefs
 
@@ -104,12 +92,11 @@ primary:         the primary persona (the person's own house agent) is seated on
                  consent, in .claude/active-persona.json; a worker never writes a seat file
 hire:            when recon names a gap no roster persona anchors, generate an expert to the
                  template, lint it and name it in the wave plan; at high_risk the person approves
-                 it with the plan (references/find-skills-reach.md, section "Hiring an expert persona")
+                 it with the plan (references/persona-template.md, section "Hiring an expert (per-persona generation)")
 brief:           every dispatch carries the Brief contract (references/persona-template.md, section
                  "Brief contract"), filled from references/templates/brief.md; a brief is the
-                 prompt a worker starts from, and the worker returns summary, files_changed,
-                 tests_written, red_then_green, evidence, not_done and central_claim, the seven
-                 fields of the executor's build report
+                 prompt a worker starts from, and its Return line names the seven fields the
+                 worker returns
 reasoning:       every claim states its cause, mechanism, falsifier and evidence, the controller's
                  included (references/persona-template.md, section "Reasoning")
 ```
@@ -194,10 +181,12 @@ stale_process:  a gate that passes while a running process still serves the old 
 what:       optional read-only work ahead of the build: the next spec, API research, design notes
 read_only:  it changes no project file and commits nothing; its output goes into the plan, marked
             SPECULATIVE
-ratify:     SPECULATIVE output changes no plan item and no queue until the person accepts it
+ratify:     SPECULATIVE output changes no plan item until the person accepts it
 sources:    an API claim cites the docs of the version installed in this project; recall is not a source
 counted:    foundry agents are in the wave plan's count like any other
-variant:    the memory-audit wave (references/loop-suite.md, section "Memory-audit wave")
+variant:    a memory audit, run only when the person asks: a read-only pass that checks each memory entry and each
+            self-authored skill against the current code, and lists in the project's insight log what to deprecate,
+            update or promote. It deletes nothing; removing a record is the person's decision
 ```
 
 ## 8. Human stops at the edges
@@ -216,10 +205,9 @@ consent_moments: install a skill | seat the primary persona | deploy | run an ir
 before_launch:   a consent moment that falls inside a planned run is asked before the run starts;
                  an executor run cannot pause for a person
 how_asked:       one question per decision, with who is harmed if the answer is wrong; the final
-                 review asks its rows together, in one round; AskUserQuestion where the host has it,
-                 plain words where it does not; never a typed menu
-findings:        one table and one decision round (references/architect-synthesis.md, section
-                 "The disposition table")
+                 review asks its rows together, in one round, from the one table of findings
+                 (references/architect-synthesis.md, section "The disposition table");
+                 AskUserQuestion where the host has it, plain words where it does not; never a typed menu
 limits:          what the person said the work must never do is a hard limit in the spec and in
                  every brief
 ```

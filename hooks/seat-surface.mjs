@@ -1,11 +1,11 @@
 // hooks/seat-surface.mjs
 //
-// SessionStart (ALL sources) -- surfaces the seated persona IN CONTEXT from message 1.
-// The persona-conduct-guard ENFORCES the seated persona's anti-behaviors (teeth); this
-// SURFACES the persona (identity + anchors + the enforced lines) so a fresh or continued
-// session operates AS the persona, instead of merely being blocked when it strays. Without
-// a surface, the seat is enforced but invisible -- the agent never sees "you are seated as X"
-// and can drift into unseated, un-oriented work.
+// SessionStart (ALL sources) -- surfaces the seated persona IN CONTEXT from message 1:
+// its identity, its anchors and the anti-behaviors it declares, so a fresh or continued
+// session operates AS the persona instead of drifting into unseated, un-oriented work.
+// Nothing enforces the seat since 0.3: the guard that blocked a declared anti-behavior left
+// with the guard pack. The lines are rules the session holds itself to, and the review
+// lenses and the cold verifier check the work.
 //
 // Reads .claude/active-persona.json (the Stage-10 seat). Additive, never blocks, never
 // crashes a session start (sibling of session-restore / the conductor standard Generic: it
@@ -37,7 +37,7 @@ process.stdin.on("end", () => {
     "PERSONA SEAT (every-pass surface). You are seated as " + title + " (" + pid + "). " +
     (anchors.length ? "Anchors: " + anchors.join("; ") + ". " : "") +
     (lines.length
-      ? "Enforced anti-behaviors (persona-conduct-guard hard-blocks these on every tool call): " + lines.join(", ") + ". "
+      ? "Declared anti-behaviors (rules you hold yourself to; no hook enforces them): " + lines.join(", ") + ". "
       : "") +
     "Operate under this persona. " +
     (orch ? "Orchestration layer: " + orch + " (the orchestration seat is in .claude/active-persona.json; see references/conductor-standard.md). " : "") +

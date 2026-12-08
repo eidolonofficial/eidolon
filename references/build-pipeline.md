@@ -35,9 +35,6 @@ fix_loop:     two rounds at most for one plan, counted across the gate, the lens
 commits:      the commit of record is made at CLOSE by the controller, after it has merged any worker
               branch and run the gate itself (references/conductor-standard.md, section "2. Dispatch
               and the wave plan"); the pre-run commit hash is stated at the start as the rollback point
-parallel:     independent work items run in parallel, and only a true dependency runs in order
-findings:     one table and one decision round (references/architect-synthesis.md, section "The
-              disposition table")
 ```
 
 ```yaml
@@ -61,8 +58,7 @@ skill_root: the folder this skill was loaded from; references/, scripts/, workfl
 ## Tiers and human stops
 
 ```yaml
-# why: scale the pipeline to the risk of the change, so the cure does not become its own drift; a person
-#      decides best before work starts and when the whole result is in front of them
+# why: scale the pipeline to the risk of the change, so the cure does not become its own drift
 picked_by: risk, never file count: what the change can break, expose or lose, and how hard it is to undo
 trivial:
   when:    low risk and easy to undo: nothing that touches auth, payments, personal data, a public
@@ -87,21 +83,19 @@ high_risk:
 final_review:    shown together: what changed, the disposition table, the VERIFY verdict and any visual
                  or runtime evidence (a screenshot proves a render happened, not that it is right); the
                  rows that need a human call are asked in this one round
-also_asked:      a consent moment, at any tier, and a rise in the agent count; neither is a tier stop
-                 (references/conductor-standard.md, section "8. Human stops at the edges")
-repeats:         a stop repeats when what it approved changes: a changed spec, or at high_risk a re-plan
+also_asked:      a consent moment, at any tier, and a rise in the agent count; neither is a tier stop. Both, and
+                 when a stop repeats: references/conductor-standard.md, section "8. Human stops at the edges"
 ```
 
 - State the tier and the reason before building; between two tiers, take the higher.
 - Follow a tier the person names; when it is lower than the risk reading, say so once in the spec.
 - Raise the tier as soon as the work shows more risk than was assumed.
-- Make no other stop.
 
 ## Executor
 
 ```yaml
 # why: BUILD, GATE, REVIEW and FIX are the same stages on either path; the script runs them with no controller
-#      turn between agents, and direct dispatch runs them where the host has no Workflow tool
+#      turn between agents, and direct dispatch runs them for trivial work and for a round that falls after the script
 script:   workflows/eidolon-pipeline.js, a Workflow script (references/current-platform-contract.md,
           section "Workflow scripts")
 stages:   every chain at once and the steps of one chain in order (a chain is an ordered list of work
@@ -116,8 +110,9 @@ path_b:   the same stages by direct Agent dispatch, with the same prompts: one m
           step of every chain, and each later step follows its predecessor's completion notice; the
           controller runs the gate itself; one message starts every lens; a fix round is one fixer
           under fixFence, the gate again, and a fresh reviewer, seated as verifier, on the fixed findings
-choose:   Path A at standard and high_risk when the host has the Workflow tool; Path B otherwise, and
-          at trivial
+choose:   Path A at standard and high_risk; Path B at trivial. Path A needs the Workflow tool (Claude Code
+          2.1.154 or newer): where the tool is missing or refuses to start, say so and stop. A standard or
+          high_risk build is not run by direct dispatch in its place
 one_tree: the script has no worktree option: every agent it starts works in the caller tree, so chains
           have disjoint write roots and items that overlap share one chain in order; work that needs
           worktree isolation is dispatched directly and merged by the controller before any gate, and
@@ -133,7 +128,6 @@ after:    the script stops after the fix loop; the controller dispatches SYNTHES
           VERIFY (the verifier) itself
 ```
 
-- Treat the return as a claim: read the tree and the diff against the plan's write roots, and run the gate yourself, before trusting GREEN.
 - Compare reviews with the lenses you passed; run a missing lens again, or say that it did not review the change.
 - Read each fixRounds entry's otherFindings: a should-fix or note the fix checker left goes into the disposition table like any lens finding.
 - On RED-SURFACE-TO-CONTROLLER, check each unresolved item by state. Run a stopped chain or a gate with no report again; what two fix rounds left open is the third red, so re-plan it.
@@ -149,15 +143,12 @@ buildChains:   one chain for each group of work items that share a write root or
                in dependency order; every other item is a chain of its own
 step:
   key:         the item's id in the wave plan
-  prompt:      references/templates/brief.md filled from the plan item: its goal, the files in scope (the
-               write root), its exclusions with the plan's exclusions line and the write roots of the
-               other items, its budget (or the plan's default), the plan file and the item's id, and a
-               line that starts "Done-check:"; it stands alone: it names the project root once as an
-               absolute path, and writes every other path and command out in full or relative to it.
-               In parallel chains the done-check runs the item's own tests (one file or a filter),
-               because the shared suite stays red until every chain is done; the gate runs it whole
-  returns:     the script's build report has exactly the brief's returns, and all seven are required:
-               summary, files_changed, tests_written, red_then_green, evidence, not_done, central_claim
+  prompt:      references/templates/brief.md filled from the plan item, as the template's first lines and
+               its notes say; it stands alone and ends with a line that starts "Done-check:". In parallel
+               chains the done-check runs the item's own tests (one file or a filter), because the shared
+               suite stays red until every chain is done; the gate runs it whole
+  returns:     the script forces each build report into the seven fields of the brief's Return line, and
+               all are required (references/templates/brief.md, note 5)
   agentType:   the roster agent's name when agent files are installed: NAME for a copy in the project's
                .claude/agents/, eidolon:NAME when Eidolon runs as a plugin; with neither, leave it out
                and let the persona text (persona_text below) take the place of the brief's Persona line
@@ -202,17 +193,13 @@ seats_installed: with agent files installed, seat the gate and the checker as ve
 seats_absent:  with no agent files, give each seat its persona text in seats.NAME.persona: the
                verifier's for the gate and the checker, the builder's for the fixer. Keep reviewContext
                free of any persona, because the script puts it in front of every lens
-persona_text:  the body of agents/NAME.md under the skill root; where the worker can read that folder,
-               a line in its place does the same job and keeps the prompt short: "Persona: NAME. First
-               read <skill root>/agents/NAME.md and work as it says; ignore its frontmatter."
+persona_text:  the body of agents/NAME.md under the skill root, or the one line that sends the worker to
+               that file (references/templates/brief.md, note 2)
 done_checks:   gatePrompt, reviewContext and fixFence each carry a line that starts "Done-check:", as
                every brief does; it names what that prompt's own report must hold, never an item's
                done-check. The script appends the lens focus or the fix items after reviewContext and
                fixFence, so there the line is not the last one
 maxFixRounds:  leave it out; the default is two and the script allows no more
-count:         at standard and high_risk, steps + 1 gate + lenses + 1 architect (SYNTHESIZE) + 1 verifier
-               (VERIFY), and at most 3 more per fix round (a fixer, the gate, a checker); a fire drill or
-               a research leg adds a term of its own (references/templates/wave-plan.md)
 ```
 
 ```yaml
@@ -265,26 +252,12 @@ count:  3 steps + 1 gate + 4 lenses + 1 architect + 1 verifier = 10 agent runs, 
 ## Where each rule lives
 
 ```yaml
-# why: each rule lives in one file; this says where, so the pipeline never restates it
-controller:   references/conductor-standard.md: delegation, the wave plan, personas and briefs, model
-              tiers, supervision by state, done as the outcome, human stops, the uncertainty ladder
-personas:     references/persona-template.md: the construction template, the destructive floor,
-              "Reasoning" and "Brief contract"; references/personas/ is the roster, agents/ its runnable files
-builders:     references/review-swarms.md: the engineering swarm, the lens verdict, the code-review,
-              trust-and-safety and ship swarms
-security:     references/security-swarm.md: the red and blue method and its gates
-findings:     references/architect-synthesis.md: the disposition table and the rules for what enters it
-isolation:    references/cross-session.md: VERIFY in a separate session
-queues:       references/loop-suite.md: a queue of work items ground one wave per run
-hiring:       references/find-skills-reach.md, section "Hiring an expert persona"
-host:         references/current-platform-contract.md: what the host does; it wins over a dated claim here
-guard_pack:   hooks/README.md: the opt-in example hooks, defense in depth and never a sandbox;
-              references/hook-generation.md for a project's own rules
-policy:       references/security-policy.md and references/antibehavior-catalog.md
-teaching:     references/explain-mode.md: plain-language explanation at any stage on request
+# why: each rule lives in one file, and SKILL.md lists every file with what it owns ("Read next"); the pipeline
+#      points at the owner and never restates it
 history:      under the skill root, docs/spec/2026-06-08-eidolon-swarm-retrofit-design.md is the original
               design; docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md records
-              what 0.2 changed in it, and wins where the two differ
+              what 0.2 changed in it, and docs/decisions/2026-12-07-v0.3-small-plugin.md what 0.3 removed;
+              the newer record wins where they differ
 ```
 
 ## What you must do in build mode
@@ -299,11 +272,9 @@ history:      under the skill root, docs/spec/2026-06-08-eidolon-swarm-retrofit-
    gap no roster persona anchors, hire an expert and name it in the plan (the same file, section
    "3. Personas and briefs"). At high_risk, stop for plan approval.
 4. BUILD, GATE, REVIEW, FIX: assemble the prompts ("Dispatch assembly") and run them on Path A or
-   Path B ("Executor"). Every builder writes its test first and shows it fail before the change
-   (references/review-swarms.md, section "Engineering swarm"); where a failing check already reports
-   the bug, that check is the red. A new idea is noted for a later work
-   item, never added to the live diff. At trivial, the controller may build directly. At high_risk,
-   run the lenses' fire drills first.
+   Path B ("Executor"). Every builder works test first, and a new idea waits for a later work item
+   (references/review-swarms.md, section "Engineering swarm"). At trivial, the controller may build
+   directly. At high_risk, run the lenses' fire drills first.
 5. Check the result by state: the diff against the plan's write roots, the gate run by you, and the
    outcome signal observed (references/conductor-standard.md, sections "5. Supervise by state" and
    "6. Done is the outcome").

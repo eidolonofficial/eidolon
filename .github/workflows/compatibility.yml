@@ -29,13 +29,12 @@ jobs:
           node --version | tee .ci-evidence/node-version.txt
           git rev-parse HEAD > .ci-evidence/commit.txt
           node --test hooks/*.test.mjs scripts/*.test.mjs 2>&1 | tee .ci-evidence/compatibility.txt
-      - name: Selfcheck, audit and hooks readme check
+      - name: Selfcheck and audit
         shell: bash
         run: |
           set -o pipefail
           node scripts/selfcheck.mjs 2>&1 | tee .ci-evidence/selfcheck.txt
           node scripts/eidolon-audit.mjs 2>&1 | tee .ci-evidence/audit.txt
-          node scripts/hooks-readme-check.mjs 2>&1 | tee .ci-evidence/hooks-readme-check.txt
       - name: Source archive and full-suite copy
         if: runner.os == 'Linux'
         shell: bash

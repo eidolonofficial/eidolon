@@ -3,13 +3,15 @@
 Claude Code only. This file is the freshness boundary for host behavior: it wins over dated
 model, skill loading, hook and orchestration claims elsewhere in Eidolon when they conflict
 with the running host or the first-party documentation. Terms of art (conductor, worker, wave
-plan, brief, guard pack) are defined in references/glossary.md.
+plan, brief) are defined in references/glossary.md.
 
 ## Versions
 
 ```yaml
 # why: a documented behavior can be missing from the build that runs the session
 verified:     2026-12-01, against the documentation for Claude Code 2.1.333 at https://code.claude.com/docs/en
+refreshed:    2026-12-07, the sections "Isolation" (the sandboxing, permissions, permission-modes and sub-agents pages) and
+              "Unattended runs" (the scheduled-tasks, routines and goal pages, read through a fetch agent)
 tag:          a bracket such as [2.1.295] after a claim is the first version that has it; the claim does not hold on an older build
 untagged:     an untagged claim is current documentation and is not verified on an older build
 two_builds:   one machine can hold two builds: the desktop app carries its own, and an older claude can sit on PATH
@@ -48,14 +50,16 @@ reload:          agent files are watched and an edit applies within seconds with
                  or with --disable-slash-commands
 ```
 
-- Do not hardcode a point release as a conductor or escalation target; use the aliases (references/conductor-standard.md, section "4. Model tiers").
 - Write only the fields above into an agent file.
 
 ## Hooks
 
 ```yaml
-# why: a generated rule and the example guard pack both depend on which reader a hook's output reaches
-events_used:     PreToolUse, PostToolUse, SubagentStart, SubagentStop, SessionStart and PreCompact, out of the 34 the host has
+# why: a generated rule depends on which reader a hook's output reaches
+events_used:     PreToolUse (a generated guard), SessionStart and PreCompact (the template hooks), out of the 34 the host has
+not_used:        no hook that Eidolon ships or generates runs on PostToolUse, SubagentStart or SubagentStop since 0.3. One fact is
+                 kept, because it cost a loop to learn: on SubagentStop a block reason and an additionalContext both keep the
+                 worker running and reach the worker, never the parent (docs/decisions/2026-12-01-v0.2-hooks-as-examples-and-swarm-executor.md)
 newer_events:    a settings file that names PreSkillShellCommand [2.1.332] opens a startup dialog on an older build
 exit_codes:      0 applies the JSON on stdout; 2 blocks where the event can block; any other code is a non-blocking error and the action proceeds
 fail_open:       a hook that is missing, crashes or times out lets the action go ahead
@@ -70,29 +74,13 @@ powershell_pipe: observed on 2026-12-01, not documented: in Windows PowerShell 5
 ```
 
 ```yaml
-# why: each event answers in its own way; an answer sent to the wrong reader is lost, or wakes a worker that had finished
+# why: each event answers in its own way, and an answer sent to the wrong reader is lost
 PreToolUse:
   decide:        hookSpecificOutput.permissionDecision is allow | deny | ask | defer; deny beats defer, defer beats ask, ask beats allow;
                  a top-level decision and reason are deprecated for this event
   deny:          reaches the model only as permissionDecisionReason, or as stderr with exit code 2
   ask:           prompts the person, labelled [settings], [plugin:NAME] or [skill]; its reason is shown to the person
   context:       additionalContext reaches the model
-PostToolUse:
-  decide:        decision block with a reason is accepted; exit code 2 does not block, and its stderr goes to the model
-  context:       additionalContext reaches the model
-SubagentStart:
-  input:         agent_id and agent_type
-  decide:        it cannot block; additionalContext enters the worker's context before its first prompt
-SubagentStop:
-  input:         agent_id, agent_type, stop_hook_active, agent_transcript_path and last_assistant_message [2.1.47];
-                 transcript_path is the parent's transcript
-  decide:        decision block with a reason, additionalContext [2.1.163] and exit code 2 each keep the worker running
-  reader:        the worker and never the parent: a block reason is the worker's next instruction, and additionalContext
-                 continues its turn; to give the parent context, use PostToolUse on the Agent tool
-  loop_cap:      the documentation states the loop protections for Stop: the stop_hook_active input and a cap of 8
-                 continuations in a row (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP); SubagentStop shares the decision format
-  handback:      when the worker reports through the SubagentHandback tool [2.1.271], last_assistant_message holds only its closing
-                 text; the report is in tool_input.message of a PreToolUse or PostToolUse hook matched on SubagentHandback
 SessionStart:
   decide:        it cannot block; plain stdout and additionalContext become context
 PreCompact:
@@ -102,7 +90,6 @@ PreCompact:
 - A guard that must block exits 2 with the reason on stderr, or returns permissionDecision deny with a reason; never rely on another exit code.
 - Do not assume a hook runs because settings name it; a missing file fails open unless onFailure is block on a build that honors it.
 - Put what the model must read in permissionDecisionReason, additionalContext or stderr with exit code 2; systemMessage is for the person.
-- Write nothing from a SubagentStop hook unless the worker must continue; send a worker back at most once, counted in the hook's own record, and never when stop_hook_active is true.
 - Name only the events in events_used in a generated settings entry.
 
 ## Subagents at run time
@@ -127,9 +114,7 @@ stop:            Claude calls TaskStop; the person presses x in /tasks; a subage
 removed_tools:   AskUserQuestion, EnterPlanMode, ScheduleWakeup and Workflow are removed from every subagent
 ```
 
-- Work directly when the task is small; fan out when parallel work, isolation or an independent check adds evidence.
 - Have a worker return a question for the person to the controller; a worker cannot ask, and only the main session starts a Workflow.
-- Say in the brief of a worktree worker how its work comes back; its copy starts from the default branch.
 
 ## Worktree sessions
 
@@ -171,8 +156,7 @@ edit:            /reload-skills [2.1.152] reads the workflow directories again; 
 caller_tree:     every agent that workflows/eidolon-pipeline.js starts runs in the caller's tree; it isolates none in a worktree
 ```
 
-- Run the same stages by direct Agent dispatch where the host has no Workflow tool.
-- Give the executor's chains disjoint write roots and put items that overlap in one chain, in order; dispatch work that needs worktree isolation directly and merge it before any gate.
+- What a build does with the tool, and where the tool is missing: references/build-pipeline.md, section "Executor".
 
 ## Headless runs
 
@@ -224,8 +208,7 @@ validate:        claude plugin validate PATH (with --strict) checks a plugin or 
 one_session:     claude --plugin-dir PATH (a folder or a .zip, repeatable) loads a plugin for one session and overrides an
                  installed plugin of the same name; /reload-plugins picks up its edits
 own_plugin:      Eidolon's own plugin ships no hooks/hooks.json and no hooks key in its manifest: the host loads both for
-                 everyone who installs a plugin, so either would wire hooks with no opt-in; the guard pack is wired only
-                 by scripts/install.mjs --guards
+                 everyone who installs a plugin, so either would wire hooks with no opt-in; Eidolon wires none
 ```
 
 ## Skills
@@ -258,27 +241,69 @@ precedence:      CLAUDE_CODE_EFFORT_LEVEL, then /effort in the session, then --e
 installer:       scripts/install.mjs never writes effortLevel, maxEffortLevel or env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH
 ```
 
-## Install routes and the guard pack
+## Isolation
 
 ```yaml
-# why: every route installs the same skill, and none wires a hook unless a person asks for the pack
+# why: Eidolon ships no guard and judges no command; this is what the host gives, and where it does not reach. Read on the
+#      sandboxing, permissions, permission-modes and sub-agents pages on 2026-12-07
+deny_rules:      a permissions.deny rule blocks in every permission mode, bypassPermissions included; allow rules have no effect
+                 in bypassPermissions; a subagent runs under the same permission rules as the main conversation
+rule_reach:      a Bash rule matches the command text Claude writes, so it covers the usual spelling and is not a boundary
+                 around the program; PowerShell rules have the same shape and are separate rules; Edit rules apply to every
+                 built-in tool that edits files; a Write(path), Glob(path) or Grep(path) rule matches nothing
+sandbox:         wraps the shell commands Claude runs and the processes they start. Writes: the working directory, a per-user temp
+                 directory and directories the person added. Network: a proxy whose allowed domains start empty. Off by default;
+                 /sandbox or sandbox.enabled set to true turns it on
+platforms:       the sandbox runs on macOS, Linux and WSL2. On native Windows Claude Code runs commands unsandboxed; to use the
+                 sandbox on a Windows machine, run Claude Code inside a WSL2 distribution. sandbox.failIfUnavailable set to true
+                 makes Claude Code exit at startup where the sandbox cannot run
+outside_sandbox: the built-in file and web tools (Read, Edit, Write, WebFetch, WebSearch follow permission rules instead), command
+                 hooks, local MCP servers, LSP servers, mods, a command the person types at the ! prompt, excluded commands, and
+                 a retry that Claude asks to run unsandboxed
+retry:           sandbox.allowUnsandboxedCommands set to false turns the unsandboxed retry off; an ask rule for
+                 Bash(dangerouslyDisableSandbox:true) prompts for it, in bypassPermissions too
+one_boundary:    to put every tool and process behind one boundary, run the Claude Code process itself in a container or a
+                 virtual machine
+```
+
+- Say plainly that the sandbox does not run on native Windows, and that WSL2 or a container is the way to a boundary there.
+- Write every command rule twice, as Bash(...) and as PowerShell(...), and a file rule as Edit(path) or Read(path).
+- Never call a hook or a deny rule isolation; they are checks on what Claude writes.
+
+## Unattended runs
+
+```yaml
+# why: until 0.2 Eidolon had a mode that set these up; since 0.3 it names the host's own means and stops there
+loop:      /loop, a bundled skill, runs a prompt on an interval, or self-paced, while the session is open; the smallest
+           interval is one minute, a recurring task expires 30 days after it starts, and a session holds at most 50
+goal:      /goal sets a completion condition for the session; a model checks it after each turn, and Claude starts
+           another turn until it is met
+schedule:  /schedule creates a cloud scheduled task (called a routine before). It runs on Anthropic's infrastructure on a
+           fresh clone with no local files, needs a claude.ai subscription login, and is in research preview
+versions:  the pages give no minimum version for any of the three as a whole
+```
+
+- When a person wants something to keep running, name these three and what each needs. Write none of them for the person.
+
+## Install routes
+
+```yaml
+# why: every route installs the same skill, and none wires a hook
 plugin:          Hearth, the distribution of Eidolon, ships it as a Claude Code plugin, the first route; the roster agents are then
                  available as eidolon:NAME with no copy
 other_routes:    Hearth also ships a zip and an npm package
 installer:       node scripts/install.mjs --project PATH previews (--dry-run asks for the preview by name), then installs the skill
-                 with no hooks, no deny rules and no settings overrides; --home PATH installs only the skill, at user level;
+                 with no hooks, no deny rules and no settings file; --home PATH installs only the skill, at user level;
                  applying needs --yes --expect-plan DIGEST, and a person runs it
-guard_pack:      six example hook handlers from hooks/ with a deny floor and a policy manifest, opt-in; --guards wires it with
-                 onFailure set to block on every entry, and --unwire removes that wiring; hooks/README.md documents it
-posture:         the pack is defense in depth made of lexical checks, never a sandbox, and frozen at 0.2.0
-                 (docs/decisions/2026-12-02-guard-pack-frozen.md); isolation comes from the sandbox, permission rules and git
-project_rules:   setup generates a project's own rules and ships none: references/hook-generation.md (the hookify plugin, a native
-                 hook adapted from hooks/starter-guard.mjs, or a permission rule in .claude/settings.json where that fits better)
-roster:          agents/ holds the runnable agent files, generated from references/personas/ by scripts/emit-agents.mjs;
-                 setup copies the chosen ones into the project's .claude/agents/
+wired_project:   the hook entries that the guard pack wrote carry onFailure set to block from 0.1.1 on (in 0.2 the pack was
+                 wired only with --guards), so a project that still runs that pack would block its own tool calls once the
+                 skill under it is replaced. The installer refuses such a project, and such a folder under --home, inside
+                 planInstall and so through Hearth too, until a person takes the wiring out with the 0.2.0 installer
+                 (docs/migrating-from-the-guard-pack.md)
 ```
 
-- Show the installer preview and leave --yes to the person; never unwire a guard pack yourself.
+- Show the installer preview and leave --yes to the person.
+- When the installer refuses a wired project, give the person the refusal as it is printed; never take that wiring out yourself.
 
 ## Freshness rule
 
